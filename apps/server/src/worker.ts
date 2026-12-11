@@ -10,6 +10,7 @@ import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks } from './collect/tasks';
+import { enrichPendingHeroes } from './enrich/wikidata';
 
 const TICK_MS = 60_000;
 /** Arbitrary constant: the advisory lock that marks "a dispatcher is running". */
@@ -41,6 +42,10 @@ async function tick(): Promise<void> {
       log(`${n.slug}: разметка не удалась: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+
+  // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
+  const heroes = await enrichPendingHeroes();
+  if (heroes.checked > 0) log(`герои: проверено в Wikidata ${heroes.checked}, найдено ${heroes.linked}`);
 }
 
 async function main(): Promise<void> {

@@ -58,8 +58,8 @@ async function seed(): Promise<string> {
       let heroId: number | null = null;
       if (post.hero) {
         const h = await c.query<{ id: number }>(
-          `insert into heroes (name, name_norm, descriptor, birth_year, has_wiki)
-           values ($1, $2, $3, $4, $5) returning id`,
+          `insert into heroes (name, name_norm, descriptor, birth_year, has_wiki, enriched_at)
+           values ($1, $2, $3, $4, $5, now()) returning id`,
           [post.hero.name, normalizeName(post.hero.name), post.hero.descriptor, post.hero.birthYear, post.hero.hasWiki],
         );
         heroId = h.rows[0]!.id;

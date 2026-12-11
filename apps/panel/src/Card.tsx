@@ -58,9 +58,12 @@ export function Card({ card, run, onRun }: Props) {
         </a>
       </header>
 
-      {card.hero && (card.hero.descriptor || card.hero.hasWiki) && (
+      {card.hero && (card.hero.descriptor || card.hero.hasWiki || card.hero.birthYear !== null) && (
         <p className="descriptor">
           {card.hero.descriptor}
+          {card.hero.birthYear !== null && !card.hero.descriptor?.includes(String(card.hero.birthYear)) && (
+            <> (род. {card.hero.birthYear})</>
+          )}
           {card.hero.hasWiki && <span className="wiki">wiki</span>}
         </p>
       )}

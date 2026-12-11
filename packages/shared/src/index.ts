@@ -9,3 +9,4 @@ export * from './demo';
 export * from './counts';
 export * from './collect';
 export * from './labeling';
+export * from './wikidata';
