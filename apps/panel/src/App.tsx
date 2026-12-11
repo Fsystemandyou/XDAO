@@ -1,6 +1,7 @@
 import { parsePostUrls, type FeedResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createThread, fetchFeed, isDemo } from './api';
+import { createThread, fetchFeed, fetchSession, isDemo, logout } from './api';
+import { Login } from './Login';
 import { Accounts } from './Accounts';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
@@ -27,6 +28,9 @@ function summarize(created: number, rejected: { input: string; reason: string }[
 }
 
 export function App() {
+  // 'checking' until the server says whether a password is needed.
+  const [session, setSession] = useState<'checking' | 'in' | 'out' | 'offline'>('checking');
+  const [passwordOn, setPasswordOn] = useState(false);
   const [section, setSection] = useState<Section>('today');
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -42,7 +46,18 @@ export function App() {
       .then(setFeed)
       .catch((err: unknown) => setLoadError(err instanceof Error ? err.message : 'Не удалось загрузить ленту.'));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    fetchSession()
+      .then((s) => {
+        setPasswordOn(s.required);
+        setSession(s.ok ? 'in' : 'out');
+      })
+      .catch(() => setSession('offline'));
+  }, []);
+  // The feed is asked for only after sign-in, otherwise the first thing on screen would be an error.
+  useEffect(() => {
+    if (session === 'in') load();
+  }, [session, load]);
 
   const cards = useMemo(() => {
     if (!feed) return [];
@@ -81,6 +96,16 @@ export function App() {
     }
   };
 
+  if (session === 'out') return <Login onDone={() => setSession('in')} />;
+  if (session === 'checking') return <p className="empty page">Подключаюсь к серверу…</p>;
+  if (session === 'offline') {
+    return (
+      <p className="empty page">
+        Сервер панели не отвечает. Проверьте, что на сервере запущен <code>npm start</code>, и обновите страницу.
+      </p>
+    );
+  }
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -109,6 +134,15 @@ export function App() {
           )}
         </nav>
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
+        {passwordOn && (
+          <button
+            type="button"
+            className="section logout"
+            onClick={() => void logout().finally(() => setSession('out'))}
+          >
+            Выйти
+          </button>
+        )}
       </header>
 
       {section === 'accounts' && <Accounts />}

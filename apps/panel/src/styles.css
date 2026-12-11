@@ -899,3 +899,22 @@ button.section.is-current {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* ---------- sign-in ---------- */
+
+.login {
+  max-width: 460px;
+  padding-top: 18vh;
+}
+
+.login h1 {
+  margin-bottom: 18px;
+}
+
+.logout {
+  margin-left: auto;
+}
+
+.demo-flag + .logout {
+  margin-left: 0;
+}

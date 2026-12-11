@@ -245,3 +245,22 @@ export async function fetchAnalytics(): Promise<Analytics> {
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as Analytics;
 }
+
+/* ---------- sign-in ---------- */
+
+/** Whether the server asks for a password and whether this browser is already signed in. */
+export async function fetchSession(): Promise<{ required: boolean; ok: boolean }> {
+  if (isDemo) return { required: false, ok: true };
+  const res = await fetch('/api/session');
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as { required: boolean; ok: boolean };
+}
+
+/** Returns null on success or the server's message. */
+export async function login(password: string): Promise<string | null> {
+  return act('/api/login', { password });
+}
+
+export async function logout(): Promise<void> {
+  await act('/api/logout');
+}

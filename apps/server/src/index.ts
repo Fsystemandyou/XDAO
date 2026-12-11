@@ -11,6 +11,7 @@ import {
   type ActionResult,
 } from './collect/overview';
 import { loadAnalytics } from './analytics';
+import { Auth, SESSION_COOKIE, clearedCookie, readCookie, sessionCookie, startupProblem } from './auth';
 import { config } from './config';
 import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
@@ -18,7 +19,45 @@ import { migrate } from './migrate';
 import { createThreads } from './threads';
 import { listThreads, loadThread } from './threads/results';
 
-const app = Fastify({ logger: true });
+const unsafe = startupProblem(config.host, config.panelPassword);
+if (unsafe) {
+  console.error(unsafe);
+  process.exit(1);
+}
+
+const app = Fastify({ logger: true, trustProxy: config.trustProxy });
+const auth = new Auth(config.panelPassword);
+
+// With a password set, every API call needs a session; signing in and asking "am I signed in" do not.
+app.addHook('onRequest', async (req, reply) => {
+  if (!auth.enabled) return;
+  const path = req.url.split('?')[0] ?? '';
+  if (!path.startsWith('/api/') || path === '/api/login' || path === '/api/session') return;
+  if (!auth.valid(readCookie(req.headers.cookie, SESSION_COOKIE))) {
+    return reply.code(401).send({ error: 'Нужен вход.' });
+  }
+});
+
+app.get('/api/session', async (req) => ({
+  required: auth.enabled,
+  ok: !auth.enabled || auth.valid(readCookie(req.headers.cookie, SESSION_COOKIE)),
+}));
+
+app.post('/api/login', async (req, reply) => {
+  const body = z.object({ password: z.string().min(1).max(200) }).safeParse(req.body);
+  if (!body.success) return reply.code(400).send({ error: 'Введите пароль.' });
+  const result = auth.login(req.ip, body.data.password);
+  if (!result.ok) {
+    if (result.retryAfterS) reply.header('retry-after', String(result.retryAfterS));
+    return reply.code(result.retryAfterS ? 429 : 401).send({ error: result.error });
+  }
+  return reply.header('set-cookie', sessionCookie(result.token, req.protocol === 'https')).send({ ok: true });
+});
+
+app.post('/api/logout', async (req, reply) => {
+  auth.logout(readCookie(req.headers.cookie, SESSION_COOKIE));
+  return reply.header('set-cookie', clearedCookie()).send({ ok: true });
+});
 
 app.get('/api/health', async () => {
   await pool.query('select 1');

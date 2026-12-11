@@ -23,6 +23,10 @@ export const config = {
   port: Number(process.env.PORT ?? 8080),
   host: process.env.HOST ?? '127.0.0.1',
   defaultNiche: process.env.DEFAULT_NICHE ?? 'stories',
+  /** Shared password for the panel. Required when HOST lets other machines in. */
+  panelPassword: process.env.PANEL_PASSWORD ?? '',
+  /** Set to 1 when the server sits behind a reverse proxy (Caddy) that adds HTTPS. */
+  trustProxy: process.env.TRUST_PROXY === '1',
   migrationsDir: resolve(here, '../migrations'),
   panelDist: resolve(repoRoot, 'apps/panel/dist'),
 
