@@ -1,0 +1,151 @@
+import { REJECT_REASON_TEXT, compactNumber, type Analytics } from '@xdao/shared';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { fetchAnalytics } from './api';
+
+const THREAD_STATUS: Record<string, string> = {
+  queued: 'в очереди',
+  analyzing: 'разбор сюжета',
+  searching: 'поиск героев',
+  filtering: 'отсев',
+  clipping: 'поиск клипов',
+  done: 'готовы (5 героев)',
+  partial: 'готовы частично',
+  failed: 'остановлены',
+};
+
+const PROVIDER: Record<string, string> = {
+  'gemini-cli': 'Gemini по подписке',
+  'claude-cli': 'Claude по подписке',
+  gemini: 'Gemini по ключу API',
+};
+
+function Table({ title, note, head, rows, empty }: { title: string; note?: string; head: string[]; rows: ReactNode[][]; empty: string }) {
+  return (
+    <section className="block">
+      <h2 className="block-title">{title}</h2>
+      {note && <p className="block-note">{note}</p>}
+      {rows.length > 0 ? (
+        <table className="table">
+          <thead>
+            <tr>
+              {head.map((h, i) => (
+                <th key={h} className={i > 0 ? 'num' : undefined} scope="col">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((cells, r) => (
+              <tr key={r}>
+                {cells.map((cell, i) => (i === 0 ? <th key={i} scope="row">{cell}</th> : <td key={i} className="num">{cell}</td>))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="empty">{empty}</p>
+      )}
+    </section>
+  );
+}
+
+const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
+
+export function AnalyticsView() {
+  const [data, setData] = useState<Analytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    fetchAnalytics()
+      .then((d) => {
+        setData(d);
+        setError(null);
+      })
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить.'));
+  }, []);
+  useEffect(load, [load]);
+
+  const found = data ? data.candidates.accepted + data.candidates.rejected + data.candidates.manual : 0;
+  const clipsTried = data ? data.clips.found + data.clips.none + data.clips.error : 0;
+
+  return (
+    <main className="page">
+      <div className="title-row">
+        <h1>Аналитика</h1>
+        {data && (
+          <p className="title-count">
+            залёт: от {compactNumber(data.minViews)} просмотров за {data.windowHours} ч
+          </p>
+        )}
+      </div>
+
+      {error && (
+        <div className="notice notice-error" role="alert">
+          <span>Данные не загрузились. {error}</span>
+          <button type="button" className="btn" onClick={load}>
+            Загрузить снова
+          </button>
+        </div>
+      )}
+      {!data && !error && <p className="empty">Загружаю…</p>}
+
+      {data && (
+        <>
+          <Table
+            title="Категории сейчас"
+            note={`Посты ниши за последние ${data.windowHours} ч. Залёт: пост, набравший порог просмотров.`}
+            head={['Категория', 'Постов', 'Залётов', 'Просмотры залётов']}
+            rows={data.categories.map((c) => [c.name, c.posts, c.hits, compactNumber(c.hitViews)])}
+            empty="За это окно постов ещё нет. Они появятся, когда агенты начнут сбор."
+          />
+          <Table
+            title="О ком ниша пишет чаще всего"
+            note="За 30 дней. Этих героев отсев считает недавними повторами."
+            head={['Герой', 'Постов', 'Лучший пост', 'Известность']}
+            rows={data.heroes.map((h) => [h.name, h.posts, compactNumber(h.bestViews), h.fame ?? '—'])}
+            empty="Размеченных постов с героями пока нет."
+          />
+          <Table
+            title="Нити за 30 дней"
+            head={['Состояние', 'Нитей']}
+            rows={data.threads.map((t) => [THREAD_STATUS[t.status] ?? t.status, t.count])}
+            empty="Нитей ещё не было."
+          />
+          <Table
+            title="Отсев героев"
+            note={`Найдено кандидатов: ${found}. Прошли отсев: ${data.candidates.accepted} (${share(data.candidates.accepted, found)}).`}
+            head={['Причина отказа', 'Кандидатов', 'Доля от найденных']}
+            rows={data.candidates.reasons.map((r) => [REJECT_REASON_TEXT[r.reason] ?? r.reason, r.count, share(r.count, found)])}
+            empty="Отказов пока нет."
+          />
+          <Table
+            title="Клипы"
+            note={`Проверено героев: ${clipsTried}. Клип найден у ${data.clips.found} (${share(data.clips.found, clipsTried)}).`}
+            head={['Результат', 'Героев']}
+            rows={[
+              ['клип найден', data.clips.found],
+              ['подходящего ролика нет', data.clips.none],
+              ['проверить не удалось', data.clips.error],
+              ['ещё не искали', data.clips.pending],
+            ]}
+            empty=""
+          />
+          <Table
+            title="Вызовы ИИ за 7 дней"
+            note="«Лимит» показывает, сколько раз инструмент ответил, что квота подписки исчерпана."
+            head={['Инструмент', 'Успешно', 'Лимит', 'Ошибка']}
+            rows={data.llm.map((l) => [PROVIDER[l.provider] ?? l.provider, l.ok, l.quota, l.error])}
+            empty="Вызовов ещё не было."
+          />
+          <Table
+            title="Сбор по дням"
+            head={['День', 'Новых постов', 'Замеров просмотров']}
+            rows={data.days.map((d) => [d.day, d.posts, d.measurements])}
+            empty=""
+          />
+        </>
+      )}
+    </main>
+  );
+}

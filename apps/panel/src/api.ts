@@ -3,6 +3,7 @@ import {
   demoFeed,
   parsePostUrl,
   validateSource,
+  type Analytics,
   type CollectOverview,
   type CreateThreadRequest,
   type CreateThreadResponse,
@@ -203,4 +204,44 @@ export async function fetchThread(id: number): Promise<ThreadDetail> {
   const res = await fetch(`/api/threads/${id}`);
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as ThreadDetail;
+}
+
+/* ---------- analytics ---------- */
+
+const demoAnalytics: Analytics = {
+  windowHours: 30,
+  minViews: 600_000,
+  categories: [
+    { name: 'шоу-бизнес', posts: 412, hits: 9, hitViews: 14_300_000 },
+    { name: 'разводы', posts: 96, hits: 4, hitViews: 6_900_000 },
+    { name: 'спорт', posts: 230, hits: 3, hitViews: 3_800_000 },
+    { name: 'деньги: потери и обман', posts: 61, hits: 2, hitViews: 2_600_000 },
+    { name: 'тру-крайм', posts: 88, hits: 1, hitViews: 970_000 },
+    { name: 'без категории', posts: 37, hits: 0, hitViews: 0 },
+  ],
+  heroes: [
+    { name: 'Sable Quint', posts: 4, bestViews: 2_040_000, fame: 71 },
+    { name: 'Orrin Vale', posts: 3, bestViews: 2_610_000, fame: 78 },
+    { name: 'Bram Lockridge', posts: 2, bestViews: 970_000, fame: 0 },
+  ],
+  threads: [
+    { status: 'done', count: 6 },
+    { status: 'partial', count: 9 },
+    { status: 'failed', count: 2 },
+    { status: 'searching', count: 1 },
+  ],
+  candidates: { accepted: 58, rejected: 141, manual: 7, reasons: [{ reason: 'low_fame', count: 64 }, { reason: 'no_sources', count: 38 }, { reason: 'recent_repeat', count: 21 }, { reason: 'before_min_year', count: 12 }, { reason: 'year_unknown', count: 7 }, { reason: 'minor', count: 6 }] },
+  clips: { found: 31, none: 19, error: 3, pending: 5 },
+  llm: [
+    { provider: 'claude-cli', ok: 212, quota: 0, error: 3 },
+    { provider: 'gemini-cli', ok: 540, quota: 14, error: 9 },
+  ],
+  days: Array.from({ length: 7 }, (_, i) => ({ day: new Date(Date.now() - i * 24 * HOUR).toISOString().slice(0, 10), posts: 1840 - i * 110, measurements: 5200 - i * 300 })),
+};
+
+export async function fetchAnalytics(): Promise<Analytics> {
+  if (isDemo) return structuredClone(demoAnalytics);
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/analytics`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as Analytics;
 }

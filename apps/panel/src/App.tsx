@@ -2,18 +2,19 @@ import { parsePostUrls, type FeedResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, isDemo } from './api';
 import { Accounts } from './Accounts';
+import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
 import { Threads } from './Threads';
 
 type View = 'hits' | 'ready';
 
-type Section = 'today' | 'accounts';
+type Section = 'today' | 'accounts' | 'analytics';
 
 const SECTIONS: { label: string; id: Section | null }[] = [
   { label: 'Сегодня', id: 'today' },
   { label: 'Посты', id: null },
   { label: 'Мои аккаунты', id: 'accounts' },
-  { label: 'Аналитика', id: null },
+  { label: 'Аналитика', id: 'analytics' },
 ];
 
 function summarize(created: number, rejected: { input: string; reason: string }[]): RunState {
@@ -111,6 +112,7 @@ export function App() {
       </header>
 
       {section === 'accounts' && <Accounts />}
+      {section === 'analytics' && <AnalyticsView />}
 
       <main className="page" hidden={section !== 'today'}>
         <div className="title-row">

@@ -868,3 +868,34 @@ button.section.is-current {
   color: var(--cool);
   overflow-wrap: anywhere;
 }
+
+/* ---------- analytics tables ---------- */
+
+.table {
+  width: 100%;
+  max-width: 860px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 8px 12px 8px 4px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+
+.table thead th {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom-color: var(--line-strong);
+}
+
+.table .num {
+  text-align: right;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -215,3 +215,21 @@ export const REJECT_REASON_TEXT: Record<string, string> = {
   recent_repeat: 'ниша недавно постила про этого героя',
   low_fame: 'герой недостаточно известен',
 };
+
+/** Everything the "Аналитика" tab shows. */
+export interface Analytics {
+  windowHours: number;
+  minViews: number;
+  /** Posts of the feed window by category. */
+  categories: { name: string; posts: number; hits: number; hitViews: number }[];
+  /** Heroes the niche posted about most in the last 30 days. */
+  heroes: { name: string; posts: number; bestViews: number; fame: number | null }[];
+  /** Threads of the last 30 days. */
+  threads: { status: ThreadStatus; count: number }[];
+  candidates: { accepted: number; rejected: number; manual: number; reasons: { reason: string; count: number }[] };
+  clips: { found: number; none: number; error: number; pending: number };
+  /** Model calls of the last 7 days. */
+  llm: { provider: string; ok: number; quota: number; error: number }[];
+  /** Collection by day, last 7 days, newest first. */
+  days: { day: string; posts: number; measurements: number }[];
+}

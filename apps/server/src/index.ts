@@ -10,6 +10,7 @@ import {
   setSourceActive,
   type ActionResult,
 } from './collect/overview';
+import { loadAnalytics } from './analytics';
 import { config } from './config';
 import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
@@ -103,6 +104,12 @@ app.post('/api/threads', async (req, reply) => {
 
   const result = await createThreads(niche.id, body.data);
   return reply.code(result.threads.length > 0 ? 201 : 422).send(result);
+});
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/analytics', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return loadAnalytics(niche);
 });
 
 app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, reply) => {
