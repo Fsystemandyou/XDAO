@@ -13,3 +13,4 @@ export * from './wikidata';
 export * from './plot';
 export * from './json';
 export * from './search';
+export * from './youtube';
