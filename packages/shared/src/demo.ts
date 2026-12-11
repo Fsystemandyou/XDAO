@@ -159,6 +159,7 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
     text: post.text,
     postedAt: new Date(now.getTime() - post.hoursAgo * HOUR_MS).toISOString(),
     involvesMinor: post.involvesMinor ?? false,
+    labeled: true,
     hero: post.hero ? { id: index + 1, imageUrl: null, ...post.hero } : null,
     category,
     repeats: post.repeats ?? 0,

@@ -196,6 +196,13 @@ describe('feed', () => {
     assert.equal(card?.spark.length, 8);
   });
 
+  it('blocks threads on posts that are not labelled yet', () => {
+    const post = DEMO_POSTS[0]!;
+    const card = buildCard({ ...demoRow(post, 0, NOW), labeled: false }, demoSnapshots(post, NOW));
+    assert.equal(card?.canContinue, false);
+    assert.ok(card?.blockedReason?.includes('не размечен'));
+  });
+
   it('blocks threads on posts that involve a minor', () => {
     const blocked = demoFeed(NOW).cards.filter((c) => !c.canContinue);
     assert.equal(blocked.length, 1);

@@ -9,6 +9,8 @@ export interface FeedRow {
   text: string;
   postedAt: string;
   involvesMinor: boolean;
+  /** False until a model has labelled the post (hero, category, minor flag). */
+  labeled: boolean;
   hero: HeroInfo | null;
   category: CategoryInfo | null;
   repeats: number;
@@ -17,6 +19,14 @@ export interface FeedRow {
 }
 
 export const MINOR_BLOCK_REASON = 'В посте несовершеннолетний. Нить по такому посту не запускается.';
+export const UNLABELED_BLOCK_REASON = 'Пост ещё не размечен. Нить можно запустить после разметки.';
+
+/** Why a thread may not start from this post, or null if it may. Unlabelled posts are blocked: the minor check has not run yet. */
+export function blockReason(post: { labeled: boolean; involvesMinor: boolean }): string | null {
+  if (post.involvesMinor) return MINOR_BLOCK_REASON;
+  if (!post.labeled) return UNLABELED_BLOCK_REASON;
+  return null;
+}
 
 const SPARK_POINTS = 12;
 
@@ -40,8 +50,8 @@ export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null 
     repeats: row.repeats,
     continuations: row.continuations,
     bestContinuationViews: row.bestContinuationViews,
-    canContinue: !row.involvesMinor,
-    blockedReason: row.involvesMinor ? MINOR_BLOCK_REASON : null,
+    canContinue: blockReason(row) === null,
+    blockedReason: blockReason(row),
   };
 }
 

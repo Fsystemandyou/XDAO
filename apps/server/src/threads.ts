@@ -1,5 +1,5 @@
 import {
-  MINOR_BLOCK_REASON,
+  blockReason,
   parsePostUrl,
   type CreateThreadRequest,
   type CreateThreadResponse,
@@ -11,6 +11,7 @@ type KnownPost = {
   id: string;
   url: string;
   involves_minor: boolean;
+  labeled: boolean;
 }
 
 /**
@@ -18,13 +19,15 @@ type KnownPost = {
  * The worker that runs the pipeline (analysis, search, filters, clips) arrives in stage 4;
  * until then a queued thread stays queued.
  */
+const blocked = (post: KnownPost) => blockReason({ labeled: post.labeled, involvesMinor: post.involves_minor });
+
 export async function createThreads(nicheId: number, req: CreateThreadRequest): Promise<CreateThreadResponse> {
   const result: CreateThreadResponse = { threads: [], rejected: [] };
 
   await withTransaction(async (client) => {
     const findPost = async (id: string): Promise<KnownPost | null> => {
       const { rows } = await client.query<KnownPost>(
-        'select id, url, involves_minor from x_posts where id = $1 and niche_id = $2',
+        'select id, url, involves_minor, (labeled_at is not null) as labeled from x_posts where id = $1 and niche_id = $2',
         [id, nicheId],
       );
       return rows[0] ?? null;
@@ -45,8 +48,8 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
       const post = await findPost(req.postId);
       if (!post) {
         result.rejected.push({ input: req.postId, reason: 'Пост не найден в этой нише.' });
-      } else if (post.involves_minor) {
-        result.rejected.push({ input: req.postId, reason: MINOR_BLOCK_REASON });
+      } else if (blocked(post)) {
+        result.rejected.push({ input: req.postId, reason: blocked(post)! });
       } else {
         await insert(post.id, post.url);
       }
@@ -60,8 +63,8 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
       }
       // The pasted post may or may not be in the database yet.
       const known = await findPost(parsed.postId);
-      if (known?.involves_minor) {
-        result.rejected.push({ input, reason: MINOR_BLOCK_REASON });
+      if (known && blocked(known)) {
+        result.rejected.push({ input, reason: blocked(known)! });
         continue;
       }
       await insert(known ? known.id : null, parsed.url);

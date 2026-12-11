@@ -42,6 +42,7 @@ type PostRow = {
   text: string;
   posted_at: Date;
   involves_minor: boolean;
+  labeled: boolean;
   hero_id: number | null;
   hero_name: string | null;
   descriptor: string | null;
@@ -65,6 +66,7 @@ with latest as (
 )
 select
   p.id, p.url, p.author_handle, p.text, p.posted_at, p.involves_minor,
+  (p.labeled_at is not null) as labeled,
   h.id as hero_id, h.name as hero_name, h.descriptor, h.birth_year, h.has_wiki, h.image_url,
   c.slug as category_slug, c.name as category_name, c.tone as category_tone,
   (select count(*)::int from x_posts o
@@ -93,6 +95,7 @@ function toFeedRow(r: PostRow): FeedRow {
     text: r.text,
     postedAt: r.posted_at.toISOString(),
     involvesMinor: r.involves_minor,
+    labeled: r.labeled,
     hero:
       r.hero_id !== null && r.hero_name !== null
         ? {

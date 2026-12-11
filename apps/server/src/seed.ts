@@ -67,8 +67,8 @@ async function seed(): Promise<string> {
 
       const url = `https://x.com/${post.author}/status/${post.id}`;
       await c.query(
-        `insert into x_posts (id, niche_id, origin, author_handle, url, text, posted_at, hero_id, category_id, involves_minor)
-         values ($1, $2, 'feed', $3, $4, $5, $6, $7, $8, $9)`,
+        `insert into x_posts (id, niche_id, origin, author_handle, url, text, posted_at, hero_id, category_id, involves_minor, labeled_at)
+         values ($1, $2, 'feed', $3, $4, $5, $6, $7, $8, $9, now())`,
         [
           post.id,
           nicheId,

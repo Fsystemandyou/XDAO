@@ -5,7 +5,9 @@
  * Run one copy. A second copy notices the first and exits.
  */
 import { pool } from './db';
+import { geminiConfigured } from './llm/gemini';
 import { migrate } from './migrate';
+import { labelPending } from './collect/labeler';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks } from './collect/tasks';
 
@@ -28,6 +30,16 @@ async function tick(): Promise<void> {
     if (plan.sourceReads > 0 || plan.remeasureTasks > 0) {
       log(`${n.slug}: чтений источников ${plan.sourceReads}, заданий на перемер ${plan.remeasureTasks}`);
     }
+
+    if (!geminiConfigured()) continue;
+    try {
+      const labels = await labelPending(n.id);
+      if (labels.labeled > 0) log(`${n.slug}: размечено постов ${labels.labeled}`);
+      if (labels.quotaHit) log(`${n.slug}: лимит Gemini исчерпан, разметка продолжится позже`);
+    } catch (err) {
+      // Labelling trouble must not stop planning for the other niches.
+      log(`${n.slug}: разметка не удалась: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
@@ -43,7 +55,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  log('запущен');
+  log(geminiConfigured() ? 'запущен, разметка постов включена' : 'запущен; GEMINI_API_KEY не задан, разметка постов выключена');
   const stop = () => {
     stopping = true;
   };
