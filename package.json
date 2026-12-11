@@ -1,0 +1,27 @@
+{
+  "name": "xdao",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --import tsx --test \"packages/shared/test/*.test.ts\"",
+    "check": "npm run check --workspaces --if-present",
+    "dev:server": "npm run dev -w @xdao/server",
+    "dev:panel": "npm run dev -w @xdao/panel",
+    "build": "npm run build -w @xdao/panel",
+    "migrate": "npm run migrate -w @xdao/server",
+    "seed": "npm run seed -w @xdao/server",
+    "start": "npm run start -w @xdao/server"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

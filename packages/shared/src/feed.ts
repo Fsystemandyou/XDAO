@@ -1,0 +1,59 @@
+import { tempoPerHour } from './tempo';
+import type { CategoryCount, CategoryInfo, FeedCard, HeroInfo, Snapshot } from './types';
+
+/** A post as stored, before view measurements are attached. */
+export interface FeedRow {
+  postId: string;
+  url: string;
+  author: string;
+  text: string;
+  postedAt: string;
+  involvesMinor: boolean;
+  hero: HeroInfo | null;
+  category: CategoryInfo | null;
+  repeats: number;
+  continuations: number;
+  bestContinuationViews: number | null;
+}
+
+export const MINOR_BLOCK_REASON = 'В посте несовершеннолетний. Нить по такому посту не запускается.';
+
+const SPARK_POINTS = 12;
+
+/** Turns a stored post and its view measurements into a feed card. Null if the post was never measured. */
+export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null {
+  const sorted = [...snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const last = sorted[sorted.length - 1];
+  if (!last) return null;
+
+  return {
+    postId: row.postId,
+    url: row.url,
+    author: row.author,
+    text: row.text,
+    postedAt: row.postedAt,
+    views: last.views,
+    tempoPerHour: tempoPerHour(sorted),
+    spark: sorted.slice(-SPARK_POINTS).map((s) => s.views),
+    hero: row.hero,
+    category: row.category,
+    repeats: row.repeats,
+    continuations: row.continuations,
+    bestContinuationViews: row.bestContinuationViews,
+    canContinue: !row.involvesMinor,
+    blockedReason: row.involvesMinor ? MINOR_BLOCK_REASON : null,
+  };
+}
+
+/** Cards per category, in the order the categories are configured. Empty categories are kept. */
+export function countCategories(cards: FeedCard[], categories: CategoryInfo[]): CategoryCount[] {
+  const counts = new Map<string, number>();
+  for (const card of cards) {
+    if (card.category) counts.set(card.category.slug, (counts.get(card.category.slug) ?? 0) + 1);
+  }
+  return categories.map((c) => ({ ...c, count: counts.get(c.slug) ?? 0 }));
+}
+
+export function sortByViews(cards: FeedCard[]): FeedCard[] {
+  return [...cards].sort((a, b) => b.views - a.views);
+}

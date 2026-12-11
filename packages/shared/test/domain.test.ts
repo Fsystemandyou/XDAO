@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  DEFAULT_FILTER_SETTINGS,
+  DEMO_POSTS,
+  agoLabel,
+  buildCard,
+  compactNumber,
+  countCategories,
+  demoFeed,
+  demoRow,
+  demoSnapshots,
+  initials,
+  normalizeName,
+  parsePostUrl,
+  parsePostUrls,
+  sameName,
+  screenCandidate,
+  tempoPerHour,
+  type CandidateFacts,
+} from '../src/index';
+
+const NOW = new Date('2026-12-11T12:00:00Z');
+const at = (hoursBack: number) => new Date(NOW.getTime() - hoursBack * 3_600_000).toISOString();
+
+describe('tempoPerHour', () => {
+  it('is null with fewer than two measurements', () => {
+    assert.equal(tempoPerHour([]), null);
+    assert.equal(tempoPerHour([{ at: at(0), views: 10 }]), null);
+  });
+
+  it('uses the oldest measurement inside the lookback window', () => {
+    const tempo = tempoPerHour([
+      { at: at(6), views: 100_000 },
+      { at: at(3), views: 400_000 },
+      { at: at(1), views: 600_000 },
+      { at: at(0), views: 700_000 },
+    ]);
+    assert.equal(tempo, 100_000); // (700k - 400k) / 3h
+  });
+
+  it('falls back to the closest older measurement when the window is empty', () => {
+    const tempo = tempoPerHour([
+      { at: at(10), views: 0 },
+      { at: at(0), views: 500_000 },
+    ]);
+    assert.equal(tempo, 50_000);
+  });
+
+  it('ignores measurements that are too close together', () => {
+    const tempo = tempoPerHour([
+      { at: new Date(NOW.getTime() - 60_000).toISOString(), views: 1 },
+      { at: at(0), views: 900 },
+    ]);
+    assert.equal(tempo, null);
+  });
+
+  it('never goes negative and does not depend on input order', () => {
+    assert.equal(
+      tempoPerHour([
+        { at: at(0), views: 90 },
+        { at: at(2), views: 100 },
+      ]),
+      0,
+    );
+  });
+});
+
+describe('names', () => {
+  it('normalises case, accents, punctuation and spacing', () => {
+    assert.equal(normalizeName('  Zoë  Saint-Clair Jr. '), 'zoe saint clair jr');
+    assert.ok(sameName('Orrin Vale', 'ORRIN   VALE'));
+    assert.ok(!sameName('', ''));
+  });
+
+  it('builds initials', () => {
+    assert.equal(initials('Orrin Vale'), 'OV');
+    assert.equal(initials('Cher'), 'C');
+    assert.equal(initials('Mary Jo Kline'), 'MK');
+  });
+});
+
+describe('screenCandidate', () => {
+  const ok: CandidateFacts = {
+    yearPublic: 2014,
+    birthYear: 1980,
+    involvesMinor: false,
+    sourceCount: 2,
+    lastNichePostAt: null,
+  };
+  const screen = (patch: Partial<CandidateFacts>) =>
+    screenCandidate({ ...ok, ...patch }, DEFAULT_FILTER_SETTINGS, NOW);
+
+  it('accepts a clean candidate', () => {
+    assert.deepEqual(screen({}), { verdict: 'accept', reason: null });
+  });
+
+  it('rejects stories public before 2000, keeps the year 2000 itself', () => {
+    assert.equal(screen({ yearPublic: 1999 }).reason, 'before_min_year');
+    assert.equal(screen({ yearPublic: 2000 }).verdict, 'accept');
+  });
+
+  it('rejects anything involving a minor', () => {
+    assert.equal(screen({ involvesMinor: true }).reason, 'minor');
+    assert.equal(screen({ birthYear: 2010 }).reason, 'minor');
+    // 18 by year arithmetic may still be 17: rejected.
+    assert.equal(screen({ birthYear: 1996, yearPublic: 2014 }).reason, 'minor');
+    assert.equal(screen({ birthYear: 1995, yearPublic: 2014 }).verdict, 'accept');
+  });
+
+  it('checks minors before every other rule', () => {
+    assert.equal(screen({ involvesMinor: true, sourceCount: 0, yearPublic: 1990 }).reason, 'minor');
+  });
+
+  it('rejects stories with fewer than two sources', () => {
+    assert.equal(screen({ sourceCount: 1 }).reason, 'no_sources');
+  });
+
+  it('sends a story without a year to manual review', () => {
+    assert.deepEqual(screen({ yearPublic: null }), { verdict: 'manual', reason: 'year_unknown' });
+  });
+
+  it('rejects heroes the niche posted about inside the repeat window', () => {
+    assert.equal(screen({ lastNichePostAt: at(24 * 10) }).reason, 'recent_repeat');
+    assert.equal(screen({ lastNichePostAt: at(24 * 31) }).verdict, 'accept');
+  });
+});
+
+describe('post links', () => {
+  it('reads x.com and twitter.com links', () => {
+    assert.deepEqual(parsePostUrl('https://x.com/setleaks/status/1990000000000000002?s=20'), {
+      handle: 'setleaks',
+      postId: '1990000000000000002',
+      url: 'https://x.com/setleaks/status/1990000000000000002',
+    });
+    assert.equal(parsePostUrl('https://twitter.com/a_b/status/12345678/photo/1')?.postId, '12345678');
+  });
+
+  it('rejects everything else', () => {
+    assert.equal(parsePostUrl('https://x.com/setleaks'), null);
+    assert.equal(parsePostUrl('https://example.com/x.com/a/status/12345678'), null);
+    assert.equal(parsePostUrl('not a link'), null);
+  });
+
+  it('splits pasted text, drops blanks and duplicates', () => {
+    const result = parsePostUrls(
+      ['https://x.com/a/status/11111111', '', '  https://x.com/a/status/11111111  ', 'junk', 'https://x.com/b/status/22222222'].join(
+        '\r\n',
+      ),
+    );
+    assert.deepEqual(
+      result.valid.map((v) => v.postId),
+      ['11111111', '22222222'],
+    );
+    assert.deepEqual(result.invalid, ['junk']);
+  });
+});
+
+describe('format', () => {
+  it('shortens numbers the way the cards show them', () => {
+    assert.equal(compactNumber(2_610_000), '2.6M');
+    assert.equal(compactNumber(2_040_000), '2.0M');
+    assert.equal(compactNumber(970_000), '970k');
+    assert.equal(compactNumber(999_600), '1.0M');
+    assert.equal(compactNumber(716), '716');
+  });
+
+  it('labels age in hours', () => {
+    assert.equal(agoLabel(at(27), NOW), '27 ч назад');
+    assert.equal(agoLabel(at(0.5), NOW), 'меньше часа назад');
+  });
+});
+
+describe('feed', () => {
+  it('returns no card for a post that was never measured', () => {
+    assert.equal(buildCard(demoRow(DEMO_POSTS[0]!, 0, NOW), []), null);
+  });
+
+  it('builds the demo feed sorted by views with matching counters', () => {
+    const feed = demoFeed(NOW);
+    assert.equal(feed.total, DEMO_POSTS.length);
+    const views = feed.cards.map((c) => c.views);
+    assert.deepEqual(views, [...views].sort((a, b) => b - a));
+    assert.equal(
+      feed.categories.reduce((sum, c) => sum + c.count, 0),
+      feed.total,
+    );
+    assert.deepEqual(countCategories([], feed.categories).map((c) => c.count), feed.categories.map(() => 0));
+  });
+
+  it('reports the tempo the demo post was built with', () => {
+    const post = DEMO_POSTS[0]!;
+    const card = buildCard(demoRow(post, 0, NOW), demoSnapshots(post, NOW));
+    assert.equal(card?.tempoPerHour, post.tempo);
+    assert.equal(card?.views, post.views);
+    assert.equal(card?.spark.length, 8);
+  });
+
+  it('blocks threads on posts that involve a minor', () => {
+    const blocked = demoFeed(NOW).cards.filter((c) => !c.canContinue);
+    assert.equal(blocked.length, 1);
+    assert.ok(blocked[0]!.blockedReason);
+  });
+});
