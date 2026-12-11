@@ -141,3 +141,65 @@ export interface CollectOverview {
   queue: { queued: number; running: number; done24h: number; failed24h: number };
   postsLast24h: number;
 }
+
+/** One candidate hero of a thread with the filters' verdict. */
+export interface ThreadCandidate {
+  id: number;
+  name: string;
+  story: string;
+  yearPublic: number | null;
+  counterpart: string | null;
+  round: number;
+  period: string | null;
+  status: 'found' | 'accepted' | 'rejected' | 'manual';
+  rejectReason: string | null;
+  fame: number | null;
+  descriptor: string | null;
+  birthYear: number | null;
+  imageUrl: string | null;
+  hasWiki: boolean;
+  /** How many times the niche already posted about this hero. */
+  nichePosts: number;
+  sources: { url: string; title: string | null }[];
+}
+
+export interface ThreadDetail {
+  id: number;
+  status: ThreadStatus;
+  mode: ThreadMode;
+  round: number;
+  error: string | null;
+  sourcePostId: string | null;
+  sourceUrl: string | null;
+  startedAt: string | null;
+  deadlineAt: string | null;
+  finishedAt: string | null;
+  plot: { plot: string; shockType: string | null; antagonist: string | null; heroRole: string | null; mustHave: string[] } | null;
+  candidates: ThreadCandidate[];
+}
+
+/** A row of the threads list. */
+export interface ThreadSummary {
+  id: number;
+  status: ThreadStatus;
+  mode: ThreadMode;
+  round: number;
+  error: string | null;
+  createdAt: string;
+  deadlineAt: string | null;
+  plot: string | null;
+  heroName: string | null;
+  sourceText: string | null;
+  found: number;
+  accepted: number;
+}
+
+/** Why the filters turned a candidate down, in the operator's words. */
+export const REJECT_REASON_TEXT: Record<string, string> = {
+  minor: 'в истории несовершеннолетний',
+  no_sources: 'меньше двух источников',
+  year_unknown: 'год истории не установлен, нужна ручная проверка',
+  before_min_year: 'история старше допустимого года',
+  recent_repeat: 'ниша недавно постила про этого героя',
+  low_fame: 'герой недостаточно известен',
+};

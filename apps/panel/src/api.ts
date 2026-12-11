@@ -8,6 +8,8 @@ import {
   type CreateThreadResponse,
   type FeedResponse,
   type SourceKind,
+  type ThreadDetail,
+  type ThreadSummary,
 } from '@xdao/shared';
 
 /** Demo mode: the panel runs without a server and shows invented data. */
@@ -162,4 +164,43 @@ export async function setSourceActive(id: number, active: boolean): Promise<stri
   if (!source) return 'Источник не найден.';
   source.active = active;
   return null;
+}
+
+/* ---------- threads and their results ---------- */
+
+const demoThread: ThreadDetail = {
+  id: 1,
+  status: 'partial',
+  mode: 'similar_plot',
+  round: 3,
+  error: null,
+  sourcePostId: '1990000000000000002',
+  sourceUrl: null,
+  startedAt: ago(3 * HOUR),
+  deadlineAt: ago(3 * HOUR - 40 * 60_000),
+  finishedAt: ago(2.5 * HOUR),
+  plot: { plot: 'звезде недоплатили', shockType: 'несправедливость и деньги', antagonist: 'студия', heroRole: 'актриса', mustHave: ['названа сумма или факт недоплаты', 'герой сам об этом говорил'] },
+  candidates: [
+    { id: 1, name: 'Mirela Stroud', story: 'В 2018 году узнала, что за пересъёмки получила в тысячу раз меньше партнёра, и рассказала об этом в интервью.', yearPublic: 2018, counterpart: 'киностудия', round: 1, period: '2015–2019', status: 'accepted', rejectReason: null, fame: 74, descriptor: 'Американская актриса', birthYear: 1980, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/stroud-pay-gap', title: 'Stroud on the reshoot pay gap' }, { url: 'https://example.org/interview-stroud', title: null }] },
+    { id: 2, name: 'Tobias Renner', story: 'В 2011 году ушёл из сериала после отказа уравнять гонорар с коллегами.', yearPublic: 2011, counterpart: 'телеканал', round: 2, period: '2010–2014', status: 'accepted', rejectReason: null, fame: 61, descriptor: 'Британский актёр', birthYear: 1972, imageUrl: null, hasWiki: true, nichePosts: 2, sources: [{ url: 'https://example.com/renner-exit', title: 'Why Renner left' }, { url: 'https://example.net/renner-salary', title: 'Salary dispute' }] },
+    { id: 3, name: 'Ilse Varga', story: 'В 1997 году судилась со студией из-за невыплаченных процентов.', yearPublic: 1997, counterpart: 'студия', round: 1, period: '2000–2004', status: 'rejected', rejectReason: 'before_min_year', fame: 58, descriptor: 'Актриса', birthYear: 1960, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/varga', title: null }, { url: 'https://example.org/varga-suit', title: null }] },
+    { id: 4, name: 'Dana Kole', story: 'Рассказала о разнице в гонорарах в подкасте.', yearPublic: 2022, counterpart: null, round: 2, period: '2020–2023', status: 'rejected', rejectReason: 'low_fame', fame: 12, descriptor: null, birthYear: null, imageUrl: null, hasWiki: false, nichePosts: 0, sources: [{ url: 'https://example.com/kole', title: null }, { url: 'https://example.org/kole-podcast', title: null }] },
+  ],
+};
+
+export async function fetchThreads(): Promise<ThreadSummary[]> {
+  if (isDemo) {
+    const d = demoThread;
+    return [{ id: d.id, status: d.status, mode: d.mode, round: d.round, error: d.error, createdAt: d.startedAt ?? ago(0), deadlineAt: d.deadlineAt, plot: d.plot?.plot ?? null, heroName: 'Sable Quint', sourceText: 'Sable Quint says she was paid $4 million for the sequel…', found: d.candidates.length, accepted: d.candidates.filter((c) => c.status === 'accepted').length }];
+  }
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/threads`);
+  if (!res.ok) throw new Error(await readError(res));
+  return ((await res.json()) as { threads: ThreadSummary[] }).threads;
+}
+
+export async function fetchThread(id: number): Promise<ThreadDetail> {
+  if (isDemo) return structuredClone(demoThread);
+  const res = await fetch(`/api/threads/${id}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as ThreadDetail;
 }

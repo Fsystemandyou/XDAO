@@ -785,3 +785,67 @@ button.section.is-current {
 .story dd {
   margin: 0;
 }
+
+/* ---------- threads and heroes ---------- */
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.thread-plot {
+  margin-bottom: 20px;
+  max-width: 80ch;
+}
+
+.state-thread-done {
+  color: var(--ours);
+}
+
+.state-thread-partial {
+  color: var(--warm);
+}
+
+.state-thread-failed {
+  color: var(--alert);
+}
+
+.state-thread-queued,
+.state-thread-analyzing,
+.state-thread-searching,
+.state-thread-filtering,
+.state-thread-clipping {
+  color: var(--cool);
+}
+
+.sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sources a {
+  color: var(--cool);
+  overflow-wrap: anywhere;
+}
+
+.rejected {
+  margin-top: 26px;
+}
+
+.rejected summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 0;
+}

@@ -15,7 +15,7 @@ import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
 import { migrate } from './migrate';
 import { createThreads } from './threads';
-import { loadThread } from './threads/results';
+import { listThreads, loadThread } from './threads/results';
 
 const app = Fastify({ logger: true });
 
@@ -103,6 +103,12 @@ app.post('/api/threads', async (req, reply) => {
 
   const result = await createThreads(niche.id, body.data);
   return reply.code(result.threads.length > 0 ? 201 : 422).send(result);
+});
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return { threads: await listThreads(niche.id) };
 });
 
 app.get('/api/threads/:id', async (req, reply) => {

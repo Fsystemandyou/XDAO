@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, isDemo } from './api';
 import { Accounts } from './Accounts';
 import { Card, type RunState } from './Card';
+import { Threads } from './Threads';
 
 type View = 'hits' | 'ready';
 
@@ -149,7 +150,7 @@ export function App() {
                 className={view === 'ready' ? 'chip is-on' : 'chip'}
                 onClick={() => setView('ready')}
               >
-                готовые нити <b>{feed.readyThreads}</b>
+                нити <b>{feed.readyThreads}</b>
               </button>
             </div>
 
@@ -221,9 +222,7 @@ export function App() {
                 )}
               </>
             ) : (
-              <p className="empty">
-                Готовых нитей: {feed.readyThreads}. Список с карточками героев и клипами появится на этапе 6.
-              </p>
+              <Threads />
             )}
           </>
         )}

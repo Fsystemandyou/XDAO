@@ -1,11 +1,12 @@
+import type { ThreadCandidate, ThreadDetail, ThreadMode, ThreadStatus, ThreadSummary } from '@xdao/shared';
 import { pool } from '../db';
 
 /** Everything known about one thread: its state, the plot analysis and every candidate with the verdict. */
-export async function loadThread(threadId: number) {
+export async function loadThread(threadId: number): Promise<ThreadDetail | null> {
   const thread = await pool.query<{
     id: number;
-    status: string;
-    mode: string;
+    status: ThreadStatus;
+    mode: ThreadMode;
     round: number;
     error: string | null;
     source_post_id: string | null;
@@ -38,7 +39,7 @@ export async function loadThread(threadId: number) {
     counterpart: string | null;
     round: number;
     period: string | null;
-    status: string;
+    status: ThreadCandidate['status'];
     reject_reason: string | null;
     fame_score: string | null;
     descriptor: string | null;
@@ -94,4 +95,49 @@ export async function loadThread(threadId: number) {
       sources: c.sources,
     })),
   };
+}
+
+/** The niche's latest threads, newest first. */
+export async function listThreads(nicheId: number): Promise<ThreadSummary[]> {
+  const { rows } = await pool.query<{
+    id: number;
+    status: ThreadStatus;
+    mode: ThreadMode;
+    round: number;
+    error: string | null;
+    created_at: Date;
+    deadline_at: Date | null;
+    plot: string | null;
+    hero_name: string | null;
+    source_text: string | null;
+    found: number;
+    accepted: number;
+  }>(
+    `select t.id, t.status, t.mode, t.round, t.error, t.created_at, t.deadline_at,
+            a.plot, h.name as hero_name, left(p.text, 200) as source_text,
+            (select count(*)::int from candidates c where c.thread_id = t.id) as found,
+            (select count(*)::int from candidates c where c.thread_id = t.id and c.status = 'accepted') as accepted
+       from threads t
+       left join plot_analyses a on a.thread_id = t.id
+       left join x_posts p on p.id = t.source_post_id
+       left join heroes h on h.id = p.hero_id
+      where t.niche_id = $1
+      order by t.created_at desc, t.id desc
+      limit 50`,
+    [nicheId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    status: r.status,
+    mode: r.mode,
+    round: r.round,
+    error: r.error,
+    createdAt: r.created_at.toISOString(),
+    deadlineAt: r.deadline_at ? r.deadline_at.toISOString() : null,
+    plot: r.plot,
+    heroName: r.hero_name,
+    sourceText: r.source_text,
+    found: r.found,
+    accepted: r.accepted,
+  }));
 }
