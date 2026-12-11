@@ -48,6 +48,8 @@ export const config = {
   /** Cut clips are stored here. */
   mediaDir: resolve(repoRoot, process.env.MEDIA_DIR ?? 'media'),
   ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',
+  /** Full path to deno.exe when it is not on PATH: yt-dlp needs a JavaScript runtime for YouTube. */
+  ytdlpJsRuntime: process.env.YTDLP_DENO_PATH?.trim() || '',
   ffmpegCommand: process.env.FFMPEG_COMMAND?.trim() || 'ffmpeg',
   ffprobeCommand: process.env.FFPROBE_COMMAND?.trim() || 'ffprobe',
   /** Longest text of a post. 280 for an ordinary X account. */

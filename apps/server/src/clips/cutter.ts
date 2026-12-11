@@ -63,7 +63,7 @@ export async function prepareClipFile(clip: { id: number; youtubeId: string; sta
     const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
     const download = await run(
       config.ytdlpCommand,
-      downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation }),
+      [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation })],
       DOWNLOAD_TIMEOUT_MS,
       'YTDLP_COMMAND',
     );

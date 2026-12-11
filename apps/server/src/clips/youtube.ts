@@ -26,7 +26,8 @@ export async function subtitles(youtubeId: string): Promise<Segment[]> {
   try {
     const command = process.env.YTDLP_COMMAND?.trim() || 'yt-dlp';
     // The id was validated as 11 safe characters, and no shell is involved.
-    const args = ['--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', 'en.*', '--sub-format', 'json3/vtt', '--no-playlist', '-o', join(dir, 'v'), watchUrl(youtubeId)];
+    const deno = process.env.YTDLP_DENO_PATH?.trim();
+    const args = [...(deno ? ['--js-runtimes', `deno:${deno}`] : []), '--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', 'en.*', '--sub-format', 'json3/vtt', '--no-playlist', '-o', join(dir, 'v'), watchUrl(youtubeId)];
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const child = spawn(command, args, { windowsHide: true });
       let err = '';

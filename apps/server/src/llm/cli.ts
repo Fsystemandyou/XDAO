@@ -5,6 +5,13 @@
  *
  * Nothing from a post ever goes onto the command line: the prompt travels
  * through standard input or through a file in a private temporary folder.
+ *
+ * Checked against the tools' documentation in December 2026:
+ *   agy --input-format stream-json --output-format stream-json
+ *     reads one JSON line per prompt from standard input and prints events,
+ *     the last of which ("result") carries the answer;
+ *   claude -p --output-format json
+ *     reads the prompt from standard input and prints one JSON envelope.
  */
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -17,11 +24,12 @@ export interface CliProvider {
   /** Full command line, set by the operator in .env. */
   command: string;
   /**
-   * "stdin": the prompt is piped to the command.
+   * "stdin": the prompt is piped to the command as plain text.
+   * "stream-json": the prompt is piped as one JSON line, the way agy expects it.
    * "file": the prompt is saved as prompt.md in the working folder and the
    * command line tells the tool to read that file.
    */
-  promptVia: 'stdin' | 'file';
+  promptVia: 'stdin' | 'file' | 'stream-json';
   timeoutMs: number;
 }
 
@@ -30,20 +38,71 @@ export class QuotaError extends Error {}
 
 const QUOTA_SIGNS = /quota|rate.?limit|usage limit|limit reached|limit exceeded|resource.?exhausted|too many requests|\b429\b|try again (in|later)/i;
 
-/** Command-line tools wrap the answer in their own JSON envelope; take the text out of it. */
-export function unwrapCliOutput(stdout: string): { text: string; failed: boolean } {
+type Unwrapped = { text: string; failed: boolean };
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * One envelope of either tool.
+ *   Claude Code: {"type":"result","is_error":false,"result":"..."}
+ *   agy:         {"status":"SUCCESS","response":"...","error":...}
+ */
+function readEnvelope(envelope: Record<string, unknown>): Unwrapped | null {
+  const inner = typeof envelope.result === 'string' ? envelope.result : typeof envelope.response === 'string' ? envelope.response : null;
+  const failed =
+    envelope.is_error === true ||
+    (typeof envelope.status === 'string' && envelope.status !== 'SUCCESS') ||
+    (envelope.error !== undefined && envelope.error !== null && envelope.error !== '');
+  if (inner !== null) return { text: inner.trim(), failed };
+  if (!failed) return null;
+  const error = typeof envelope.error === 'string' ? envelope.error : JSON.stringify(envelope.error ?? envelope.status);
+  return { text: error, failed: true };
+}
+
+/** agy's event stream: one JSON object per line, the answer in the last "result" event. */
+function readEventStream(output: string): Unwrapped | null {
+  const lines = output.split('\n').map((l) => l.trim()).filter(Boolean);
+  let isStream = false;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let event: Record<string, unknown> | null = null;
+    try {
+      event = asObject(JSON.parse(lines[i]!));
+    } catch {
+      continue;
+    }
+    if (!event || typeof event.event !== 'string') continue;
+    isStream = true;
+    if (event.event !== 'result') continue;
+    return readEnvelope(asObject(event.result) ?? event) ?? { text: '', failed: true };
+  }
+  // Events were printed but the run ended before its result: that is a failure, not an answer.
+  return isStream ? { text: '', failed: true } : null;
+}
+
+/** Command-line tools wrap the answer in their own JSON; take the text out of it. */
+export function unwrapCliOutput(stdout: string): Unwrapped {
   const trimmed = stdout.trim();
+  const fromStream = readEventStream(trimmed);
+  if (fromStream) return fromStream;
   if (trimmed.startsWith('{')) {
     try {
-      const envelope = JSON.parse(trimmed) as Record<string, unknown>;
-      // Claude Code: {"type":"result","is_error":false,"result":"..."}; Gemini-style: {"response":"..."}
-      const inner = typeof envelope.result === 'string' ? envelope.result : typeof envelope.response === 'string' ? envelope.response : null;
-      if (inner !== null) return { text: inner.trim(), failed: envelope.is_error === true };
+      const envelope = asObject(JSON.parse(trimmed));
+      const read = envelope ? readEnvelope(envelope) : null;
+      if (read) return read;
     } catch {
       // Not an envelope: the answer itself starts with "{".
     }
   }
   return { text: trimmed, failed: false };
+}
+
+/** What is written to the tool's standard input. */
+export function stdinFor(promptVia: CliProvider['promptVia'], prompt: string): string {
+  if (promptVia === 'stdin') return prompt;
+  if (promptVia === 'stream-json') return `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`;
+  return '';
 }
 
 export async function runCli(provider: CliProvider, prompt: string): Promise<string> {
@@ -86,7 +145,7 @@ export async function runCli(provider: CliProvider, prompt: string): Promise<str
 
       // A tool that does not read standard input closes it early; that is not an error.
       child.stdin.on('error', () => undefined);
-      child.stdin.end(provider.promptVia === 'stdin' ? prompt : '');
+      child.stdin.end(stdinFor(provider.promptVia, prompt));
     });
 
     if (timedOut) throw new Error(`${provider.name}: нет ответа за ${Math.round(provider.timeoutMs / 1000)} с.`);

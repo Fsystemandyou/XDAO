@@ -9,11 +9,16 @@ export const env = (name: string, fallback: string) => process.env[name]?.trim()
 
 export const llmMode = (): 'subscription' | 'api' => (env('LLM_MODE', 'subscription') === 'api' ? 'api' : 'subscription');
 
-const DEFAULT_GEMINI_CLI =
-  'agy -p "Read the file prompt.md in the current folder and follow it exactly. Reply with the final answer only, no commentary."';
+// agy reads prompts from standard input as JSON lines and prints events; the built-in
+// search_web tool is on by default, so the same command serves the hero search.
+const DEFAULT_GEMINI_CLI = 'agy --input-format stream-json --output-format stream-json';
 const DEFAULT_CLAUDE_CLI = 'claude -p --output-format json';
 // For the hero search the tools must be allowed to use the web.
 const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --allowedTools "WebSearch,WebFetch"';
+
+function promptMode(value: string): CliProvider['promptVia'] {
+  return value === 'file' || value === 'stdin' || value === 'stream-json' ? value : 'stdin';
+}
 
 export function cliProviderConfigs(search = false): CliProvider[] {
   const timeoutMs = Number(search ? env('LLM_SEARCH_TIMEOUT_SECONDS', '420') : env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000;
@@ -21,13 +26,13 @@ export function cliProviderConfigs(search = false): CliProvider[] {
     gemini: {
       name: 'gemini-cli',
       command: search ? env('GEMINI_CLI_SEARCH_COMMAND', env('GEMINI_CLI_COMMAND', DEFAULT_GEMINI_CLI)) : env('GEMINI_CLI_COMMAND', DEFAULT_GEMINI_CLI),
-      promptVia: env('GEMINI_CLI_PROMPT', 'file') === 'stdin' ? 'stdin' : 'file',
+      promptVia: promptMode(env('GEMINI_CLI_PROMPT', 'stream-json')),
       timeoutMs,
     },
     claude: {
       name: 'claude-cli',
       command: search ? env('CLAUDE_CLI_SEARCH_COMMAND', DEFAULT_CLAUDE_SEARCH_CLI) : env('CLAUDE_CLI_COMMAND', DEFAULT_CLAUDE_CLI),
-      promptVia: env('CLAUDE_CLI_PROMPT', 'stdin') === 'file' ? 'file' : 'stdin',
+      promptVia: promptMode(env('CLAUDE_CLI_PROMPT', 'stdin')),
       timeoutMs,
     },
   };

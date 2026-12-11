@@ -12,8 +12,8 @@ const post = (id: string, text: string, postedAt: string, views: number | null):
 describe('X check', () => {
   it('builds the search text and link', () => {
     const q = buildXQuery('Mirela "Mimi" Stroud', new Date('2026-11-11T15:00:00Z'));
-    assert.equal(q, '"Mirela Mimi Stroud" since:2026-11-11');
-    assert.equal(xSearchUrl(q), 'https://x.com/search?q=%22Mirela%20Mimi%20Stroud%22%20since%3A2026-11-11&src=typed_query');
+    assert.equal(q, '"Mirela Mimi Stroud" since:2026-11-11 -filter:replies');
+    assert.equal(xSearchUrl(q), 'https://x.com/search?q=%22Mirela%20Mimi%20Stroud%22%20since%3A2026-11-11%20-filter%3Areplies&src=typed_query');
   });
 
   it('matches the full name only as whole words', () => {

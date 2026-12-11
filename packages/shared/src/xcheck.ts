@@ -15,10 +15,10 @@ function day(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Search text for X: the exact name, posts since the given day. */
+/** Search text for X: the exact name, posts since the given day, replies left out. */
 export function buildXQuery(name: string, since: Date): string {
   const clean = name.replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
-  return `"${clean}" since:${day(since)}`;
+  return `"${clean}" since:${day(since)} -filter:replies`;
 }
 
 export function xSearchUrl(query: string): string {
