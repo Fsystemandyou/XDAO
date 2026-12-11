@@ -165,6 +165,9 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
     repeats: post.repeats ?? 0,
     continuations: post.bestContinuation ? 1 : 0,
     bestContinuationViews: post.bestContinuation ?? null,
+    story: post.bestContinuation
+      ? { threadStatus: 'done', threadError: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена' }
+      : null,
   };
 }
 

@@ -26,6 +26,15 @@ export interface CategoryCount extends CategoryInfo {
   count: number;
 }
 
+/** State of the latest thread started from a post. Plot fields are null until the analysis is done. */
+export interface CardStory {
+  threadStatus: ThreadStatus;
+  threadError: string | null;
+  plot: string | null;
+  shockType: string | null;
+  antagonist: string | null;
+}
+
 /** One card of the "Продолжить нить" feed. */
 export interface FeedCard {
   postId: string;
@@ -46,6 +55,8 @@ export interface FeedCard {
   continuations: number;
   /** Views of the best post published from those threads. */
   bestContinuationViews: number | null;
+  /** The latest thread started from this post and what it found out about the plot. */
+  story: CardStory | null;
   /** False when a thread must not be started from this post. */
   canContinue: boolean;
   blockedReason: string | null;

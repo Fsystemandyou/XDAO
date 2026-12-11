@@ -8,6 +8,7 @@ import {
   type FeedRow,
   type NicheInfo,
   type Snapshot,
+  type ThreadStatus,
 } from '@xdao/shared';
 import type { Db } from './db';
 
@@ -55,6 +56,11 @@ type PostRow = {
   repeats: number;
   continuations: number;
   best_continuation_views: string | null;
+  thread_status: ThreadStatus | null;
+  thread_error: string | null;
+  plot: string | null;
+  shock_type: string | null;
+  story_antagonist: string | null;
 }
 
 // Posts of the niche inside its time window whose latest view count passed the threshold.
@@ -76,11 +82,20 @@ select
      from threads t
      join thread_posts tp on tp.thread_id = t.id
      join latest l2 on l2.post_id = tp.post_id
-    where t.source_post_id = p.id) as best_continuation_views
+    where t.source_post_id = p.id) as best_continuation_views,
+  st.thread_status, st.thread_error, st.plot, st.shock_type, st.story_antagonist
 from x_posts p
 join latest l on l.post_id = p.id
 left join heroes h on h.id = p.hero_id
 left join categories c on c.id = p.category_id
+left join lateral (
+  select t.status as thread_status, t.error as thread_error,
+         a.plot, a.shock_type, a.antagonist as story_antagonist
+    from threads t
+    left join plot_analyses a on a.thread_id = t.id
+   where t.source_post_id = p.id
+   order by t.created_at desc, t.id desc
+   limit 1) st on true
 where p.niche_id = $1
   and p.origin = 'feed'
   and p.posted_at >= now() - make_interval(hours => $2::int)
@@ -114,6 +129,9 @@ function toFeedRow(r: PostRow): FeedRow {
     repeats: r.repeats,
     continuations: r.continuations,
     bestContinuationViews: r.best_continuation_views === null ? null : Number(r.best_continuation_views),
+    story: r.thread_status
+      ? { threadStatus: r.thread_status, threadError: r.thread_error, plot: r.plot, shockType: r.shock_type, antagonist: r.story_antagonist }
+      : null,
   };
 }
 

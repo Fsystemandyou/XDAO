@@ -1,5 +1,5 @@
 import { tempoPerHour } from './tempo';
-import type { CategoryCount, CategoryInfo, FeedCard, HeroInfo, Snapshot } from './types';
+import type { CardStory, CategoryCount, CategoryInfo, FeedCard, HeroInfo, Snapshot } from './types';
 
 /** A post as stored, before view measurements are attached. */
 export interface FeedRow {
@@ -16,6 +16,7 @@ export interface FeedRow {
   repeats: number;
   continuations: number;
   bestContinuationViews: number | null;
+  story: CardStory | null;
 }
 
 export const MINOR_BLOCK_REASON = 'В посте несовершеннолетний. Нить по такому посту не запускается.';
@@ -50,6 +51,7 @@ export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null 
     repeats: row.repeats,
     continuations: row.continuations,
     bestContinuationViews: row.bestContinuationViews,
+    story: row.story,
     canContinue: blockReason(row) === null,
     blockedReason: blockReason(row),
   };

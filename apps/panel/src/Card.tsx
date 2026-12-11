@@ -1,4 +1,4 @@
-import { agoLabel, compactNumber, initials, type FeedCard } from '@xdao/shared';
+import { agoLabel, compactNumber, initials, type CardStory, type FeedCard } from '@xdao/shared';
 import { useState } from 'react';
 
 export interface RunState {
@@ -24,6 +24,50 @@ function Spark({ values }: { values: number[] }) {
     <svg className="spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.25" />
     </svg>
+  );
+}
+
+const THREAD_NOTE: Record<CardStory['threadStatus'], string> = {
+  queued: 'Нить в очереди, разбор сюжета скоро начнётся.',
+  analyzing: 'Разбираю сюжет…',
+  searching: 'Сюжет разобран. Поиск героев появится в следующем обновлении.',
+  filtering: 'Идёт отсев найденных героев.',
+  clipping: 'Идёт поиск клипов.',
+  done: 'Нить завершена.',
+  partial: 'Нить завершена по таймеру, найдено не всё.',
+  failed: 'Нить остановлена.',
+};
+
+/** What the latest thread found out about the post's plot. */
+function Story({ story }: { story: CardStory | null }) {
+  if (!story) {
+    return <p className="story-note">Разбор сюжета, типа шока и противника появится после запуска нити.</p>;
+  }
+  return (
+    <div className="story-note">
+      {story.plot && (
+        <dl className="story">
+          <dt>Сюжет</dt>
+          <dd>{story.plot}</dd>
+          {story.shockType && (
+            <>
+              <dt>Шок</dt>
+              <dd>{story.shockType}</dd>
+            </>
+          )}
+          {story.antagonist && (
+            <>
+              <dt>Противник</dt>
+              <dd>{story.antagonist}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      <p>
+        {THREAD_NOTE[story.threadStatus]}
+        {story.threadError && ` ${story.threadError}`}
+      </p>
+    </div>
   );
 }
 
@@ -92,7 +136,7 @@ export function Card({ card, run, onRun }: Props) {
       <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? 'Свернуть' : 'О чём история'}
       </button>
-      {open && <p className="story-note">Разбор сюжета, типа шока и противника появится после запуска нити.</p>}
+      {open && <Story story={card.story} />}
 
       <footer className="card-foot">
         <span className="foot-label">Новый поиск</span>

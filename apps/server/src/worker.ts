@@ -6,6 +6,7 @@
  */
 import { pool } from './db';
 import { geminiConfigured } from './llm/gemini';
+import { runQueuedThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
 import { planNiche } from './collect/planner';
@@ -41,6 +42,12 @@ async function tick(): Promise<void> {
       // Labelling trouble must not stop planning for the other niches.
       log(`${n.slug}: разметка не удалась: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  if (geminiConfigured()) {
+    const threads = await runQueuedThreads();
+    if (threads.analyzed > 0 || threads.failed > 0) log(`нити: сюжет разобран ${threads.analyzed}, остановлено ${threads.failed}`);
+    if (threads.quotaHit) log('нити: лимит Gemini исчерпан, продолжу позже');
   }
 
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.

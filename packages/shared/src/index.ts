@@ -10,3 +10,4 @@ export * from './counts';
 export * from './collect';
 export * from './labeling';
 export * from './wikidata';
+export * from './plot';
