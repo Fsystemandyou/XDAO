@@ -25,4 +25,13 @@ export const config = {
   defaultNiche: process.env.DEFAULT_NICHE ?? 'stories',
   migrationsDir: resolve(here, '../migrations'),
   panelDist: resolve(repoRoot, 'apps/panel/dist'),
+
+  /** One browser profile per collector account lives here. Holds live sessions: never commit or share. */
+  profilesDir: resolve(repoRoot, process.env.PROFILES_DIR ?? 'profiles'),
+  /** Agents run without a window by default; a Windows service has no desktop to show one on. */
+  agentHeadless: (process.env.AGENT_HEADLESS ?? '1') !== '0',
+  /** Pause between two tasks of one agent, seconds. */
+  agentTaskPauseSeconds: Number(process.env.AGENT_TASK_PAUSE_SECONDS ?? 20),
+  /** How many screens an agent scrolls when it reads a source. */
+  agentScrollScreens: Number(process.env.AGENT_SCROLL_SCREENS ?? 5),
 };

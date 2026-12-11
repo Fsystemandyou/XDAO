@@ -1,0 +1,196 @@
+/**
+ * Collector agents: one browser profile per account, each taking tasks from the queue.
+ *   npm run agent                 - all accounts with status "active"
+ *   npm run agent -- handle1 ...  - only the named accounts
+ *
+ * An agent reads pages the way a signed-in person would see them and stops the
+ * moment X asks for a login or shows a check. It never tries to get past either.
+ */
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { sourceUrl, type AccountStatus, type RawPost } from '@xdao/shared';
+import { chromium, type Page } from 'playwright';
+import { ingestPosts } from '../collect/ingest';
+import { claimTask, completeTask, failTask, releaseTask, type ClaimedTask } from '../collect/tasks';
+import { config } from '../config';
+import { pool } from '../db';
+import { migrate } from '../migrate';
+import { readPosts, sessionState, SELECTORS, type SessionState } from './extract';
+
+const IDLE_PAUSE_MS = 30_000;
+const SCROLL_PAUSE_MS = 1_500;
+const NAV_TIMEOUT_MS = 30_000;
+
+let stopping = false;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Sleeps in one-second steps so a stop request is noticed quickly. */
+async function pause(ms: number): Promise<void> {
+  for (let waited = 0; waited < ms && !stopping; waited += 1000) await sleep(Math.min(1000, ms - waited));
+}
+
+interface Account {
+  id: number;
+  nicheId: number;
+  handle: string;
+}
+
+/** Raised when the page shows that the account can no longer work. */
+class SessionStopped extends Error {
+  constructor(readonly state: Exclude<SessionState, 'ok'>) {
+    super(`session ${state}`);
+  }
+}
+
+const STOP_NOTES: Record<Exclude<SessionState, 'ok'>, { status: AccountStatus; note: string }> = {
+  logged_out: { status: 'logged_out', note: 'X просит войти в аккаунт.' },
+  limited: { status: 'limited', note: 'X показал проверку или ограничил аккаунт.' },
+  unknown: { status: 'limited', note: 'Страница X не распознана: это не лента и не форма входа. Проверьте аккаунт вручную.' },
+};
+
+async function markStopped(account: Account, state: Exclude<SessionState, 'ok'>): Promise<void> {
+  const { status, note } = STOP_NOTES[state];
+  await pool.query(
+    `update accounts set status = $2, note = $3, status_changed_at = now() where id = $1 and status = 'active'`,
+    [account.id, status, note],
+  );
+}
+
+async function currentStatus(accountId: number): Promise<AccountStatus | null> {
+  const { rows } = await pool.query<{ status: AccountStatus }>('select status from accounts where id = $1', [accountId]);
+  return rows[0]?.status ?? null;
+}
+
+async function open(page: Page, url: string): Promise<void> {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+  const state = await sessionState(page);
+  if (state !== 'ok') throw new SessionStopped(state);
+}
+
+/** Opens a source page and reads posts while scrolling a fixed number of screens. */
+async function readSource(page: Page, url: string): Promise<RawPost[]> {
+  await open(page, url);
+  // An empty source is normal: wait for the first post but do not fail without one.
+  await page.locator(SELECTORS.post).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
+
+  const seen = new Map<string, RawPost>();
+  for (let screen = 0; screen < config.agentScrollScreens && !stopping; screen++) {
+    for (const post of await readPosts(page)) seen.set(post.id, post);
+    await page.mouse.wheel(0, 2400);
+    await sleep(SCROLL_PAUSE_MS);
+  }
+  for (const post of await readPosts(page)) seen.set(post.id, post);
+  return [...seen.values()];
+}
+
+/** Opens each post and reads its current counters. */
+async function remeasure(page: Page, postIds: string[]): Promise<RawPost[]> {
+  const out: RawPost[] = [];
+  for (const id of postIds) {
+    if (stopping) break;
+    await open(page, `https://x.com/i/status/${id}`);
+    await page.locator(SELECTORS.post).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
+    const post = (await readPosts(page)).find((p) => p.id === id);
+    // A deleted or hidden post simply yields nothing.
+    if (post) out.push(post);
+    await sleep(SCROLL_PAUSE_MS);
+  }
+  return out;
+}
+
+async function runTask(page: Page, task: ClaimedTask): Promise<RawPost[]> {
+  if (task.kind === 'read_source') {
+    if (!task.source) throw new Error('Источник задания удалён.');
+    return readSource(page, sourceUrl(task.source.kind, task.source.value));
+  }
+  return remeasure(page, task.postIds);
+}
+
+async function runAgent(account: Account): Promise<void> {
+  const log = (msg: string) => console.log(`${new Date().toISOString()} [@${account.handle}] ${msg}`);
+  const profileDir = join(config.profilesDir, account.handle);
+  mkdirSync(profileDir, { recursive: true });
+
+  const context = await chromium.launchPersistentContext(profileDir, {
+    headless: config.agentHeadless,
+    viewport: { width: 1280, height: 900 },
+  });
+  const page = context.pages()[0] ?? (await context.newPage());
+
+  try {
+    await open(page, 'https://x.com/home');
+    log('сессия в порядке, беру задания');
+
+    while (!stopping) {
+      // The operator may have pressed "Пауза" in the panel.
+      if ((await currentStatus(account.id)) !== 'active') {
+        log('аккаунт больше не активен, останавливаюсь');
+        break;
+      }
+
+      const task = await claimTask(account.id, account.nicheId);
+      if (!task) {
+        await pause(IDLE_PAUSE_MS);
+        continue;
+      }
+
+      try {
+        const posts = await runTask(page, task);
+        const stored = await ingestPosts(account.nicheId, account.id, posts);
+        await completeTask(task.id, posts.length);
+        await pool.query('update accounts set last_seen_at = now() where id = $1', [account.id]);
+        log(`задание ${task.id}: постов ${posts.length}, новых ${stored.created}, замеров ${stored.measured}`);
+      } catch (err) {
+        if (err instanceof SessionStopped) {
+          await releaseTask(task.id);
+          throw err;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        await failTask(task.id, message);
+        log(`задание ${task.id} не выполнено: ${message}`);
+      }
+      await pause(config.agentTaskPauseSeconds * 1000);
+    }
+  } catch (err) {
+    if (err instanceof SessionStopped) {
+      await markStopped(account, err.state);
+      log(`остановлен: ${STOP_NOTES[err.state].note}`);
+    } else {
+      log(`ошибка: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
+
+async function main(): Promise<void> {
+  await migrate();
+  const only = process.argv.slice(2).map((h) => h.replace(/^@/, '').toLowerCase());
+
+  const { rows } = await pool.query<{ id: number; niche_id: number | null; handle: string }>(
+    `select id, niche_id, handle from accounts where status = 'active' order by handle`,
+  );
+  const accounts: Account[] = rows
+    .filter((r) => r.niche_id !== null && (only.length === 0 || only.includes(r.handle.toLowerCase())))
+    .map((r) => ({ id: r.id, nicheId: r.niche_id!, handle: r.handle }));
+
+  if (accounts.length === 0) {
+    console.log('Нет активных аккаунтов. Добавьте аккаунт в панели и войдите: npm run agent:login -- <имя>');
+    return;
+  }
+
+  const stop = () => {
+    stopping = true;
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+
+  console.log(`Запускаю агентов: ${accounts.map((a) => '@' + a.handle).join(', ')}`);
+  await Promise.all(accounts.map(runAgent));
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(() => pool.end());

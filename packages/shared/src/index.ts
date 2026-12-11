@@ -6,3 +6,5 @@ export * from './postUrl';
 export * from './format';
 export * from './feed';
 export * from './demo';
+export * from './counts';
+export * from './collect';

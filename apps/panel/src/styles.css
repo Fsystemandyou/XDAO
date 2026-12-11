@@ -579,3 +579,184 @@ h2 {
   color: var(--muted);
   max-width: 64ch;
 }
+
+/* ---------- accounts tab ---------- */
+
+button.section {
+  background: none;
+  border-width: 0 0 2px;
+  border-style: solid;
+  border-color: transparent;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+button.section:hover,
+button.section.is-current {
+  color: var(--bone);
+}
+
+button.section.is-current {
+  border-bottom-color: var(--bone);
+}
+
+.block {
+  margin-bottom: 36px;
+}
+
+.block-title {
+  font-size: 22px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.block-note {
+  margin: 6px 0 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  max-width: 76ch;
+}
+
+.rows {
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'main hint actions'
+    'main meta actions';
+  column-gap: 20px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.row.is-off .row-name,
+.row.is-off .row-meta {
+  color: var(--dim);
+}
+
+.row-main {
+  grid-area: main;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.row-name {
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.row-kind {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  padding: 2px 5px;
+}
+
+.row-hint {
+  grid-area: hint;
+  margin: 0;
+  font-size: 13px;
+}
+
+.row-meta {
+  grid-area: meta;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Source rows have no hint line: let the meta line take the middle. */
+.row:not(:has(.row-hint)) {
+  grid-template-areas: 'main meta actions';
+}
+
+.row-actions {
+  grid-area: actions;
+}
+
+.state {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 6px;
+  border: 1px solid currentColor;
+}
+
+.state-active {
+  color: var(--ours);
+}
+
+.state-paused {
+  color: var(--muted);
+}
+
+.state-logged_out {
+  color: var(--warm);
+}
+
+.state-limited {
+  color: var(--alert);
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.inline-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.inline-form label.grow {
+  flex: 1;
+  min-width: 220px;
+}
+
+.inline-form input,
+.inline-form select {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.inline-form input[type='number'] {
+  width: 110px;
+}
+
+@media (max-width: 760px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'main' 'hint' 'meta' 'actions';
+    row-gap: 6px;
+  }
+  .row:not(:has(.row-hint)) {
+    grid-template-areas: 'main' 'meta' 'actions';
+  }
+}

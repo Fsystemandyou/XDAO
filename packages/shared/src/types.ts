@@ -94,10 +94,39 @@ export interface CreateThreadResponse {
 
 export type AccountStatus = 'active' | 'paused' | 'logged_out' | 'limited';
 
+export interface AccountTask {
+  kind: 'read_source' | 'remeasure';
+  status: 'queued' | 'running' | 'done' | 'failed';
+  startedAt: string | null;
+  postsFound: number | null;
+  error: string | null;
+  /** What was read: "@handle", "список 123", "поиск: …" or "перемер N постов". */
+  target: string;
+}
+
 export interface AccountInfo {
   id: number;
   handle: string;
   status: AccountStatus;
+  statusChangedAt: string;
   lastSeenAt: string | null;
   note: string | null;
+  lastTask: AccountTask | null;
+}
+
+export interface SourceRow {
+  id: number;
+  kind: 'account' | 'list' | 'search';
+  value: string;
+  active: boolean;
+  intervalMinutes: number;
+  lastPlannedAt: string | null;
+}
+
+/** Everything the "Мои аккаунты" tab shows. */
+export interface CollectOverview {
+  accounts: AccountInfo[];
+  sources: SourceRow[];
+  queue: { queued: number; running: number; done24h: number; failed24h: number };
+  postsLast24h: number;
 }

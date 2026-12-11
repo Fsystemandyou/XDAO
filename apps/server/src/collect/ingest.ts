@@ -1,0 +1,44 @@
+import type { RawPost } from '@xdao/shared';
+import { withTransaction } from '../db';
+
+export interface IngestResult {
+  /** Posts seen for the first time. */
+  created: number;
+  /** New view measurements stored. */
+  measured: number;
+}
+
+/**
+ * Stores what an agent read: each post once, plus a view measurement.
+ * Measurements closer than five minutes apart are skipped, so two agents
+ * reading the same post do not double the history.
+ */
+export async function ingestPosts(nicheId: number, accountId: number | null, posts: RawPost[]): Promise<IngestResult> {
+  const result: IngestResult = { created: 0, measured: 0 };
+  if (posts.length === 0) return result;
+
+  await withTransaction(async (client) => {
+    for (const post of posts) {
+      const inserted = await client.query(
+        `insert into x_posts (id, niche_id, author_handle, url, text, posted_at, collected_by)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (id) do nothing`,
+        [post.id, nicheId, post.authorHandle, post.url, post.text, post.postedAt, accountId],
+      );
+      result.created += inserted.rowCount ?? 0;
+
+      if (post.views === null) continue;
+      const measured = await client.query(
+        `insert into post_metrics (post_id, views, likes, reposts, replies)
+         select $1, $2::bigint, $3::bigint, $4::bigint, $5::bigint
+          where exists (select 1 from x_posts where id = $1)
+            and not exists (
+              select 1 from post_metrics m
+               where m.post_id = $1 and m.measured_at > now() - interval '5 minutes')`,
+        [post.id, post.views, post.likes, post.reposts, post.replies],
+      );
+      result.measured += measured.rowCount ?? 0;
+    }
+  });
+  return result;
+}

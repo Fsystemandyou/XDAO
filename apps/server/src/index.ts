@@ -1,8 +1,15 @@
 import { existsSync } from 'node:fs';
 import fastifyStatic from '@fastify/static';
-import type { AccountInfo } from '@xdao/shared';
-import Fastify from 'fastify';
+import Fastify, { type FastifyReply } from 'fastify';
 import { z } from 'zod';
+import {
+  addAccount,
+  addSource,
+  loadOverview,
+  setAccountPaused,
+  setSourceActive,
+  type ActionResult,
+} from './collect/overview';
 import { config } from './config';
 import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
@@ -22,24 +29,56 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/feed', async (req, repl
   return loadFeed(pool, niche);
 });
 
-app.get<{ Params: { slug: string } }>('/api/niches/:slug/accounts', async (req, reply) => {
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/collect', async (req, reply) => {
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
-  const { rows } = await pool.query<{
-    id: number;
-    handle: string;
-    status: AccountInfo['status'];
-    last_seen_at: Date | null;
-    note: string | null;
-  }>('select id, handle, status, last_seen_at, note from accounts where niche_id = $1 order by handle', [niche.id]);
-  const accounts: AccountInfo[] = rows.map((r) => ({
-    id: r.id,
-    handle: r.handle,
-    status: r.status,
-    lastSeenAt: r.last_seen_at ? r.last_seen_at.toISOString() : null,
-    note: r.note,
-  }));
-  return { accounts };
+  return loadOverview(niche.id);
+});
+
+const send = (reply: FastifyReply, result: ActionResult) =>
+  result.ok ? reply.send({ ok: true }) : reply.code(result.status).send({ error: result.error });
+
+const idParam = z.object({ id: z.coerce.number().int().positive() });
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/accounts', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  const body = z.object({ handle: z.string().min(1).max(40) }).safeParse(req.body);
+  if (!body.success) return reply.code(400).send({ error: 'Укажите имя аккаунта.' });
+  return send(reply, await addAccount(niche.id, body.data.handle));
+});
+
+app.post('/api/accounts/:id/pause', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный номер аккаунта.' });
+  return send(reply, await setAccountPaused(params.data.id, true));
+});
+
+app.post('/api/accounts/:id/resume', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный номер аккаунта.' });
+  return send(reply, await setAccountPaused(params.data.id, false));
+});
+
+const sourceBody = z.object({
+  kind: z.enum(['account', 'list', 'search']),
+  value: z.string().min(1).max(300),
+  intervalMinutes: z.number().int().min(10).max(1440).default(30),
+});
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/sources', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  const body = sourceBody.safeParse(req.body);
+  if (!body.success) return reply.code(400).send({ error: 'Проверьте тип, значение и интервал (от 10 минут).' });
+  return send(reply, await addSource(niche.id, body.data.kind, body.data.value, body.data.intervalMinutes));
+});
+
+app.post('/api/sources/:id/active', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ active: z.boolean() }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return send(reply, await setSourceActive(params.data.id, body.data.active));
 });
 
 const createThreadBody = z

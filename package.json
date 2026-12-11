@@ -17,7 +17,10 @@
     "build": "npm run build -w @xdao/panel",
     "migrate": "npm run migrate -w @xdao/server",
     "seed": "npm run seed -w @xdao/server",
-    "start": "npm run start -w @xdao/server"
+    "start": "npm run start -w @xdao/server",
+    "worker": "npm run worker -w @xdao/server",
+    "agent": "npm run agent -w @xdao/server --",
+    "agent:login": "npm run agent:login -w @xdao/server --"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

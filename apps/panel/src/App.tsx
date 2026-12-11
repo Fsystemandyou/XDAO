@@ -1,15 +1,18 @@
 import { parsePostUrls, type FeedResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, isDemo } from './api';
+import { Accounts } from './Accounts';
 import { Card, type RunState } from './Card';
 
 type View = 'hits' | 'ready';
 
-const SECTIONS: { label: string; ready: boolean }[] = [
-  { label: 'Сегодня', ready: true },
-  { label: 'Посты', ready: false },
-  { label: 'Мои аккаунты', ready: false },
-  { label: 'Аналитика', ready: false },
+type Section = 'today' | 'accounts';
+
+const SECTIONS: { label: string; id: Section | null }[] = [
+  { label: 'Сегодня', id: 'today' },
+  { label: 'Посты', id: null },
+  { label: 'Мои аккаунты', id: 'accounts' },
+  { label: 'Аналитика', id: null },
 ];
 
 function summarize(created: number, rejected: { input: string; reason: string }[]): RunState {
@@ -22,6 +25,7 @@ function summarize(created: number, rejected: { input: string; reason: string }[
 }
 
 export function App() {
+  const [section, setSection] = useState<Section>('today');
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>('hits');
@@ -85,10 +89,16 @@ export function App() {
         </div>
         <nav className="sections" aria-label="Разделы">
           {SECTIONS.map((s) =>
-            s.ready ? (
-              <span key={s.label} className="section is-current" aria-current="page">
+            s.id ? (
+              <button
+                key={s.label}
+                type="button"
+                className={section === s.id ? 'section is-current' : 'section'}
+                aria-current={section === s.id ? 'page' : undefined}
+                onClick={() => s.id && setSection(s.id)}
+              >
                 {s.label}
-              </span>
+              </button>
             ) : (
               <span key={s.label} className="section is-off" title="Раздел ещё не собран">
                 {s.label}
@@ -99,7 +109,9 @@ export function App() {
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
       </header>
 
-      <main className="page">
+      {section === 'accounts' && <Accounts />}
+
+      <main className="page" hidden={section !== 'today'}>
         <div className="title-row">
           <h1>Продолжить нить</h1>
           {feed && (
