@@ -2,6 +2,7 @@
  * Fills an empty database with the demo niche: invented heroes and posts.
  *   npm run seed            - only if the database has no niches
  *   npm run seed -- --reset - wipes all X DAO tables first
+ *   npm run seed -- --clear-demo - removes only the demo posts, keeps the niche and real data
  */
 import {
   DEMO_CATEGORIES,
@@ -15,6 +16,33 @@ import { migrate } from './migrate';
 
 const HOUR_MS = 3_600_000;
 const reset = process.argv.includes('--reset');
+const clearDemo = process.argv.includes('--clear-demo');
+
+/** Every demo post id starts with this prefix; real X ids of today are longer-lived numbers that never match it. */
+const DEMO_ID_PATTERN = '1990000000000000___';
+
+/**
+ * Removes the invented posts, their threads, heroes and placeholder accounts.
+ * The niche, its categories and everything collected for real stay.
+ */
+async function removeDemo(): Promise<string> {
+  await migrate();
+  const counts = await withTransaction(async (c) => {
+    const threads = await c.query('delete from threads where source_post_id like $1', [DEMO_ID_PATTERN]);
+    const posts = await c.query('delete from x_posts where id like $1', [DEMO_ID_PATTERN]);
+    const accounts = await c.query(`delete from accounts where handle like 'demo\\_agent\\_%'`);
+    // Demo heroes: the invented names, and only if no real post or candidate points at them.
+    const heroes = await c.query(
+      `delete from heroes h
+        where h.name = any($1::text[])
+          and not exists (select 1 from x_posts p where p.hero_id = h.id)
+          and not exists (select 1 from candidates k where k.hero_id = h.id)`,
+      [DEMO_POSTS.map((p) => p.hero?.name).filter((n): n is string => Boolean(n))],
+    );
+    return { threads: threads.rowCount ?? 0, posts: posts.rowCount ?? 0, accounts: accounts.rowCount ?? 0, heroes: heroes.rowCount ?? 0 };
+  });
+  return `Демо-данные удалены: постов ${counts.posts}, нитей ${counts.threads}, героев ${counts.heroes}, учётных записей-заглушек ${counts.accounts}. Ниша и категории сохранены.`;
+}
 
 async function seed(): Promise<string> {
   await migrate();
@@ -139,7 +167,7 @@ async function seed(): Promise<string> {
   return `Демо-ниша «${DEMO_NICHE.name}» создана: ${DEMO_POSTS.length} залётов.`;
 }
 
-seed()
+(clearDemo ? removeDemo() : seed())
   .then((message) => console.log(message))
   .catch((err) => {
     console.error('Не удалось заполнить базу:', err);
