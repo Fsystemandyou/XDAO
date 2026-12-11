@@ -11,3 +11,4 @@ export * from './collect';
 export * from './labeling';
 export * from './wikidata';
 export * from './plot';
+export * from './json';

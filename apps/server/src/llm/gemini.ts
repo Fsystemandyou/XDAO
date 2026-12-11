@@ -4,15 +4,13 @@
  * Every call is written to llm_calls for quota and cost tracking.
  */
 import { pool } from '../db';
+import { QuotaError } from './cli';
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const TIMEOUT_MS = 60_000;
 
 export const geminiModel = () => process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 export const geminiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
-
-/** The project's quota or rate limit is used up. Callers should wait, not retry at once. */
-export class QuotaError extends Error {}
 
 interface GeminiResponse {
   candidates?: { content?: { parts?: { text?: string }[] } }[];

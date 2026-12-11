@@ -3,6 +3,7 @@
  * whether a minor is involved. The prompt, the answer format and the checks on
  * the answer live here so they can be tested without calling a model.
  */
+import { extractJson } from './json';
 import type { CategoryInfo } from './types';
 
 export interface LabelInput {
@@ -86,15 +87,8 @@ function cleanText(value: unknown, maxLength: number): string | null {
  */
 export function parseLabels(answer: unknown, postIds: string[], categories: CategoryInfo[]): PostLabel[] {
   let data = answer;
-  if (typeof data === 'string') {
-    // Models sometimes wrap JSON in a code fence.
-    const body = data.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
-    try {
-      data = JSON.parse(body);
-    } catch {
-      return [];
-    }
-  }
+  // Models sometimes wrap JSON in a code fence or add a sentence around it.
+  if (typeof data === 'string') data = extractJson(data);
   const list: unknown = Array.isArray(data) ? data : (data as { labels?: unknown } | null)?.labels;
   if (!Array.isArray(list)) return [];
 

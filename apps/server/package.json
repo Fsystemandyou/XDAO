@@ -11,7 +11,8 @@
     "check": "tsc -p tsconfig.json",
     "worker": "tsx src/worker.ts",
     "agent": "tsx src/collector/agent.ts",
-    "agent:login": "tsx src/collector/login.ts"
+    "agent:login": "tsx src/collector/login.ts",
+    "llm:check": "tsx src/llm/check.ts"
   },
   "dependencies": {
     "@fastify/static": "^8.0.0",

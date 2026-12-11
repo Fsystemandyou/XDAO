@@ -3,6 +3,8 @@
  * format and the checks on the answer, testable without a model.
  */
 
+import { extractJson } from './json';
+
 export interface PlotAnalysis {
   /** The plot in a few words: "звезде недоплатили". */
   plot: string;
@@ -61,14 +63,7 @@ function text(value: unknown, max: number): string | null {
 /** Checks a model's answer. Returns null when the two fields the search depends on are missing. */
 export function parsePlot(answer: unknown): PlotAnalysis | null {
   let data = answer;
-  if (typeof data === 'string') {
-    const body = data.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
-    try {
-      data = JSON.parse(body);
-    } catch {
-      return null;
-    }
-  }
+  if (typeof data === 'string') data = extractJson(data);
   if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
   const row = data as Record<string, unknown>;
 

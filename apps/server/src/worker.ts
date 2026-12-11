@@ -5,7 +5,7 @@
  * Run one copy. A second copy notices the first and exits.
  */
 import { pool } from './db';
-import { geminiConfigured } from './llm/gemini';
+import { llmConfigured, llmDescription } from './llm';
 import { runQueuedThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
@@ -33,21 +33,21 @@ async function tick(): Promise<void> {
       log(`${n.slug}: чтений источников ${plan.sourceReads}, заданий на перемер ${plan.remeasureTasks}`);
     }
 
-    if (!geminiConfigured()) continue;
+    if (!llmConfigured()) continue;
     try {
       const labels = await labelPending(n.id);
       if (labels.labeled > 0) log(`${n.slug}: размечено постов ${labels.labeled}`);
-      if (labels.quotaHit) log(`${n.slug}: лимит Gemini исчерпан, разметка продолжится позже`);
+      if (labels.quotaHit) log(`${n.slug}: лимит ИИ исчерпан, разметка продолжится позже`);
     } catch (err) {
       // Labelling trouble must not stop planning for the other niches.
       log(`${n.slug}: разметка не удалась: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  if (geminiConfigured()) {
+  if (llmConfigured()) {
     const threads = await runQueuedThreads();
     if (threads.analyzed > 0 || threads.failed > 0) log(`нити: сюжет разобран ${threads.analyzed}, остановлено ${threads.failed}`);
-    if (threads.quotaHit) log('нити: лимит Gemini исчерпан, продолжу позже');
+    if (threads.quotaHit) log('нити: лимит ИИ исчерпан, продолжу позже');
   }
 
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  log(geminiConfigured() ? 'запущен, разметка постов включена' : 'запущен; GEMINI_API_KEY не задан, разметка постов выключена');
+  log(llmConfigured() ? `запущен, ИИ включён (${llmDescription()})` : `запущен, ИИ выключен (${llmDescription()})`);
   const stop = () => {
     stopping = true;
   };

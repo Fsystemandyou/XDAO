@@ -1,0 +1,67 @@
+/**
+ * The one place the rest of the server calls a model from.
+ *
+ * LLM_MODE=subscription (default): official command-line tools signed in with
+ *   ordinary accounts. Gemini through Antigravity CLI first, Claude Code second
+ *   when Gemini's quota runs out. No API keys.
+ * LLM_MODE=api: Gemini REST API with GEMINI_API_KEY.
+ */
+import { pool } from '../db';
+import { ProviderChain, type ChainEvent } from './chain';
+import { cliProviders, env, llmMode } from './providers';
+import { geminiConfigured, generateJson as geminiApiJson } from './gemini';
+
+export { QuotaError } from './cli';
+export { llmMode } from './providers';
+
+function logEvent(purpose: string) {
+  return (event: ChainEvent) => {
+    void pool
+      .query(`insert into llm_calls (provider, model, purpose, status, error) values ($1, $2, $3, $4, $5)`, [
+        event.provider,
+        'subscription',
+        purpose,
+        event.status,
+        event.error?.slice(0, 500) ?? null,
+      ])
+      .catch(() => undefined); // Bookkeeping must never break the call itself.
+  };
+}
+
+// One chain for the whole process, so a provider that ran out of quota stays rested across calls.
+let currentPurpose = 'unknown';
+const chain = new ProviderChain(
+  cliProviders(),
+  Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
+  (event) => logEvent(currentPurpose)(event),
+);
+
+export function llmConfigured(): boolean {
+  return llmMode() === 'api' ? geminiConfigured() : chain.configured;
+}
+
+export function llmDescription(): string {
+  if (llmMode() === 'api') return geminiConfigured() ? 'ключ API Gemini' : 'режим API, но GEMINI_API_KEY не задан';
+  return `подписка, порядок: ${env('LLM_ORDER', 'gemini,claude')}`;
+}
+
+/**
+ * Asks for a JSON answer described by `schema`. Returns the raw answer text and
+ * who answered; the caller validates the content.
+ */
+export async function generateJson(
+  prompt: string,
+  schema: Record<string, unknown>,
+  purpose: string,
+): Promise<{ text: string; provider: string }> {
+  if (llmMode() === 'api') {
+    return { text: await geminiApiJson(prompt, schema, purpose), provider: 'gemini-api' };
+  }
+  // Command-line tools cannot be given a schema, so it goes into the prompt.
+  const full = `${prompt}
+
+Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
+${JSON.stringify(schema)}`;
+  currentPurpose = purpose;
+  return chain.generate(full);
+}

@@ -20,7 +20,8 @@
     "start": "npm run start -w @xdao/server",
     "worker": "npm run worker -w @xdao/server",
     "agent": "npm run agent -w @xdao/server --",
-    "agent:login": "npm run agent:login -w @xdao/server --"
+    "agent:login": "npm run agent:login -w @xdao/server --",
+    "llm:check": "npm run llm:check -w @xdao/server"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

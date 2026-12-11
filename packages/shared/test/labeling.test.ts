@@ -85,3 +85,20 @@ describe('parseLabels', () => {
     assert.deepEqual(parseLabels({ labels: [null, 5, 'x'] }, ids, DEMO_CATEGORIES), []);
   });
 });
+
+describe('extractJson', () => {
+  it('finds JSON in plain text, in a fence and between sentences', async () => {
+    const { extractJson } = await import('../src/index');
+    assert.deepEqual(extractJson('{"a":1}'), { a: 1 });
+    assert.deepEqual(extractJson('Here you go:\n```json\n{"a":[1,2]}\n```\nDone.'), { a: [1, 2] });
+    assert.deepEqual(extractJson('Sure. {"labels":[{"post_id":"1"}]} Hope it helps'), { labels: [{ post_id: '1' }] });
+    assert.deepEqual(extractJson('Result: [1, 2, 3].'), [1, 2, 3]);
+    assert.equal(extractJson('no json here'), undefined);
+    assert.equal(extractJson('broken {"a": }'), undefined);
+  });
+
+  it('lets the label parser read an answer wrapped in prose', () => {
+    const answer = 'Готово.\n{"labels":[{"post_id":"111","hero_name":"A","hero_descriptor":null,"category":"sport","involves_minor":false}]}\nЕсли нужно, уточню.';
+    assert.equal(parseLabels(answer, ['111'], DEMO_CATEGORIES).length, 1);
+  });
+});

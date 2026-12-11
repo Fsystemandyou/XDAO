@@ -8,7 +8,7 @@ import {
   type PostLabel,
 } from '@xdao/shared';
 import { pool, withTransaction } from '../db';
-import { generateJson, QuotaError } from '../llm/gemini';
+import { generateJson, QuotaError } from '../llm';
 
 const BATCH = 25;
 const MAX_BATCHES_PER_TICK = 4;
@@ -91,7 +91,7 @@ export async function labelPending(nicheId: number): Promise<LabelResult> {
         labelJsonSchema(categories.rows),
         'label_posts',
       );
-      const labels = parseLabels(answer, ids, categories.rows);
+      const labels = parseLabels(answer.text, ids, categories.rows);
       await applyLabels(nicheId, labels);
       result.labeled += labels.length;
     } catch (err) {

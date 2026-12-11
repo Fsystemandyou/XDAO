@@ -4,7 +4,7 @@
  */
 import { buildPlotPrompt, parsePlot, plotJsonSchema } from '@xdao/shared';
 import { pool } from '../db';
-import { generateJson, geminiModel, QuotaError } from '../llm/gemini';
+import { generateJson, QuotaError } from '../llm';
 
 /** A thread hands over whatever it has found this long after it starts. */
 export const THREAD_DEADLINE_MINUTES = 40;
@@ -78,7 +78,7 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
         plotJsonSchema(),
         'plot_analysis',
       );
-      const plot = parsePlot(answer);
+      const plot = parsePlot(answer.text);
       if (!plot) {
         await stop(thread.id, 'failed', 'Модель не смогла разобрать сюжет поста.');
         result.failed++;
@@ -91,7 +91,7 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
            set plot = excluded.plot, shock_type = excluded.shock_type, antagonist = excluded.antagonist,
                hero_role = excluded.hero_role, search_template = excluded.search_template,
                must_have = excluded.must_have, model = excluded.model`,
-        [thread.id, plot.plot, plot.shockType, plot.antagonist, plot.heroRole, plot.searchTemplate, JSON.stringify(plot.mustHave), geminiModel()],
+        [thread.id, plot.plot, plot.shockType, plot.antagonist, plot.heroRole, plot.searchTemplate, JSON.stringify(plot.mustHave), answer.provider],
       );
       await pool.query(`update threads set status = 'searching', round = 1 where id = $1`, [thread.id]);
       result.analyzed++;
