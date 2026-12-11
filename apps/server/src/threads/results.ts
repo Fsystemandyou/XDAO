@@ -48,9 +48,15 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
     has_wiki: boolean | null;
     niche_posts: number;
     sources: { url: string; title: string | null }[];
+    clip_state: ThreadCandidate['clipState'];
+    clip_note: string | null;
+    clip: ThreadCandidate['clip'];
   }>(
     `select c.id, c.name, c.story, c.year_public, c.counterpart, c.round, c.period, c.status, c.reject_reason, c.fame_score,
-            h.descriptor, h.birth_year, h.image_url, h.has_wiki,
+            h.descriptor, h.birth_year, h.image_url, h.has_wiki, c.clip_state, c.clip_note,
+            (select jsonb_build_object('youtubeId', k.youtube_id, 'title', k.title, 'channel', k.channel,
+                                       'startS', k.start_s, 'endS', k.end_s, 'speaker', k.speaker, 'quote', k.quote)
+               from clips k where k.candidate_id = c.id and k.verdict = 'ok' order by k.id limit 1) as clip,
             (select count(*)::int from x_posts p
               where p.hero_id = c.hero_id and p.niche_id = t.niche_id) as niche_posts,
             coalesce((select jsonb_agg(jsonb_build_object('url', s.url, 'title', s.title) order by s.id)
@@ -93,6 +99,9 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
       /** How many times the niche already posted about this hero. */
       nichePosts: c.niche_posts,
       sources: c.sources,
+      clipState: c.clip_state,
+      clipNote: c.clip_note,
+      clip: c.clip,
     })),
   };
 }

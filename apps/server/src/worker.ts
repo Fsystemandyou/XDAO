@@ -6,7 +6,7 @@
  */
 import { pool } from './db';
 import { llmConfigured, llmDescription } from './llm';
-import { runQueuedThreads, runSearchingThreads } from './threads/runner';
+import { runClippingThreads, runQueuedThreads, runSearchingThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
 import { planNiche } from './collect/planner';
@@ -52,6 +52,10 @@ async function tick(): Promise<void> {
     const search = await runSearchingThreads();
     if (search.rounds > 0 || search.finished > 0) log(`нити: раундов поиска ${search.rounds}, завершено нитей ${search.finished}`);
     if (search.quotaHit) log('нити: поиск ждёт обновления лимита ИИ');
+
+    const clips = await runClippingThreads();
+    if (clips.clips > 0 || clips.finished > 0) log(`нити: проверено героев на клипы ${clips.clips}, завершено нитей ${clips.finished}`);
+    if (clips.quotaHit) log('нити: клипы ждут обновления лимита ИИ');
   }
 
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.

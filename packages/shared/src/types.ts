@@ -161,6 +161,18 @@ export interface ThreadCandidate {
   /** How many times the niche already posted about this hero. */
   nichePosts: number;
   sources: { url: string; title: string | null }[];
+  /** pending = not looked for yet, found = clip below, none = nothing suitable, error = could not check. */
+  clipState: 'pending' | 'found' | 'none' | 'error';
+  clipNote: string | null;
+  clip: {
+    youtubeId: string;
+    title: string | null;
+    channel: string | null;
+    startS: number;
+    endS: number;
+    speaker: 'hero' | 'counterpart';
+    quote: string | null;
+  } | null;
 }
 
 export interface ThreadDetail {

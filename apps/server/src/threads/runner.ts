@@ -5,6 +5,7 @@
 import { afterRound, buildPlotPrompt, parsePlot, plotJsonSchema, type PlotAnalysis, type ThreadMode } from '@xdao/shared';
 import { pool } from '../db';
 import { generateJson, QuotaError } from '../llm';
+import { processClip } from '../clips/finder';
 import { runSearchRound, type ThreadContext } from './search';
 
 /** A thread hands over whatever it has found this long after it starts. */
@@ -167,8 +168,13 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
             ? 'Время вышло, подходящих героев не найдено.'
             : 'После трёх раундов подходящих героев не найдено.'
           : null;
-      await pool.query('update threads set status = $2, error = $3, finished_at = now() where id = $1', [row.id, outcome, error]);
-      result.finished++;
+      if (outcome === 'failed') {
+        await pool.query(`update threads set status = 'failed', error = $2, finished_at = now() where id = $1`, [row.id, error]);
+        result.finished++;
+      } else {
+        // Heroes are found: the thread now looks for their clips and ends after that.
+        await pool.query(`update threads set status = 'clipping', search_outcome = $2 where id = $1`, [row.id, outcome]);
+      }
     };
 
     if (row.deadline_passed) {
@@ -205,6 +211,62 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
     }
     result.rounds++;
     await finish(await acceptedBefore(), false);
+  }
+  return result;
+}
+
+const CLIPS_PER_TICK = 2;
+
+/**
+ * Looks for clips for the accepted heroes of threads in "clipping".
+ * A thread ends when every hero has been tried or its 40 minutes are up;
+ * heroes without a clip stay in the results, marked as such.
+ */
+export async function runClippingThreads(): Promise<{ clips: number; finished: number; quotaHit: boolean }> {
+  const result = { clips: 0, finished: 0, quotaHit: false };
+  const threads = await pool.query<{ id: number; deadline_passed: boolean }>(
+    `select id, (deadline_at is not null and deadline_at <= now()) as deadline_passed
+       from threads where status = 'clipping' order by started_at`,
+  );
+
+  for (const thread of threads.rows) {
+    const pending = thread.deadline_passed
+      ? { rows: [] }
+      : await pool.query<{ id: number; name: string; story: string; counterpart: string | null }>(
+          `select id, name, story, counterpart from candidates
+            where thread_id = $1 and status = 'accepted' and clip_state = 'pending' and clip_attempts < 2
+            order by fame_score desc nulls last, id
+            limit $2`,
+          [thread.id, CLIPS_PER_TICK],
+        );
+
+    let waiting = false;
+    for (const c of pending.rows) {
+      const done = await processClip({ candidateId: c.id, heroName: c.name, story: c.story, counterpart: c.counterpart });
+      if (!done) {
+        result.quotaHit = true;
+        waiting = true;
+        break;
+      }
+      result.clips++;
+    }
+    if (waiting) continue;
+
+    const left = await pool.query<{ n: number }>(
+      `select count(*)::int as n from candidates
+        where thread_id = $1 and status = 'accepted' and clip_state = 'pending' and clip_attempts < 2`,
+      [thread.id],
+    );
+    if (thread.deadline_passed || (left.rows[0]?.n ?? 0) === 0) {
+      await pool.query(
+        `update threads
+            set status = case when $2 then 'partial' else coalesce(search_outcome, 'partial') end,
+                finished_at = now()
+          where id = $1`,
+        [thread.id, thread.deadline_passed],
+      );
+      result.finished++;
+    }
   }
   return result;
 }

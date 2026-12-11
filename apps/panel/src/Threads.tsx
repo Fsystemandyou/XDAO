@@ -1,4 +1,5 @@
-import { REJECT_REASON_TEXT, agoLabel, initials, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, clock, embedUrl, initials, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { isDemo } from './api';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchThread, fetchThreads } from './api';
 
@@ -60,9 +61,53 @@ function Hero({ c }: { c: ThreadCandidate }) {
       </ul>
       <footer className="card-foot">
         <span className="foot-label">Клип</span>
-        <p className="story-note">Поиск клипа с нужным моментом появится в следующем обновлении.</p>
+        <Clip c={c} />
       </footer>
     </article>
+  );
+}
+
+const CLIP_STATE: Record<ThreadCandidate['clipState'], string> = {
+  pending: 'Клип ещё не искали.',
+  found: '',
+  none: 'Подходящего ролика не нашлось.',
+  error: 'Клип проверить не удалось.',
+};
+
+function Clip({ c }: { c: ThreadCandidate }) {
+  if (!c.clip) {
+    return (
+      <p className="story-note">
+        {CLIP_STATE[c.clipState]}
+        {c.clipState === 'error' && c.clipNote ? ` ${c.clipNote}` : ''}
+      </p>
+    );
+  }
+  const { clip } = c;
+  return (
+    <div className="clip">
+      {/* The demo clip is invented, so there is nothing to play. */}
+      {!isDemo && (
+        <iframe
+          src={embedUrl(clip.youtubeId, clip.startS, clip.endS)}
+          title={`Клип: ${c.name}`}
+          loading="lazy"
+          allow="encrypted-media; picture-in-picture"
+          allowFullScreen
+        />
+      )}
+      <p className="story-note">
+        <a href={watchUrl(clip.youtubeId, clip.startS)} target="_blank" rel="noreferrer">
+          {clip.title ?? 'Открыть на YouTube'}
+        </a>
+        {clip.channel && ` · ${clip.channel}`}
+      </p>
+      <p className="row-meta">
+        {clock(clip.startS)}–{clock(clip.endS)} · говорит {clip.speaker === 'hero' ? 'сам герой' : 'вторая сторона'}
+        {clip.quote && ` · «${clip.quote}»`}
+      </p>
+      <p className="story-note">Кто говорит, определено по субтитрам. Картинку (живая съёмка или фото) проверьте глазами.</p>
+    </div>
   );
 }
 
