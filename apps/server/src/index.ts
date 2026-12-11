@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -16,7 +16,9 @@ import { config } from './config';
 import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
 import { migrate } from './migrate';
+import { byteRange } from './range';
 import { createThreads } from './threads';
+import { buildPackage, clipFile } from './threads/package';
 import { listThreads, loadThread } from './threads/results';
 
 const unsafe = startupProblem(config.host, config.panelPassword);
@@ -155,6 +157,37 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, r
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
   return { threads: await listThreads(niche.id) };
+});
+
+/** The cut clip, for the player in the hero's card. Answers byte ranges so the player can seek. */
+app.get('/api/clips/:id/file', async (req, reply) => {
+  const id = Number((req.params as { id: string }).id);
+  const file = Number.isInteger(id) ? await clipFile(id) : null;
+  if (!file || !existsSync(file.path)) return reply.code(404).send({ error: 'Файл клипа не найден.' });
+
+  reply.header('content-type', 'video/mp4').header('accept-ranges', 'bytes').header('cache-control', 'private, max-age=3600');
+  const range = byteRange(req.headers.range, file.bytes);
+  if (range === 'unsatisfiable') return reply.code(416).header('content-range', `bytes */${file.bytes}`).send();
+  if (range) {
+    return reply
+      .code(206)
+      .header('content-range', `bytes ${range.start}-${range.end}/${file.bytes}`)
+      .header('content-length', range.end - range.start + 1)
+      .send(createReadStream(file.path, range));
+  }
+  return reply.header('content-length', file.bytes).send(createReadStream(file.path));
+});
+
+/** One archive per hero: the clip, the text of the post and a note with the sources. */
+app.get('/api/candidates/:id/package', async (req, reply) => {
+  const id = Number((req.params as { id: string }).id);
+  const pack = Number.isInteger(id) ? await buildPackage(id) : null;
+  if (!pack) return reply.code(404).send({ error: 'Для этого героя пока нет ни клипа, ни текста.' });
+  return reply
+    .header('content-type', 'application/zip')
+    .header('content-disposition', `attachment; filename="${pack.name}"`)
+    .header('content-length', pack.zip.length)
+    .send(pack.zip);
 });
 
 app.get('/api/threads/:id', async (req, reply) => {

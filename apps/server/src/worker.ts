@@ -11,6 +11,9 @@ import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks } from './collect/tasks';
+import { judgeMentions, planXChecks } from './collect/xcheck';
+import { retryClipFiles } from './clips/cutter';
+import { writePostTexts } from './threads/posttext';
 import { enrichPendingHeroes } from './enrich/wikidata';
 
 const TICK_MS = 60_000;
@@ -32,6 +35,9 @@ async function tick(): Promise<void> {
     if (plan.sourceReads > 0 || plan.remeasureTasks > 0) {
       log(`${n.slug}: чтений источников ${plan.sourceReads}, заданий на перемер ${plan.remeasureTasks}`);
     }
+
+    const searches = await planXChecks(n.id);
+    if (searches > 0) log(`${n.slug}: поисков в X поставлено ${searches}`);
 
     if (!llmConfigured()) continue;
     try {
@@ -56,7 +62,20 @@ async function tick(): Promise<void> {
     const clips = await runClippingThreads();
     if (clips.clips > 0 || clips.finished > 0) log(`нити: проверено героев на клипы ${clips.clips}, завершено нитей ${clips.finished}`);
     if (clips.quotaHit) log('нити: клипы ждут обновления лимита ИИ');
+
+    // Each of the next two is useful on its own: trouble in one must not stop the tick.
+    try {
+      const judged = await judgeMentions();
+      if (judged.judged > 0) log(`проверка в X: разобрано постов ${judged.judged}, про ту же историю ${judged.same}`);
+      const texts = await writePostTexts();
+      if (texts.written > 0) log(`тексты постов: написано ${texts.written}`);
+    } catch (err) {
+      log(`проверка в X или тексты не удались: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
+
+  const files = await retryClipFiles();
+  if (files.ready > 0 || files.failed > 0) log(`файлы клипов: готово ${files.ready}, не получилось ${files.failed}`);
 
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
   const heroes = await enrichPendingHeroes();

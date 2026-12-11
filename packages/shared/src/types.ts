@@ -106,7 +106,7 @@ export interface CreateThreadResponse {
 export type AccountStatus = 'active' | 'paused' | 'logged_out' | 'limited';
 
 export interface AccountTask {
-  kind: 'read_source' | 'remeasure';
+  kind: 'read_source' | 'remeasure' | 'search';
   status: 'queued' | 'running' | 'done' | 'failed';
   startedAt: string | null;
   postsFound: number | null;
@@ -172,7 +172,18 @@ export interface ThreadCandidate {
     endS: number;
     speaker: 'hero' | 'counterpart';
     quote: string | null;
+    /** The cut file: none = not made yet, ready = can be downloaded, error = could not be made (see note). */
+    file: { clipId: number; state: 'none' | 'ready' | 'error'; note: string | null; bytes: number | null; durationS: number | null; width: number | null; height: number | null };
   } | null;
+  /** Whether X already has posts about this story. */
+  xCheck: {
+    state: 'waiting' | 'clear' | 'found' | 'unsorted';
+    checkedAt: string | null;
+    /** Posts that mention the hero inside the repeat window, biggest first. */
+    posts: { url: string; authorHandle: string; text: string; postedAt: string; views: number | null; sameStory: boolean | null }[];
+  };
+  /** Ready text of the post, or null while it is being written. */
+  postText: string | null;
 }
 
 export interface ThreadDetail {

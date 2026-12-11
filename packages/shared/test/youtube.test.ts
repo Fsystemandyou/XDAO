@@ -109,7 +109,7 @@ describe('the moment', () => {
   });
 
   it('cuts a stretch that is too long and one that runs past the video', () => {
-    assert.equal(parseMoment({ ...good, end_s: 900 }, 0)?.endS, 125 + 150);
+    assert.equal(parseMoment({ ...good, end_s: 900 }, 0)?.endS, 125 + 140);
     assert.equal(parseMoment({ ...good, end_s: 900 }, 200)?.endS, 200);
   });
 

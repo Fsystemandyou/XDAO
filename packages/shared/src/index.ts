@@ -14,3 +14,6 @@ export * from './plot';
 export * from './json';
 export * from './search';
 export * from './youtube';
+export * from './xcheck';
+export * from './clipfile';
+export * from './posttext';

@@ -9,6 +9,7 @@ export interface ClaimedTask {
   kind: TaskKind;
   postIds: string[];
   source: { id: number; kind: SourceKind; value: string } | null;
+  search: { candidateId: number; query: string } | null;
 }
 
 /** Queues a read of one source unless one is already queued or running. Returns true if a task was created. */
@@ -31,6 +32,17 @@ export async function enqueueRemeasure(nicheId: number, postIds: string[]): Prom
   ]);
 }
 
+/** Queues a search on X for one hero unless one is already waiting. Returns true if a task was created. */
+export async function enqueueSearch(nicheId: number, candidateId: number, query: string): Promise<boolean> {
+  const inserted = await pool.query(
+    `insert into collect_tasks (niche_id, kind, candidate_id, query)
+     values ($1, 'search', $2, $3)
+     on conflict (candidate_id) where kind = 'search' and status in ('queued', 'running') do nothing`,
+    [nicheId, candidateId, query],
+  );
+  return (inserted.rowCount ?? 0) > 0;
+}
+
 /**
  * Hands the oldest queued task of the niche to an agent.
  * SKIP LOCKED lets several agents claim at once without waiting on each other
@@ -44,6 +56,8 @@ export async function claimTask(accountId: number, nicheId: number): Promise<Cla
     source_id: number | null;
     source_kind: SourceKind | null;
     source_value: string | null;
+    candidate_id: number | null;
+    query: string | null;
   }>(
     `with claimed as (
        update collect_tasks t
@@ -54,9 +68,9 @@ export async function claimTask(accountId: number, nicheId: number): Promise<Cla
            order by q.created_at
            for update skip locked
            limit 1)
-       returning t.id, t.kind, t.post_ids, t.source_id
+       returning t.id, t.kind, t.post_ids, t.source_id, t.candidate_id, t.query
      )
-     select c.id, c.kind, c.post_ids, c.source_id, s.kind as source_kind, s.value as source_value
+     select c.id, c.kind, c.post_ids, c.source_id, s.kind as source_kind, s.value as source_value, c.candidate_id, c.query
        from claimed c
        left join sources s on s.id = c.source_id`,
     [accountId, nicheId],
@@ -71,6 +85,7 @@ export async function claimTask(accountId: number, nicheId: number): Promise<Cla
       row.source_id !== null && row.source_kind !== null && row.source_value !== null
         ? { id: row.source_id, kind: row.source_kind, value: row.source_value }
         : null,
+    search: row.candidate_id !== null && row.query !== null ? { candidateId: row.candidate_id, query: row.query } : null,
   };
 }
 

@@ -2,8 +2,8 @@
  * Step 5 for one hero: find videos, read their subtitles, locate the moment
  * where the hero or the other side speaks about the story.
  *
- * Not checked automatically yet: whether the picture is live footage or a photo
- * with sound, and picture quality. The operator sees the clip in the card.
+ * The stretch is then cut and checked (clips/cutter.ts): a picture that does not
+ * move, a stretch without sound or a poor picture is refused.
  */
 import {
   buildMomentPrompt,
@@ -17,6 +17,7 @@ import {
 } from '@xdao/shared';
 import { pool } from '../db';
 import { generateJson, generateSearchJson, QuotaError } from '../llm';
+import { prepareClipFile } from './cutter';
 import { subtitles, videoInfo } from './youtube';
 
 const VIDEOS_TO_FIND = 4;
@@ -39,12 +40,14 @@ async function saveClip(candidateId: number, youtubeId: string, info: { title: s
   quote: string | null;
   verdict: 'ok' | 'rejected';
   reason: string | null;
-}): Promise<void> {
-  await pool.query(
+}): Promise<number> {
+  const { rows } = await pool.query<{ id: number }>(
     `insert into clips (candidate_id, youtube_id, title, channel, start_s, end_s, speaker, quote, verdict, reason)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+     returning id`,
     [candidateId, youtubeId, info?.title ?? null, info?.channel ?? null, fields.startS, fields.endS, fields.speaker, fields.quote, fields.verdict, fields.reason],
   );
+  return rows[0]!.id;
 }
 
 async function findClip(target: ClipTarget): Promise<Outcome> {
@@ -52,7 +55,10 @@ async function findClip(target: ClipTarget): Promise<Outcome> {
     buildVideoSearchPrompt({ heroName: target.heroName, story: target.story, counterpart: target.counterpart, max: VIDEOS_TO_FIND }),
     videoSearchSchema(),
   );
-  const videos = parseVideoCandidates(search.text, VIDEOS_TO_FIND);
+  // On a second attempt the videos already looked at are not looked at again.
+  const tried = await pool.query<{ youtube_id: string }>('select youtube_id from clips where candidate_id = $1', [target.candidateId]);
+  const seen = new Set(tried.rows.map((r) => r.youtube_id));
+  const videos = parseVideoCandidates(search.text, VIDEOS_TO_FIND).filter((v) => !seen.has(v.youtubeId));
 
   let checked = 0;
   for (const video of videos) {
@@ -85,7 +91,7 @@ async function findClip(target: ClipTarget): Promise<Outcome> {
     );
     const moment = parseMoment(answer.text, transcript.durationS);
     const verdict = clipVerdict(moment);
-    await saveClip(target.candidateId, video.youtubeId, info, {
+    const clipId = await saveClip(target.candidateId, video.youtubeId, info, {
       startS: moment?.startS ?? null,
       endS: moment?.endS ?? null,
       speaker: moment?.speaker ?? 'unknown',
@@ -93,7 +99,14 @@ async function findClip(target: ClipTarget): Promise<Outcome> {
       verdict: verdict.ok ? 'ok' : 'rejected',
       reason: verdict.reason ?? moment?.reason ?? null,
     });
-    if (verdict.ok) return 'found';
+    if (!verdict.ok || !moment) continue;
+
+    // The words fit. Now cut the stretch and look at the picture and the sound.
+    const file = await prepareClipFile({ id: clipId, youtubeId: video.youtubeId, startS: moment.startS, endS: moment.endS });
+    // A photo with a voice over it or a silent stretch is not a clip: try the next video.
+    if (file.state === 'rejected') continue;
+    // 'error' means a tool failed; the moment is kept and the file is retried later.
+    return 'found';
   }
   return 'none';
 }

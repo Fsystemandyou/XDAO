@@ -1,4 +1,4 @@
-import type { ThreadCandidate, ThreadDetail, ThreadMode, ThreadStatus, ThreadSummary } from '@xdao/shared';
+import { xCheckState, type ThreadCandidate, type ThreadDetail, type ThreadMode, type ThreadStatus, type ThreadSummary } from '@xdao/shared';
 import { pool } from '../db';
 
 /** Everything known about one thread: its state, the plot analysis and every candidate with the verdict. */
@@ -51,18 +51,30 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
     clip_state: ThreadCandidate['clipState'];
     clip_note: string | null;
     clip: ThreadCandidate['clip'];
+    x_checked_at: Date | null;
+    mentions: ThreadCandidate['xCheck']['posts'];
+    post_text: string | null;
   }>(
     `select c.id, c.name, c.story, c.year_public, c.counterpart, c.round, c.period, c.status, c.reject_reason, c.fame_score,
-            h.descriptor, h.birth_year, h.image_url, h.has_wiki, c.clip_state, c.clip_note,
+            h.descriptor, h.birth_year, h.image_url, h.has_wiki, c.clip_state, c.clip_note, c.x_checked_at, c.post_text,
             (select jsonb_build_object('youtubeId', k.youtube_id, 'title', k.title, 'channel', k.channel,
-                                       'startS', k.start_s, 'endS', k.end_s, 'speaker', k.speaker, 'quote', k.quote)
+                                       'startS', k.start_s, 'endS', k.end_s, 'speaker', k.speaker, 'quote', k.quote,
+                                       'file', jsonb_build_object('clipId', k.id, 'state', k.file_state, 'note', k.file_note, 'bytes', k.file_bytes,
+                                                                  'durationS', k.duration_s, 'width', k.width, 'height', k.height))
                from clips k where k.candidate_id = c.id and k.verdict = 'ok' order by k.id limit 1) as clip,
             (select count(*)::int from x_posts p
               where p.hero_id = c.hero_id and p.niche_id = t.niche_id) as niche_posts,
+            coalesce((select jsonb_agg(jsonb_build_object('url', m.url, 'authorHandle', m.author_handle, 'text', left(m.text, 280),
+                                                          'postedAt', m.posted_at, 'views', m.views, 'sameStory', m.same_story)
+                                       order by m.same_story desc nulls last, m.views desc nulls last, m.post_id)
+                        from x_mentions m
+                       where m.candidate_id = c.id
+                         and m.posted_at > now() - make_interval(days => n.repeat_window_days)), '[]'::jsonb) as mentions,
             coalesce((select jsonb_agg(jsonb_build_object('url', s.url, 'title', s.title) order by s.id)
                         from candidate_sources s where s.candidate_id = c.id), '[]'::jsonb) as sources
        from candidates c
        join threads t on t.id = c.thread_id
+       join niches n on n.id = t.niche_id
        left join heroes h on h.id = c.hero_id
       where c.thread_id = $1
       order by (c.status = 'accepted') desc, c.fame_score desc nulls last, c.id`,
@@ -102,6 +114,16 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
       clipState: c.clip_state,
       clipNote: c.clip_note,
       clip: c.clip,
+      xCheck: {
+        state: xCheckState({
+          checkedAt: c.x_checked_at?.toISOString() ?? null,
+          same: c.mentions.filter((m) => m.sameStory === true).length,
+          unsorted: c.mentions.filter((m) => m.sameStory === null).length,
+        }),
+        checkedAt: c.x_checked_at?.toISOString() ?? null,
+        posts: c.mentions,
+      },
+      postText: c.post_text,
     })),
   };
 }

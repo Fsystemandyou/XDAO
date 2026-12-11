@@ -202,7 +202,8 @@ export interface Moment {
 }
 
 export const CLIP_MIN_S = 8;
-export const CLIP_MAX_S = 150;
+/** X takes at most 2 minutes 20 seconds of video from an ordinary account. */
+export const CLIP_MAX_S = 140;
 
 export function buildMomentPrompt(req: {
   heroName: string;

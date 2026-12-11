@@ -4,7 +4,7 @@
  */
 
 export type SourceKind = 'account' | 'list' | 'search';
-export type TaskKind = 'read_source' | 'remeasure';
+export type TaskKind = 'read_source' | 'remeasure' | 'search';
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed';
 
 /** A post as an agent read it from the page, before it is stored. */

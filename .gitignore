@@ -8,3 +8,6 @@ dist/
 profiles/
 .DS_Store
 Thumbs.db
+
+# Cut clips
+media/

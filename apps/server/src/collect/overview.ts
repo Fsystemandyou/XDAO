@@ -9,8 +9,9 @@ import {
 } from '@xdao/shared';
 import { pool } from '../db';
 
-function taskTarget(kind: AccountTask['kind'], sourceKind: SourceKind | null, value: string | null, posts: number): string {
+function taskTarget(kind: AccountTask['kind'], sourceKind: SourceKind | null, value: string | null, posts: number, query: string | null): string {
   if (kind === 'remeasure') return `перемер постов: ${posts}`;
+  if (kind === 'search') return `проверка героя в X: ${query ?? ''}`;
   if (sourceKind === 'account') return `@${value}`;
   if (sourceKind === 'list') return `список ${value}`;
   if (sourceKind === 'search') return `поиск: ${value}`;
@@ -33,11 +34,12 @@ export async function loadOverview(nicheId: number): Promise<CollectOverview> {
     task_posts: number | null;
     source_kind: SourceKind | null;
     source_value: string | null;
+    task_query: string | null;
   }>(
     `select a.id, a.handle, a.status, a.status_changed_at, a.last_seen_at, a.note,
             t.kind as task_kind, t.status as task_status, t.started_at as task_started_at,
             t.posts_found, t.error as task_error, cardinality(t.post_ids) as task_posts,
-            s.kind as source_kind, s.value as source_value
+            s.kind as source_kind, s.value as source_value, t.query as task_query
        from accounts a
        left join lateral (
          select ct.* from collect_tasks ct
@@ -94,7 +96,7 @@ export async function loadOverview(nicheId: number): Promise<CollectOverview> {
                 startedAt: r.task_started_at ? r.task_started_at.toISOString() : null,
                 postsFound: r.posts_found,
                 error: r.task_error,
-                target: taskTarget(r.task_kind, r.source_kind, r.source_value, r.task_posts ?? 0),
+                target: taskTarget(r.task_kind, r.source_kind, r.source_value, r.task_posts ?? 0, r.task_query),
               }
             : null,
       }),

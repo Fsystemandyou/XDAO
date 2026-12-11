@@ -1,4 +1,4 @@
-import { REJECT_REASON_TEXT, agoLabel, clock, embedUrl, initials, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, embedUrl, initials, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
 import { isDemo } from './api';
 import { useCallback, useEffect, useState } from 'react';
 import { fetchThread, fetchThreads } from './api';
@@ -59,10 +59,19 @@ function Hero({ c }: { c: ThreadCandidate }) {
           </li>
         ))}
       </ul>
-      <footer className="card-foot">
+      <div className="card-part">
+        <span className="foot-label">Уже в X?</span>
+        <XCheck c={c} />
+      </div>
+      <div className="card-part">
         <span className="foot-label">Клип</span>
         <Clip c={c} />
-      </footer>
+      </div>
+      <div className="card-part">
+        <span className="foot-label">Текст поста</span>
+        <PostText c={c} />
+      </div>
+      <Download c={c} />
     </article>
   );
 }
@@ -87,7 +96,10 @@ function Clip({ c }: { c: ThreadCandidate }) {
   return (
     <div className="clip">
       {/* The demo clip is invented, so there is nothing to play. */}
-      {!isDemo && (
+      {!isDemo && clip.file.state === 'ready' && (
+        <video src={`/api/clips/${clip.file.clipId}/file`} controls preload="metadata" />
+      )}
+      {!isDemo && clip.file.state !== 'ready' && (
         <iframe
           src={embedUrl(clip.youtubeId, clip.startS, clip.endS)}
           title={`Клип: ${c.name}`}
@@ -106,8 +118,130 @@ function Clip({ c }: { c: ThreadCandidate }) {
         {clock(clip.startS)}–{clock(clip.endS)} · говорит {clip.speaker === 'hero' ? 'сам герой' : 'вторая сторона'}
         {clip.quote && ` · «${clip.quote}»`}
       </p>
-      <p className="story-note">Кто говорит, определено по субтитрам. Картинку (живая съёмка или фото) проверьте глазами.</p>
+      <ClipFile c={c} />
     </div>
+  );
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1_048_576).toFixed(1).replace('.', ',')} МБ`;
+}
+
+/** The state of the cut file under the clip. */
+function ClipFile({ c }: { c: ThreadCandidate }) {
+  const file = c.clip?.file;
+  if (!file || file.state === 'none') return <p className="story-note">Файл ещё не вырезан, пока доступен только просмотр на YouTube.</p>;
+  if (file.state === 'error') {
+    return <p className="run-note is-error">Вырезать файл не удалось. {file.note} Попытка повторится сама.</p>;
+  }
+  return (
+    <>
+      <p className="row-meta">
+        файл готов
+        {file.durationS !== null && ` · ${Math.round(file.durationS)} с`}
+        {file.width !== null && file.height !== null && ` · ${file.width}×${file.height}`}
+        {file.bytes !== null && ` · ${megabytes(file.bytes)}`}
+      </p>
+      <p className="story-note">
+        Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} Кто говорит, определено по субтитрам, посмотрите клип перед постом.
+      </p>
+    </>
+  );
+}
+
+function XCheck({ c }: { c: ThreadCandidate }) {
+  const { state, checkedAt, posts } = c.xCheck;
+  const same = posts.filter((p) => p.sameStory === true);
+  const rest = posts.filter((p) => p.sameStory !== true);
+  const when = checkedAt ? ` Проверено ${agoLabel(checkedAt)}.` : '';
+
+  const list = (items: typeof posts) => (
+    <ul className="mentions">
+      {items.map((p) => (
+        <li key={p.url}>
+          <div className="mention-head">
+            <a href={p.url} target="_blank" rel="noreferrer">
+              @{p.authorHandle}
+            </a>
+            <span>
+              {p.views !== null ? `${compactNumber(p.views)} просмотров · ` : ''}
+              {agoLabel(p.postedAt)}
+            </span>
+          </div>
+          <p className="story-note">{p.text}</p>
+        </li>
+      ))}
+    </ul>
+  );
+
+  return (
+    <div className="xcheck">
+      {state === 'waiting' && <p className="story-note">Ещё не проверяли: поиск ждёт свободного агента.</p>}
+      {state === 'clear' && <p className="run-note is-ok">Эту историю в X не нашли.{when}</p>}
+      {state === 'unsorted' && (
+        <p className="run-note is-warn">Героя упоминают в X, но про эту ли историю, ещё не разобрано.{when}</p>
+      )}
+      {state === 'found' && (
+        <>
+          <p className="run-note is-error">
+            Эту историю уже постили: {same.length}.{when}
+          </p>
+          {list(same)}
+        </>
+      )}
+      {rest.length > 0 && (
+        <details className="more">
+          <summary>Другие посты с этим именем: {rest.length}</summary>
+          {list(rest)}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function PostText({ c }: { c: ThreadCandidate }) {
+  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+  if (!c.postText) {
+    return <p className="story-note">{c.clipState === 'pending' ? 'Текст появится после поиска клипа.' : 'Текст ещё пишется.'}</p>;
+  }
+  const text = c.postText;
+  const copy = () => {
+    navigator.clipboard.writeText(text).then(
+      () => setCopied('yes'),
+      () => setCopied('failed'),
+    );
+  };
+  return (
+    <>
+      <p className="post-text">{text}</p>
+      <div className="post-actions">
+        <button type="button" className="btn" onClick={copy}>
+          {copied === 'yes' ? 'Скопировано' : 'Скопировать текст'}
+        </button>
+        <span className="row-meta">{[...text].length} знаков</span>
+      </div>
+      {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Выделите текст и скопируйте вручную.</p>}
+      <p className="story-note">Текст написан ИИ по найденной истории. Сверьте факты с источниками выше.</p>
+    </>
+  );
+}
+
+function Download({ c }: { c: ThreadCandidate }) {
+  const hasVideo = c.clip?.file.state === 'ready';
+  const hasText = Boolean(c.postText);
+  if (!hasVideo && !hasText) return null;
+  const label = hasVideo && hasText ? 'Скачать видео и текст' : hasVideo ? 'Скачать видео (текста ещё нет)' : 'Скачать текст (видео нет)';
+  if (isDemo) {
+    return (
+      <button type="button" className="btn btn-solid btn-wide" disabled title="В демо-режиме файлов нет">
+        {label}
+      </button>
+    );
+  }
+  return (
+    <a className="btn btn-solid btn-wide" href={`/api/candidates/${c.id}/package`} download>
+      {label}
+    </a>
   );
 }
 

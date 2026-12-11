@@ -38,4 +38,18 @@ export const config = {
   agentTaskPauseSeconds: Number(process.env.AGENT_TASK_PAUSE_SECONDS ?? 20),
   /** How many screens an agent scrolls when it reads a source. */
   agentScrollScreens: Number(process.env.AGENT_SCROLL_SCREENS ?? 5),
+  /** How many screens an agent scrolls on a search page of X. */
+  agentSearchScreens: Number(process.env.AGENT_SEARCH_SCREENS ?? 3),
+
+  /** "Is this story already on X": repeat the search this often, for this many days after the thread. */
+  xCheckEveryHours: Number(process.env.X_CHECK_EVERY_HOURS ?? 3),
+  xCheckForDays: Number(process.env.X_CHECK_FOR_DAYS ?? 3),
+
+  /** Cut clips are stored here. */
+  mediaDir: resolve(repoRoot, process.env.MEDIA_DIR ?? 'media'),
+  ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',
+  ffmpegCommand: process.env.FFMPEG_COMMAND?.trim() || 'ffmpeg',
+  ffprobeCommand: process.env.FFPROBE_COMMAND?.trim() || 'ffprobe',
+  /** Longest text of a post. 280 for an ordinary X account. */
+  postMaxChars: Number(process.env.POST_MAX_CHARS ?? 280),
 };
