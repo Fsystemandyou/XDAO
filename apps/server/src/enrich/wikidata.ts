@@ -45,7 +45,8 @@ async function pageviews12m(title: string): Promise<number> {
   return sumPageviews(json);
 }
 
-async function enrichHero(hero: { id: number; name: string }): Promise<boolean> {
+/** Looks one hero up now. Used by the thread filter, which cannot wait for the background pass. */
+export async function enrichHero(hero: { id: number; name: string }): Promise<boolean> {
   const entity = pickHeroEntity(await getEntities(await searchEntities(hero.name)), hero.name);
   if (!entity) {
     // Not on Wikidata under this exact name: remember that we looked.

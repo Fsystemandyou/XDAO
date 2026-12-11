@@ -1,0 +1,97 @@
+import { pool } from '../db';
+
+/** Everything known about one thread: its state, the plot analysis and every candidate with the verdict. */
+export async function loadThread(threadId: number) {
+  const thread = await pool.query<{
+    id: number;
+    status: string;
+    mode: string;
+    round: number;
+    error: string | null;
+    source_post_id: string | null;
+    source_url: string | null;
+    started_at: Date | null;
+    deadline_at: Date | null;
+    finished_at: Date | null;
+    plot: string | null;
+    shock_type: string | null;
+    antagonist: string | null;
+    hero_role: string | null;
+    must_have: string[] | null;
+  }>(
+    `select t.id, t.status, t.mode, t.round, t.error, t.source_post_id, t.source_url,
+            t.started_at, t.deadline_at, t.finished_at,
+            a.plot, a.shock_type, a.antagonist, a.hero_role, a.must_have
+       from threads t
+       left join plot_analyses a on a.thread_id = t.id
+      where t.id = $1`,
+    [threadId],
+  );
+  const t = thread.rows[0];
+  if (!t) return null;
+
+  const candidates = await pool.query<{
+    id: number;
+    name: string;
+    story: string;
+    year_public: number | null;
+    counterpart: string | null;
+    round: number;
+    period: string | null;
+    status: string;
+    reject_reason: string | null;
+    fame_score: string | null;
+    descriptor: string | null;
+    birth_year: number | null;
+    image_url: string | null;
+    has_wiki: boolean | null;
+    niche_posts: number;
+    sources: { url: string; title: string | null }[];
+  }>(
+    `select c.id, c.name, c.story, c.year_public, c.counterpart, c.round, c.period, c.status, c.reject_reason, c.fame_score,
+            h.descriptor, h.birth_year, h.image_url, h.has_wiki,
+            (select count(*)::int from x_posts p
+              where p.hero_id = c.hero_id and p.niche_id = t.niche_id) as niche_posts,
+            coalesce((select jsonb_agg(jsonb_build_object('url', s.url, 'title', s.title) order by s.id)
+                        from candidate_sources s where s.candidate_id = c.id), '[]'::jsonb) as sources
+       from candidates c
+       join threads t on t.id = c.thread_id
+       left join heroes h on h.id = c.hero_id
+      where c.thread_id = $1
+      order by (c.status = 'accepted') desc, c.fame_score desc nulls last, c.id`,
+    [threadId],
+  );
+
+  return {
+    id: t.id,
+    status: t.status,
+    mode: t.mode,
+    round: t.round,
+    error: t.error,
+    sourcePostId: t.source_post_id,
+    sourceUrl: t.source_url,
+    startedAt: t.started_at?.toISOString() ?? null,
+    deadlineAt: t.deadline_at?.toISOString() ?? null,
+    finishedAt: t.finished_at?.toISOString() ?? null,
+    plot: t.plot ? { plot: t.plot, shockType: t.shock_type, antagonist: t.antagonist, heroRole: t.hero_role, mustHave: t.must_have ?? [] } : null,
+    candidates: candidates.rows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      story: c.story,
+      yearPublic: c.year_public,
+      counterpart: c.counterpart,
+      round: c.round,
+      period: c.period,
+      status: c.status,
+      rejectReason: c.reject_reason,
+      fame: c.fame_score === null ? null : Number(c.fame_score),
+      descriptor: c.descriptor,
+      birthYear: c.birth_year,
+      imageUrl: c.image_url,
+      hasWiki: c.has_wiki ?? false,
+      /** How many times the niche already posted about this hero. */
+      nichePosts: c.niche_posts,
+      sources: c.sources,
+    })),
+  };
+}

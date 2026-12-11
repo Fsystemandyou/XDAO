@@ -1,10 +1,11 @@
 /**
- * Runs queued threads. Built so far: step 2, the analysis of the source post.
- * After it a thread waits in status "searching" for the hero search (next part of stage 4).
+ * Runs threads: step 2 (analysis of the source post), then search rounds with filters
+ * (steps 3, 4 and 6). Clips (step 5) are not built yet, so a thread ends after the search.
  */
-import { buildPlotPrompt, parsePlot, plotJsonSchema } from '@xdao/shared';
+import { afterRound, buildPlotPrompt, parsePlot, plotJsonSchema, type PlotAnalysis, type ThreadMode } from '@xdao/shared';
 import { pool } from '../db';
 import { generateJson, QuotaError } from '../llm';
+import { runSearchRound, type ThreadContext } from './search';
 
 /** A thread hands over whatever it has found this long after it starts. */
 export const THREAD_DEADLINE_MINUTES = 40;
@@ -105,6 +106,105 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
       await stop(thread.id, 'failed', err instanceof Error ? err.message.slice(0, 300) : 'Неизвестная ошибка.');
       result.failed++;
     }
+  }
+  return result;
+}
+
+type SearchingRow = {
+  id: number;
+  niche_id: number;
+  mode: ThreadMode;
+  round: number;
+  source_post_id: string | null;
+  deadline_passed: boolean;
+  hero_name: string | null;
+  plot: string;
+  shock_type: string | null;
+  antagonist: string | null;
+  hero_role: string | null;
+  search_template: string;
+  must_have: string[];
+  min_story_year: number;
+  repeat_window_days: number;
+  min_fame: number;
+};
+
+/**
+ * Advances threads that are searching: one round per thread per call.
+ * A thread finishes when it has five accepted heroes, after three rounds, or
+ * when its 40 minutes are up; in the last two cases it hands over what it found.
+ */
+export async function runSearchingThreads(): Promise<{ rounds: number; finished: number; quotaHit: boolean }> {
+  const result = { rounds: 0, finished: 0, quotaHit: false };
+  const threads = await pool.query<SearchingRow>(
+    `select t.id, t.niche_id, t.mode, t.round, t.source_post_id,
+            (t.deadline_at is not null and t.deadline_at <= now()) as deadline_passed,
+            h.name as hero_name,
+            a.plot, a.shock_type, a.antagonist, a.hero_role, a.search_template, a.must_have,
+            n.min_story_year, n.repeat_window_days, n.min_fame
+       from threads t
+       join plot_analyses a on a.thread_id = t.id
+       join niches n on n.id = t.niche_id
+       left join x_posts p on p.id = t.source_post_id
+       left join heroes h on h.id = p.hero_id
+      where t.status = 'searching'
+      order by t.started_at`,
+  );
+
+  for (const row of threads.rows) {
+    const acceptedBefore = async () =>
+      (await pool.query<{ n: number }>(`select count(*)::int as n from candidates where thread_id = $1 and status = 'accepted'`, [row.id])).rows[0]?.n ?? 0;
+
+    const finish = async (accepted: number, deadlinePassed: boolean) => {
+      const outcome = afterRound(accepted, row.round, deadlinePassed);
+      if (outcome === 'next_round') {
+        await pool.query('update threads set round = round + 1 where id = $1', [row.id]);
+        return;
+      }
+      const error =
+        outcome === 'failed'
+          ? deadlinePassed
+            ? 'Время вышло, подходящих героев не найдено.'
+            : 'После трёх раундов подходящих героев не найдено.'
+          : null;
+      await pool.query('update threads set status = $2, error = $3, finished_at = now() where id = $1', [row.id, outcome, error]);
+      result.finished++;
+    };
+
+    if (row.deadline_passed) {
+      await finish(await acceptedBefore(), true);
+      continue;
+    }
+
+    const plot: PlotAnalysis = {
+      plot: row.plot,
+      shockType: row.shock_type,
+      antagonist: row.antagonist,
+      heroRole: row.hero_role,
+      searchTemplate: row.search_template,
+      mustHave: Array.isArray(row.must_have) ? row.must_have : [],
+    };
+    const ctx: ThreadContext = {
+      id: row.id,
+      nicheId: row.niche_id,
+      mode: row.mode,
+      round: Math.max(1, row.round),
+      sourcePostId: row.source_post_id,
+      heroName: row.hero_name,
+      plot,
+      minStoryYear: row.min_story_year,
+      repeatWindowDays: row.repeat_window_days,
+      minFame: row.min_fame,
+    };
+
+    const round = await runSearchRound(ctx);
+    if (round.quotaHit) {
+      // Nobody could search: keep the round number and try again on a later tick, until the deadline.
+      result.quotaHit = true;
+      continue;
+    }
+    result.rounds++;
+    await finish(await acceptedBefore(), false);
   }
   return result;
 }

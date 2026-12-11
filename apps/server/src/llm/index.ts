@@ -65,3 +65,22 @@ ${JSON.stringify(schema)}`;
   currentPurpose = purpose;
   return chain.generate(full);
 }
+
+// The hero search uses its own command lines (web access allowed) and its own quota bookkeeping.
+const searchChain = new ProviderChain(
+  cliProviders(true),
+  Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
+  (event) => logEvent('hero_search')(event),
+);
+
+/** Like generateJson, but the model is allowed to search the web. Several calls may run at once. */
+export async function generateSearchJson(prompt: string, schema: Record<string, unknown>): Promise<{ text: string; provider: string }> {
+  if (llmMode() === 'api') {
+    return { text: await geminiApiJson(prompt, schema, 'hero_search', true), provider: 'gemini-api' };
+  }
+  const full = `${prompt}
+
+Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
+${JSON.stringify(schema)}`;
+  return searchChain.generate(full);
+}

@@ -15,6 +15,7 @@ import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
 import { migrate } from './migrate';
 import { createThreads } from './threads';
+import { loadThread } from './threads/results';
 
 const app = Fastify({ logger: true });
 
@@ -102,6 +103,13 @@ app.post('/api/threads', async (req, reply) => {
 
   const result = await createThreads(niche.id, body.data);
   return reply.code(result.threads.length > 0 ? 201 : 422).send(result);
+});
+
+app.get('/api/threads/:id', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный номер нити.' });
+  const thread = await loadThread(params.data.id);
+  return thread ?? reply.code(404).send({ error: 'Нить не найдена.' });
 });
 
 // In production the same process serves the built panel.

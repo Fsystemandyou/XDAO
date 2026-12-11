@@ -12,3 +12,4 @@ export * from './labeling';
 export * from './wikidata';
 export * from './plot';
 export * from './json';
+export * from './search';

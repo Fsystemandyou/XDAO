@@ -43,17 +43,30 @@ async function post(body: unknown): Promise<{ status: number; json: GeminiRespon
  * Asks for a JSON answer that follows `schema` and returns the answer text.
  * The caller validates the content: a schema narrows the answer, it does not make it trustworthy.
  */
-export async function generateJson(prompt: string, schema: Record<string, unknown>, purpose: string): Promise<string> {
+export async function generateJson(
+  prompt: string,
+  schema: Record<string, unknown>,
+  purpose: string,
+  webSearch = false,
+): Promise<string> {
   if (!geminiConfigured()) throw new Error('GEMINI_API_KEY не задан в .env.');
 
-  const request = (withSchema: boolean) => ({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: {
-      temperature: 0,
-      responseMimeType: 'application/json',
-      ...(withSchema ? { responseJsonSchema: schema } : {}),
-    },
-  });
+  // With Google Search switched on the answer comes as plain text: the format is described
+  // in the prompt and the caller extracts and validates the JSON.
+  const request = (withSchema: boolean) =>
+    webSearch
+      ? {
+          contents: [{ role: 'user', parts: [{ text: `${prompt}\n\nAnswer with one JSON value and nothing else. It must match this JSON Schema:\n${JSON.stringify(schema)}` }] }],
+          tools: [{ google_search: {} }],
+        }
+      : {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: 'application/json',
+            ...(withSchema ? { responseJsonSchema: schema } : {}),
+          },
+        };
 
   let { status, json } = await post(request(true));
   // If this API version does not accept the schema field, fall back to plain JSON mode:
