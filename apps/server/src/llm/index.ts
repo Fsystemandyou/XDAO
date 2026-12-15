@@ -46,10 +46,13 @@ function logEvent(purpose: string) {
 
 // One chain for the whole process, so a provider that ran out of quota stays rested across calls.
 let currentPurpose = 'unknown';
+const fallbackOnError = env('LLM_FALLBACK_ON_ERROR', '0') === '1';
 const chain = new ProviderChain(
   cliProviders(),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
   (event) => logEvent(currentPurpose)(event),
+  Date.now,
+  fallbackOnError,
 );
 
 export function llmConfigured(): boolean {
@@ -98,6 +101,8 @@ const searchChain = new ProviderChain(
   cliProviders(true),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
   (event) => logEvent('hero_search')(event),
+  Date.now,
+  fallbackOnError,
 );
 
 /** Like generateJson, but the model is allowed to search the web. Several calls may run at once. */

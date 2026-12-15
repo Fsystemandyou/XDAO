@@ -30,9 +30,22 @@ describe('order of the AI tools', () => {
     assert.equal(events.filter((e) => e.provider === 'gemini').length, 2);
   });
 
-  it('moves on when a tool fails for another reason, without resting it', async () => {
+  it("does not spend the second tool on the first one's faults", async () => {
     const events: ChainEvent[] = [];
     const chain = new ProviderChain([failing('gemini', new Error('нет ответа за 180 с.')), ok('claude')], 60_000, (e) => events.push(e));
+    await assert.rejects(chain.generate('q'), /нет ответа/);
+    assert.deepEqual(events.map((e) => `${e.provider}:${e.status}`), ['gemini:error']);
+  });
+
+  it('moves on after a fault only when asked to, without resting the tool', async () => {
+    const events: ChainEvent[] = [];
+    const chain = new ProviderChain(
+      [failing('gemini', new Error('нет ответа за 180 с.')), ok('claude')],
+      60_000,
+      (e) => events.push(e),
+      Date.now,
+      true,
+    );
     assert.equal((await chain.generate('q')).provider, 'claude');
     await chain.generate('q');
     assert.deepEqual(events.map((e) => `${e.provider}:${e.status}`), ['gemini:error', 'claude:ok', 'gemini:error', 'claude:ok']);

@@ -1,8 +1,12 @@
 /**
- * Tries model providers in order: the first one answers; when its quota is used up
- * or its call fails (no answer in time, the tool refused), the next one takes over.
- * A provider that ran out of quota is left alone for a while instead of being asked
- * again on every call; a provider that merely failed is tried again next time.
+ * Tries model providers in order: the first one answers, and when its quota is used up
+ * the next one takes over. A provider that ran out of quota is left alone for a while
+ * instead of being asked again on every call.
+ *
+ * A call that fails for another reason (no answer in time, the tool refused) is an error
+ * of that call: by default the next provider is NOT asked, because the second provider's
+ * subscription is not there to pay for the first one's faults. `fallbackOnError` turns
+ * that on for those who prefer an answer at any price.
  */
 import { QuotaError } from './cli';
 
@@ -27,6 +31,7 @@ export class ProviderChain {
     private readonly cooldownMs: number,
     private readonly onEvent: (event: ChainEvent) => void = () => undefined,
     private readonly now: () => number = Date.now,
+    private readonly fallbackOnError = false,
   ) {}
 
   get configured(): boolean {
@@ -59,7 +64,8 @@ export class ProviderChain {
         }
         lastFailure = err instanceof Error ? err : new Error(String(err));
         this.onEvent({ provider: provider.name, status: 'error', error: lastFailure.message, ms });
-        // Not a reason to rest the provider, but no reason to give up either: try the next one.
+        if (!this.fallbackOnError) throw lastFailure;
+        // Asked for: not a reason to rest the provider, but try the next one.
       }
     }
     throw lastFailure ?? lastQuota ?? new QuotaError('Все способы вызова ИИ ждут обновления лимита.');
