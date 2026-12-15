@@ -4,28 +4,40 @@ import type { Page } from 'playwright';
 /**
  * Everything that depends on X's page markup is in this file.
  *
- * STATUS: the selectors below were written from knowledge of the X web page and
- * checked only against a local test page with the same structure. They have not
- * yet been run against the live site. On the first live run compare a few posts
- * by eye; if X changed its markup, this is the only file to fix.
+ * STATUS: X replaced its page markup in 2026. The "new markup" part below was written
+ * from a dump of the live home page taken on 15.12.2026 (npm run agent:probe): posts,
+ * their text, replies, reposts and likes were on that page; a view count was not.
+ * The "old markup" part is kept because X may still serve the old page to some accounts;
+ * it was only ever checked against a local test page.
+ * When X changes the page again: run agent:probe, read probe.txt, fix this file.
  */
 export const SELECTORS = {
-  post: 'article[data-testid="tweet"]',
+  /** A post in either markup; used to wait until the page has filled. */
+  post: 'article[data-testid="tweet"], [role="article"][data-href*="/status/"]',
+  /** Present on every signed-in page: the main column of the old markup, the navigation link of the new one. */
+  mainColumn: '[data-testid="primaryColumn"], a[href="/notifications"]',
+
+  // New markup: a wrapper with the post address, the text marked with its language, a group of counters.
+  newPost: '[role="article"][data-href*="/status/"]',
+  newText: 'div[lang]',
+  newCounters: '[role="group"][aria-label]',
+
+  // Old markup.
+  oldPost: 'article[data-testid="tweet"]',
   text: '[data-testid="tweetText"]',
   time: 'time[datetime]',
   viewsLink: 'a[href$="/analytics"]',
   reply: '[data-testid="reply"]',
   repost: '[data-testid="retweet"], [data-testid="unretweet"]',
   like: '[data-testid="like"], [data-testid="unlike"]',
-  /** Present on every signed-in page. */
-  mainColumn: '[data-testid="primaryColumn"]',
 } as const;
 
 /** What the in-page function returns: raw strings, parsed later in Node. */
 interface DomPost {
   href: string;
   text: string;
-  datetime: string;
+  /** Null in the new markup, where the page shows only "13h"; the time is then taken from the post id. */
+  datetime: string | null;
   views: string | null;
   replies: string | null;
   reposts: string | null;
@@ -45,9 +57,71 @@ const READ_POSTS_IN_PAGE = `(sel) => {
     return el.getAttribute('aria-label') || el.textContent || null;
   };
   const viewsText = /^\\s*[\\d.,\\s]+[KMBкмтысмлнрд.]*\\s+(views|просмотр)/i;
-
   const posts = [];
-  for (const article of Array.from(document.querySelectorAll(sel.post))) {
+
+  // ---- New markup ----
+  for (const post of Array.from(document.querySelectorAll(sel.newPost))) {
+    // A post quoted inside another one is not a post of this page.
+    if (post.parentElement && post.parentElement.closest(sel.newPost)) continue;
+    const own = (el) => Boolean(el) && el.closest(sel.newPost) === post;
+
+    // Ads carry a filled "promoted" mark.
+    const promoted = Array.from(post.querySelectorAll('[id$="-promoted"]')).find(own);
+    if (promoted && (promoted.textContent || '').trim()) continue;
+
+    const textEl = Array.from(post.querySelectorAll(sel.newText)).find(own);
+    const group = Array.from(post.querySelectorAll(sel.newCounters)).find(
+      (g) => own(g) && g.querySelector('[data-engagement-action]'),
+    );
+    // Label of one counter, e.g. "654 Likes. Like"; null when the counter is not on the page.
+    const counter = (name) => {
+      const box = group ? group.querySelector('[data-engagement-action="' + name + '"]') : null;
+      if (!box) return null;
+      const el = box.matches('[aria-label]') ? box : box.querySelector('[aria-label]');
+      return (el && el.getAttribute('aria-label')) || box.textContent || '';
+    };
+    // A counter that is there but shows no number means zero.
+    const count = (name) => {
+      const text = counter(name);
+      if (text === null) return null;
+      return /\\d/.test(text) ? text : '0';
+    };
+
+    // Views: a counter of their own, a part of the group label, or any label that says "N views".
+    let views = null;
+    for (const name of ['views', 'view', 'analytics', 'impressions']) {
+      const text = counter(name);
+      if (text && /\\d/.test(text)) { views = text; break; }
+    }
+    if (!views && group) {
+      const part = (group.getAttribute('aria-label') || '').split(',').find((p) => viewsText.test(p));
+      if (part) views = part;
+    }
+    if (!views) {
+      const hit = Array.from(post.querySelectorAll('[aria-label]')).find((e) => own(e) && viewsText.test(e.getAttribute('aria-label') || ''));
+      if (hit) views = hit.getAttribute('aria-label');
+    }
+    if (!views) {
+      // Plain text such as "1.2M Views", the way a post's own page used to show it.
+      const hit = Array.from(post.querySelectorAll('span, a, div')).find(
+        (e) => own(e) && e.children.length <= 1 && viewsText.test(e.textContent || ''),
+      );
+      if (hit) views = hit.textContent;
+    }
+
+    posts.push({
+      href: post.getAttribute('data-href'),
+      text: textEl ? textEl.textContent || '' : '',
+      datetime: null,
+      views,
+      replies: count('reply'),
+      reposts: count('retweet'),
+      likes: count('like'),
+    });
+  }
+
+  // ---- Old markup ----
+  for (const article of Array.from(document.querySelectorAll(sel.oldPost))) {
     // Ads and "who to follow" blocks have no timestamp link: skip them.
     const time = article.querySelector(sel.time);
     const link = time ? time.closest('a') : null;
@@ -79,16 +153,31 @@ const READ_POSTS_IN_PAGE = `(sel) => {
 
 const STATUS_PATH = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{5,25})/;
 
+/** First millisecond of X's own clock: ids count time from here. */
+const X_EPOCH_MS = 1288834974657n;
+
+/**
+ * Moment of posting, read from the post id: X keeps milliseconds since 4 November 2010
+ * in the bits above the lowest 22. Null for ids from before that scheme or not numeric.
+ */
+export function postTimeFromId(id: string): number | null {
+  if (!/^\d{15,25}$/.test(id)) return null;
+  const ms = Number((BigInt(id) >> 22n) + X_EPOCH_MS);
+  return Number.isSafeInteger(ms) ? ms : null;
+}
+
 /** Posts currently rendered on the page, normalised. Posts without a readable link or date are dropped. */
 export async function readPosts(page: Page): Promise<RawPost[]> {
   const raw = await page.evaluate<DomPost[]>(`(${READ_POSTS_IN_PAGE})(${JSON.stringify(SELECTORS)})`);
   const posts: RawPost[] = [];
   for (const r of raw) {
-    const match = STATUS_PATH.exec(r.href);
-    const postedAt = Date.parse(r.datetime);
-    if (!match || !Number.isFinite(postedAt)) continue;
+    const match = STATUS_PATH.exec(r.href ?? '');
+    if (!match) continue;
     const handle = match[1]!;
     const id = match[2]!;
+    const shown = r.datetime ? Date.parse(r.datetime) : NaN;
+    const postedAt = Number.isFinite(shown) ? shown : postTimeFromId(id);
+    if (postedAt === null) continue;
     posts.push({
       id,
       authorHandle: handle,
@@ -112,10 +201,10 @@ export type SessionState = 'ok' | 'logged_out' | 'limited' | 'suspended' | 'unkn
  * writing these words in a post does not count.
  */
 const SUSPENDED_IN_PAGE = `(sel) => {
-  const main = document.querySelector(sel.mainColumn);
+  const main = document.querySelector('main') || document.querySelector('[data-testid="primaryColumn"]');
   if (!main) return false;
   const copy = main.cloneNode(true);
-  copy.querySelectorAll('article').forEach((a) => a.remove());
+  copy.querySelectorAll('article, [role="article"]').forEach((a) => a.remove());
   return /your account is suspended|account has been suspended/i.test(copy.textContent || '');
 }`;
 

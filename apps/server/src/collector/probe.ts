@@ -46,7 +46,7 @@ const PROBE_IN_PAGE = `(sel) => {
  * tag, the attributes that can serve as anchors, and the first words of each text.
  * Wrappers that carry nothing are skipped, pictures and icons are not descended into.
  */
-const OUTLINE_IN_PAGE = `(limit) => {
+const OUTLINE_IN_PAGE = `(postLimit) => {
   const cut = (v, n) => { v = String(v).replace(/\\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n) + '…' : v; };
   const KEEP = ['role', 'aria-label', 'aria-labelledby', 'href', 'title', 'datetime', 'lang', 'dir', 'type', 'alt', 'name', 'tabindex'];
   const describe = (el) => {
@@ -59,7 +59,8 @@ const OUTLINE_IN_PAGE = `(limit) => {
     return parts.join(' ');
   };
   const anchors = (el) => Array.from(el.attributes).some((a) => KEEP.includes(a.name) || a.name.startsWith('data-'));
-  const outline = (root) => {
+  const outline = (root, max) => {
+    const limit = max;
     const lines = [];
     let size = 0;
     const walk = (el, depth) => {
@@ -104,10 +105,50 @@ const OUTLINE_IN_PAGE = `(limit) => {
     roleInsideArticle: posts[0] ? Boolean(posts[0].querySelector('[role="article"]')) : false,
     firstRoleArticle: roleArticles[0] ? describe(roleArticles[0]) : 'нет',
     chain: posts[0] ? chain(posts[0]) : [],
-    outlines: picked.map(outline),
+    outlines: picked.map((p) => outline(p, postLimit)),
     html: posts.slice(0, 3).map((p) => p.outerHTML),
+    firstHref: roleArticles[0] ? roleArticles[0].getAttribute('data-href') : null,
+    counters: (() => {
+      const g = Array.from(document.querySelectorAll('[role="group"][aria-label]')).find((x) => x.querySelector('[data-engagement-action]'));
+      return g ? outline(g, 3200) : 'нет';
+    })(),
+    actions: Array.from(new Set(Array.from(document.querySelectorAll('[data-engagement-action]')).map((e) => e.getAttribute('data-engagement-action')))).join(', '),
+    times: Array.from(document.querySelectorAll('time')).slice(0, 3).map((t) => (t.getAttribute('datetime') || '-') + ' ' + cut(t.textContent || '', 30)),
+    analyticsLinks: document.querySelectorAll('a[href$="/analytics"]').length,
+    digitLabels: Array.from((main || document.body).querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label') || '').filter((l) => /\\d/.test(l)).slice(0, 30).map((l) => cut(l, 90)),
+    viewTexts: (() => {
+      const found = [];
+      const walker = document.createTreeWalker(main || document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n && found.length < 12; n = walker.nextNode()) {
+        if (!/view|просмотр/i.test(n.textContent || '')) continue;
+        const parent = n.parentElement;
+        if (!parent) continue;
+        found.push(parent.tagName.toLowerCase() + ' ' + JSON.stringify(cut(n.textContent, 50)) + ' внутри ' + JSON.stringify(cut((parent.parentElement || parent).textContent || '', 90)));
+      }
+      return found;
+    })(),
   };
 }`;
+
+interface Shape {
+  nav: string;
+  main: string;
+  mainChildren: string[];
+  labelled: string[];
+  articleInsideRole: boolean;
+  roleInsideArticle: boolean;
+  firstRoleArticle: string;
+  chain: string[];
+  outlines: string[];
+  html: string[];
+  firstHref: string | null;
+  counters: string;
+  actions: string;
+  times: string[];
+  analyticsLinks: number;
+  digitLabels: string[];
+  viewTexts: string[];
+}
 
 async function main(): Promise<void> {
   const handle = (process.argv[2] ?? '').replace(/^@/, '');
@@ -141,43 +182,70 @@ async function main(): Promise<void> {
     console.log(`data-testid на странице: ${String(facts.testIds)}`);
     console.log(`внутри первого поста: ${String(facts.firstPostIds)}`);
     console.log(`атрибуты первого поста: ${String(facts.firstPostAttrs)}`);
-    console.log(`состояние сессии: ${await sessionState(page, 3000)}`);
+    const state = await sessionState(page, 3000);
+    console.log(`состояние сессии: ${state}`);
     const posts = await readPosts(page).catch((e: unknown) => `ошибка: ${e instanceof Error ? e.message : String(e)}`);
     if (typeof posts === 'string') console.log(`чтение постов: ${posts}`);
     else console.log(`прочитано постов: ${posts.length}; первый: ${JSON.stringify(posts[0] ?? null).slice(0, 400)}`);
 
-    // Structure of two posts, for rewriting the selectors after X changes its markup.
-    const shape = await page.evaluate<{
-      nav: string;
-      main: string;
-      mainChildren: string[];
-      labelled: string[];
-      articleInsideRole: boolean;
-      roleInsideArticle: boolean;
-      firstRoleArticle: string;
-      chain: string[];
-      outlines: string[];
-      html: string[];
-    }>(`(${OUTLINE_IN_PAGE})(4200)`);
-    const report = [
+    // Structure of the page, for rewriting the selectors after X changes its markup.
+    const shapeOf = (limit: number) => page.evaluate<Shape>(`(${OUTLINE_IN_PAGE})(${limit})`);
+    const home = await shapeOf(1800);
+    const lines = [
       `XDAO probe ${new Date().toISOString()} ${page.url()}`,
       `selectors: ${JSON.stringify(facts.selectors)}`,
       `generic: ${JSON.stringify(facts.generic)}`,
       `testids: ${String(facts.testIds)}`,
-      `links: ${shape.nav}`,
-      `main: ${shape.main}`,
-      `main children: ${shape.mainChildren.join(' | ')}`,
-      `labelled in main: ${shape.labelled.join(' | ')}`,
-      `article inside [role=article]: ${shape.articleInsideRole}; [role=article] inside article: ${shape.roleInsideArticle}`,
-      `first [role=article]: ${shape.firstRoleArticle}`,
-      `parents of first article (nearest first):`,
-      ...shape.chain.map((c) => `  ${c}`),
-      ...shape.outlines.flatMap((o, i) => [``, `--- post ${i + 1} ---`, o]),
-    ].join('\n');
+      `session: ${state}`,
+      `parsed posts: ${typeof posts === 'string' ? posts : posts.length}`,
+      ...(typeof posts === 'string' ? [] : posts.slice(0, 3).map((p) => `  ${JSON.stringify(p).slice(0, 330)}`)),
+      `links: ${home.nav}`,
+      `labelled in main: ${home.labelled.join(' | ')}`,
+      `engagement actions on page: ${home.actions}`,
+      `time elements: ${home.times.join(' | ') || 'нет'}; analytics links: ${home.analyticsLinks}`,
+      `labels with numbers: ${home.digitLabels.join(' | ')}`,
+      `texts about views: ${home.viewTexts.join(' | ') || 'нет'}`,
+      ``,
+      `--- counters of the first post ---`,
+      home.counters,
+      ...home.outlines.flatMap((o, i) => [``, `--- post ${i + 1} ---`, o]),
+    ];
+    const html = [...home.html];
+
+    // The page of one post: its counters may differ from the feed (views used to be shown only there).
+    if (home.firstHref && process.env.PROBE_SKIP_POST_PAGE !== '1') try {
+      const postUrl = new URL(home.firstHref, 'https://x.com').toString();
+      await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 7000));
+      const one = await shapeOf(4500);
+      const onePosts = await readPosts(page).catch(() => []);
+      lines.push(
+        ``,
+        `=== PAGE OF ONE POST ${page.url()} ===`,
+        `session: ${await sessionState(page, 3000)}`,
+        `parsed posts: ${onePosts.length}`,
+        ...onePosts.slice(0, 2).map((p) => `  ${JSON.stringify(p).slice(0, 330)}`),
+        `engagement actions on page: ${one.actions}`,
+        `time elements: ${one.times.join(' | ') || 'нет'}; analytics links: ${one.analyticsLinks}`,
+        `labels with numbers: ${one.digitLabels.join(' | ')}`,
+        `texts about views: ${one.viewTexts.join(' | ') || 'нет'}`,
+        ``,
+        `--- counters of the first post ---`,
+        one.counters,
+        ``,
+        `--- post 1 ---`,
+        one.outlines[0] ?? 'нет',
+      );
+      html.push('<!-- ===== page of one post ===== -->', ...one.html.slice(0, 1));
+    } catch (err) {
+      lines.push(``, `=== PAGE OF ONE POST: error ${err instanceof Error ? err.message.split('\n')[0] : String(err)} ===`);
+    }
+
+    const report = lines.join('\n');
     const reportFile = join(repoRoot, 'probe.txt');
     writeFileSync(reportFile, report, 'utf8');
-    writeFileSync(join(repoRoot, 'probe-posts.html'), shape.html.join('\n\n<!-- next post -->\n\n'), 'utf8');
-    console.log(`устройство постов записано: ${reportFile} (${report.length} знаков)`);
+    writeFileSync(join(repoRoot, 'probe-posts.html'), html.join('\n\n<!-- next post -->\n\n'), 'utf8');
+    console.log(`устройство страницы записано: ${reportFile} (${report.length} знаков)`);
   } finally {
     await context.close().catch(() => undefined);
   }
