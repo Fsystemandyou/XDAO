@@ -13,8 +13,10 @@ import { join } from 'node:path';
 import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, parseAnalysis, parseProbe, probeArgs, watchUrl } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
+import { killTree } from '../killtree';
 
-const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+/** A stretch of two minutes takes well under a minute; longer means YouTube has stalled. The file is retried later. */
+const DOWNLOAD_TIMEOUT_MS = 3 * 60_000;
 const ENCODE_TIMEOUT_MS = 10 * 60_000;
 const KEEP_OUTPUT = 400_000;
 
@@ -32,7 +34,7 @@ function run(command: string, args: string[], timeoutMs: number, envName: string
     const child = spawn(command, args, { windowsHide: true });
     let stdout = '';
     let stderr = '';
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => killTree(child), timeoutMs);
     child.stdout.setEncoding('utf8').on('data', (c: string) => (stdout = (stdout + c).slice(-KEEP_OUTPUT)));
     child.stderr.setEncoding('utf8').on('data', (c: string) => (stderr = (stderr + c).slice(-KEEP_OUTPUT)));
     child.on('error', (e) => {

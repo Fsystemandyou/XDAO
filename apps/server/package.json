@@ -10,6 +10,7 @@
     "seed": "tsx src/seed.ts",
     "check": "tsc -p tsconfig.json",
     "worker": "tsx src/worker.ts",
+    "report": "tsx src/report-cli.ts",
     "agent": "tsx src/collector/agent.ts",
     "agent:login": "tsx src/collector/login.ts",
     "llm:check": "tsx src/llm/check.ts",

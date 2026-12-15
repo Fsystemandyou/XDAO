@@ -53,6 +53,11 @@ export const config = {
   xCheckEveryHours: Number(process.env.X_CHECK_EVERY_HOURS ?? 3),
   xCheckForDays: Number(process.env.X_CHECK_FOR_DAYS ?? 3),
 
+  /** worker.log, agent.log and report.txt are written here. */
+  logsDir: resolve(repoRoot, process.env.LOG_DIR?.trim() || 'logs'),
+  /** Times in report.txt are shown in this zone. */
+  reportTimeZone: process.env.REPORT_TIMEZONE?.trim() || 'Europe/Warsaw',
+
   /** Cut clips are stored here. */
   mediaDir: resolve(repoRoot, process.env.MEDIA_DIR ?? 'media'),
   ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',

@@ -2,26 +2,39 @@
  * Step 5 for one hero: find videos, read their subtitles, locate the moment
  * where the hero or the other side speaks about the story.
  *
+ * Videos come from YouTube's own search first: it costs no web search of the model.
+ * Only when none of them gives a clip is the model asked to search the web.
+ *
  * The stretch is then cut and checked (clips/cutter.ts): a picture that does not
  * move, a stretch without sound or a poor picture is refused.
  */
 import {
   buildMomentPrompt,
+  buildVideoPickPrompt,
+  buildVideoQueriesPrompt,
   buildVideoSearchPrompt,
   clipVerdict,
   momentSchema,
   parseMoment,
   parseVideoCandidates,
+  parseVideoPick,
+  parseVideoQueries,
   transcriptText,
+  videoPickSchema,
+  videoQueriesSchema,
   videoSearchSchema,
+  type FoundVideo,
+  type VideoCandidate,
 } from '@xdao/shared';
 import { pool } from '../db';
 import { generateJson, generateSearchJson, QuotaError } from '../llm';
 import { prepareClipFile } from './cutter';
-import { subtitles, videoInfo } from './youtube';
+import { searchYouTube, subtitles, videoInfo } from './youtube';
 
 const VIDEOS_TO_FIND = 4;
+/** How many videos of each of the two searches are opened. */
 const VIDEOS_TO_CHECK = 3;
+const RESULTS_PER_QUERY = 8;
 const MAX_ATTEMPTS = 2;
 
 export interface ClipTarget {
@@ -50,19 +63,65 @@ async function saveClip(candidateId: number, youtubeId: string, info: { title: s
   return rows[0]!.id;
 }
 
-async function findClip(target: ClipTarget): Promise<Outcome> {
+/** Videos from YouTube's own search: the model only words the phrases and picks from the titles. */
+async function fromYouTube(target: ClipTarget, seen: Set<string>): Promise<VideoCandidate[]> {
+  const about = { heroName: target.heroName, story: target.story, counterpart: target.counterpart };
+  const phrases = await generateJson(buildVideoQueriesPrompt(about), videoQueriesSchema(), 'video_queries');
+
+  const found = new Map<string, FoundVideo>();
+  let trouble: unknown = null;
+  let answered = 0;
+  // One after another: several searches at once from one address look like an attack to YouTube.
+  for (const query of parseVideoQueries(phrases.text, target.heroName)) {
+    try {
+      for (const video of await searchYouTube(query, RESULTS_PER_QUERY)) {
+        if (!seen.has(video.youtubeId) && !found.has(video.youtubeId)) found.set(video.youtubeId, video);
+      }
+      answered++;
+    } catch (err) {
+      trouble = err;
+    }
+  }
+  if (answered === 0 && trouble) throw trouble;
+  if (found.size === 0) return [];
+
+  const videos = [...found.values()];
+  const pick = await generateJson(buildVideoPickPrompt({ ...about, videos, max: VIDEOS_TO_FIND }), videoPickSchema(), 'video_pick');
+  return parseVideoPick(pick.text, videos, VIDEOS_TO_FIND);
+}
+
+async function fromWebSearch(target: ClipTarget): Promise<VideoCandidate[]> {
   const search = await generateSearchJson(
     buildVideoSearchPrompt({ heroName: target.heroName, story: target.story, counterpart: target.counterpart, max: VIDEOS_TO_FIND }),
     videoSearchSchema(),
   );
+  return parseVideoCandidates(search.text, VIDEOS_TO_FIND);
+}
+
+async function findClip(target: ClipTarget): Promise<Outcome> {
   // On a second attempt the videos already looked at are not looked at again.
   const tried = await pool.query<{ youtube_id: string }>('select youtube_id from clips where candidate_id = $1', [target.candidateId]);
   const seen = new Set(tried.rows.map((r) => r.youtube_id));
-  const videos = parseVideoCandidates(search.text, VIDEOS_TO_FIND).filter((v) => !seen.has(v.youtubeId));
 
+  let direct: VideoCandidate[] = [];
+  try {
+    direct = await fromYouTube(target, seen);
+  } catch (err) {
+    if (err instanceof QuotaError) throw err;
+    // The web search below can still find something.
+    console.error(`[клипы] ${target.heroName}: поиск по YouTube не удался: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if ((await checkVideos(target, direct, seen)) === 'found') return 'found';
+  return checkVideos(target, await fromWebSearch(target), seen);
+}
+
+/** Opens the videos one by one until one of them gives a clip. Adds what it looked at to `seen`. */
+async function checkVideos(target: ClipTarget, candidates: VideoCandidate[], seen: Set<string>): Promise<Outcome> {
+  const videos = candidates.filter((v) => !seen.has(v.youtubeId));
   let checked = 0;
   for (const video of videos) {
     if (checked >= VIDEOS_TO_CHECK) break;
+    seen.add(video.youtubeId);
     const info = await videoInfo(video.youtubeId);
     if (!info) continue; // deleted, private or invented link: not worth a row
     checked++;

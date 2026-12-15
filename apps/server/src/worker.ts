@@ -3,8 +3,14 @@
  * re-measure, and queues that work for collector agents.
  *   npm run worker
  * Run one copy. A second copy notices the first and exits.
+ *
+ * Everything printed here also goes to logs/worker.log, and once a minute the state of
+ * threads, heroes and model calls is written to logs/report.txt.
  */
+import { config } from './config';
 import { pool } from './db';
+import { logToFile } from './logfile';
+import { writeReportFile } from './report';
 import { llmConfigured, llmDescription } from './llm';
 import { runClippingThreads, runQueuedThreads, runSearchingThreads } from './threads/runner';
 import { migrate } from './migrate';
@@ -20,8 +26,23 @@ const TICK_MS = 60_000;
 /** Arbitrary constant: the advisory lock that marks "a dispatcher is running". */
 const DISPATCHER_LOCK = 7411001;
 
+logToFile(config.logsDir, 'worker');
+
 let stopping = false;
 const log = (msg: string) => console.log(`${new Date().toISOString()} [dispatcher] ${msg}`);
+
+/** The report is a convenience: a failure is said once, not every minute, and never stops the work. */
+let reportTrouble = '';
+async function refreshReport(): Promise<void> {
+  try {
+    await writeReportFile();
+    reportTrouble = '';
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message !== reportTrouble) log(`отчёт logs/report.txt не записан: ${message}`);
+    reportTrouble = message;
+  }
+}
 
 /** One line about what is waiting, so that a quiet window can be told from a stuck one. */
 async function statusLine(): Promise<string> {
@@ -145,6 +166,7 @@ async function main(): Promise<void> {
       // One bad tick (database restart, network drop) must not stop the dispatcher.
       log(`ошибка: ${err instanceof Error ? err.message : String(err)}`);
     }
+    await refreshReport();
     for (let waited = 0; waited < TICK_MS && !stopping; waited += 1000) {
       await new Promise((r) => setTimeout(r, 1000));
     }

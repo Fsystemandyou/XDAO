@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { killTree } from '../killtree';
 
 export interface CliProvider {
   /** Shown in logs and stored in llm_calls. */
@@ -124,12 +125,7 @@ export async function runCli(provider: CliProvider, prompt: string): Promise<str
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
-        // On Windows the tool runs under a shell: end the whole process tree, not just the shell.
-        if (process.platform === 'win32' && child.pid) {
-          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => undefined);
-        } else {
-          child.kill();
-        }
+        killTree(child);
       }, provider.timeoutMs);
 
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => (out += chunk));

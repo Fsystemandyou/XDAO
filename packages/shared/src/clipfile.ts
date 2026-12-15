@@ -20,6 +20,9 @@ export function downloadArgs(req: { url: string; startS: number; endS: number; o
   const args = [
     '--no-playlist',
     '-f', `bv*[height<=${X_VIDEO.maxHeight}]+ba/b[height<=${X_VIDEO.maxHeight}]/b`,
+    // The original language and the full size first, then the streamed (HLS) copy: YouTube slows the
+    // reading of a stretch from the ordinary files down to nothing, the streamed copy comes at once.
+    '-S', 'lang,res,proto:m3u8,vcodec:h264',
     '--download-sections', `*${Math.max(0, Math.floor(req.startS))}-${Math.ceil(req.endS)}`,
     '--force-keyframes-at-cuts',
     '--merge-output-format', 'mkv',

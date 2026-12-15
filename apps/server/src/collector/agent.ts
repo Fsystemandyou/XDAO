@@ -5,6 +5,8 @@
  *
  * An agent reads pages the way a signed-in person would see them and stops the
  * moment X asks for a login or shows a check. It never tries to get past either.
+ *
+ * Everything printed here also goes to logs/agent.log.
  */
 import { mkdirSync } from 'node:fs';
 import { sourceUrl, xSearchUrl, type AccountStatus, type RawPost } from '@xdao/shared';
@@ -14,9 +16,12 @@ import { claimTask, completeTask, failTask, releaseTask, type ClaimedTask } from
 import { recordSearch } from '../collect/xcheck';
 import { config } from '../config';
 import { pool } from '../db';
+import { logToFile } from '../logfile';
 import { migrate } from '../migrate';
 import { parseChannel, profileDirFor } from './browser';
 import { readPosts, sessionState, SELECTORS, type SessionState } from './extract';
+
+logToFile(config.logsDir, 'agent');
 
 const IDLE_PAUSE_MS = 30_000;
 const SCROLL_PAUSE_MS = 1_500;

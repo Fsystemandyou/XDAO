@@ -60,9 +60,9 @@ Rules:
 
 For every item return:
 - "name": the person's full, commonly used name in English.
-- "story": what happened, in Russian, one or two sentences, with the key fact (sum, year, who did what).
+- "story": what happened, in Russian, one or two sentences, with the key fact (sum, year, who did what). Keep every other name (people, shows, publications) in its original spelling, in Latin letters: "Josh Pieters", not a Russian transcription.
 - "year_public": the year the story became public, as a number, or null if unknown.
-- "counterpart": the other side of the story (person or company), or null.
+- "counterpart": the other side of the story (person or company) in its original spelling, or null.
 - "involves_minor": true or false.
 - "sources": a list of {"url", "title"}.`;
 }

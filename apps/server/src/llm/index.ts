@@ -19,6 +19,8 @@ const PURPOSE_NAMES: Record<string, string> = {
   label_posts: 'разметка постов',
   plot_analysis: 'разбор сюжета',
   hero_search: 'поиск героев',
+  video_queries: 'запросы для YouTube',
+  video_pick: 'выбор роликов',
   clip_moment: 'момент в клипе',
   x_same_story: 'та же история в X',
   post_text: 'текст поста',

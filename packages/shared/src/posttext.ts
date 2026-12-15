@@ -32,6 +32,8 @@ Year the story became public: ${req.yearPublic ?? 'unknown'}${req.counterpart ? 
 ${sample}
 
 Rules:
+- ${req.sample?.trim() ? 'The post is in the language of the sample. The story above is a note in Russian: that is not the language of the post unless the sample is in Russian too.' : 'The post is in English, although the story above is a note in Russian.'}
+- Spell names of people, shows and publications the way they are spelled in the original. When the story gives a name only in Russian letters and you are not sure of the spelling, leave the name out.
 - At most ${req.maxChars} characters, counting spaces.
 - Use only the facts given above. Add no numbers, dates, names, quotes or accusations of your own.
 - Do not present a guess as a fact and do not put words in anyone's mouth.

@@ -12,9 +12,13 @@ export const llmMode = (): 'subscription' | 'api' => (env('LLM_MODE', 'subscript
 // agy reads prompts from standard input as JSON lines and prints events; the built-in
 // search_web tool is on by default, so the same command serves the hero search.
 const DEFAULT_GEMINI_CLI = 'agy --input-format stream-json --output-format stream-json';
-const DEFAULT_CLAUDE_CLI = 'claude -p --output-format json';
+// Claude Code started without --model uses the account's default, the largest model, which this
+// work does not need and which spends the subscription's limit fastest. Labels, the plot of a post
+// and short texts go to the small model; the hero search, where real people and real links must
+// be right, to the middle one. Flags as in Claude Code's CLI reference, December 2026.
+const DEFAULT_CLAUDE_CLI = 'claude -p --output-format json --model haiku --effort medium';
 // For the hero search the tools must be allowed to use the web.
-const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --allowedTools "WebSearch,WebFetch"';
+const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --model sonnet --effort medium --allowedTools "WebSearch,WebFetch"';
 
 function promptMode(value: string): CliProvider['promptVia'] {
   return value === 'file' || value === 'stdin' || value === 'stream-json' ? value : 'stdin';
