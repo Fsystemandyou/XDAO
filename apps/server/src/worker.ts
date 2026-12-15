@@ -23,6 +23,40 @@ const DISPATCHER_LOCK = 7411001;
 let stopping = false;
 const log = (msg: string) => console.log(`${new Date().toISOString()} [dispatcher] ${msg}`);
 
+/** One line about what is waiting, so that a quiet window can be told from a stuck one. */
+async function statusLine(): Promise<string> {
+  const { rows } = await pool.query<{
+    agents: number;
+    queued: number;
+    running: number;
+    next_min: number | null;
+    unlabeled: number;
+    gave_up: number;
+    threads: number;
+  }>(
+    `select
+       (select count(*)::int from accounts where status = 'active') as agents,
+       (select count(*)::int from collect_tasks where status = 'queued') as queued,
+       (select count(*)::int from collect_tasks where status = 'running') as running,
+       (select ceil(extract(epoch from min(coalesce(last_planned_at + make_interval(mins => interval_minutes), now()) - now())) / 60)::int
+          from sources where active) as next_min,
+       (select count(*)::int from x_posts where origin = 'feed' and labeled_at is null and text <> '' and label_attempts < 3) as unlabeled,
+       (select count(*)::int from x_posts where origin = 'feed' and labeled_at is null and text <> '' and label_attempts >= 3) as gave_up,
+       (select count(*)::int from threads where status not in ('done', 'partial', 'failed')) as threads`,
+  );
+  const s = rows[0]!;
+  const next = s.next_min === null ? 'источников нет' : s.next_min <= 0 ? 'ближайшее чтение источника сейчас' : `ближайшее чтение источника через ${s.next_min} мин`;
+  const parts = [
+    `рабочих аккаунтов ${s.agents}`,
+    `заданий ждёт ${s.queued}, выполняется ${s.running}`,
+    next,
+    `постов ждёт разметки ${s.unlabeled}`,
+    `нитей в работе ${s.threads}`,
+  ];
+  if (s.gave_up > 0) parts.push(`не удалось разметить ${s.gave_up}`);
+  return `состояние: ${parts.join('; ')}`;
+}
+
 async function tick(): Promise<void> {
   const stale = await requeueStaleTasks();
   if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
@@ -101,9 +135,12 @@ async function main(): Promise<void> {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
+  let ticks = 0;
   while (!stopping) {
     try {
       await tick();
+      // At the start and then every five minutes.
+      if (ticks++ % 5 === 0) log(await statusLine());
     } catch (err) {
       // One bad tick (database restart, network drop) must not stop the dispatcher.
       log(`ошибка: ${err instanceof Error ? err.message : String(err)}`);

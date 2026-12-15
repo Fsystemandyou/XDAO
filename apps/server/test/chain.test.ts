@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { ProviderChain, type ChainEvent } from '../src/llm/chain';
+import { QuotaError } from '../src/llm/cli';
+
+const ok = (name: string, text = name) => ({ name, generate: async () => text });
+const failing = (name: string, err: Error) => ({
+  name,
+  generate: async (): Promise<string> => {
+    throw err;
+  },
+});
+
+describe('order of the AI tools', () => {
+  it('uses the first tool that answers', async () => {
+    const chain = new ProviderChain([ok('gemini'), ok('claude')], 60_000);
+    assert.deepEqual(await chain.generate('q'), { text: 'gemini', provider: 'gemini' });
+  });
+
+  it('moves on when a tool is out of quota and lets it rest', async () => {
+    let now = 0;
+    const events: ChainEvent[] = [];
+    const chain = new ProviderChain([failing('gemini', new QuotaError('quota')), ok('claude')], 60_000, (e) => events.push(e), () => now);
+    assert.equal((await chain.generate('q')).provider, 'claude');
+    assert.equal((await chain.generate('q')).provider, 'claude');
+    // gemini was asked once, then left alone.
+    assert.deepEqual(events.map((e) => `${e.provider}:${e.status}`), ['gemini:quota', 'claude:ok', 'claude:ok']);
+    now = 61_000;
+    await chain.generate('q');
+    assert.equal(events.filter((e) => e.provider === 'gemini').length, 2);
+  });
+
+  it('moves on when a tool fails for another reason, without resting it', async () => {
+    const events: ChainEvent[] = [];
+    const chain = new ProviderChain([failing('gemini', new Error('нет ответа за 180 с.')), ok('claude')], 60_000, (e) => events.push(e));
+    assert.equal((await chain.generate('q')).provider, 'claude');
+    await chain.generate('q');
+    assert.deepEqual(events.map((e) => `${e.provider}:${e.status}`), ['gemini:error', 'claude:ok', 'gemini:error', 'claude:ok']);
+  });
+
+  it('reports the failure when nobody answered, and quota only when everyone is out of it', async () => {
+    const broken = new ProviderChain([failing('gemini', new QuotaError('quota')), failing('claude', new Error('not logged in'))], 60_000);
+    await assert.rejects(broken.generate('q'), (e: Error) => !(e instanceof QuotaError) && /not logged in/.test(e.message));
+    const empty = new ProviderChain([failing('gemini', new QuotaError('q1')), failing('claude', new QuotaError('q2'))], 60_000);
+    await assert.rejects(empty.generate('q'), QuotaError);
+    await assert.rejects(empty.generate('q'), QuotaError); // both resting now
+  });
+});

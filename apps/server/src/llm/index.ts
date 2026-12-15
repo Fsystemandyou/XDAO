@@ -14,8 +14,24 @@ import { geminiConfigured, generateJson as geminiApiJson } from './gemini';
 export { QuotaError } from './cli';
 export { llmMode } from './providers';
 
+/** Names of the calls as they appear in the dispatcher window. */
+const PURPOSE_NAMES: Record<string, string> = {
+  label_posts: 'разметка постов',
+  plot_analysis: 'разбор сюжета',
+  hero_search: 'поиск героев',
+  clip_moment: 'момент в клипе',
+  x_same_story: 'та же история в X',
+  post_text: 'текст поста',
+};
+
 function logEvent(purpose: string) {
   return (event: ChainEvent) => {
+    // One line per call in the window of whoever made it, so a slow or failing tool is visible at once.
+    const outcome = event.status === 'ok' ? 'ответил' : event.status === 'quota' ? 'лимит исчерпан' : 'не ответил';
+    const why = event.status === 'ok' ? '' : `: ${(event.error ?? '').replace(/\s+/g, ' ').slice(0, 220)}`;
+    console.log(
+      `${new Date().toISOString()} [ии] ${PURPOSE_NAMES[purpose] ?? purpose} · ${event.provider} · ${outcome} за ${Math.round(event.ms / 1000)} с${why}`,
+    );
     void pool
       .query(`insert into llm_calls (provider, model, purpose, status, error) values ($1, $2, $3, $4, $5)`, [
         event.provider,
