@@ -11,3 +11,6 @@ Thumbs.db
 
 # Cut clips
 media/
+# what agent:probe writes
+probe.txt
+probe-posts.html
