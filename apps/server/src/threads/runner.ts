@@ -226,7 +226,17 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
       minFame: row.min_fame,
     };
 
-    const round = await runSearchRound(ctx);
+    let round: Awaited<ReturnType<typeof runSearchRound>>;
+    try {
+      round = await runSearchRound(ctx);
+    } catch (err) {
+      // A round that broke still counts as a round: otherwise the same paid search would be
+      // repeated on every tick until the deadline.
+      console.error(`[thread ${row.id}] раунд ${ctx.round} сорвался: ${err instanceof Error ? err.message : String(err)}`);
+      result.rounds++;
+      await finish(await acceptedBefore(), false);
+      continue;
+    }
     if (round.quotaHit) {
       // Nobody could search: keep the round number and try again on a later tick, until the deadline.
       result.quotaHit = true;
