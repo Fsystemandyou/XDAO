@@ -104,7 +104,20 @@ export async function readPosts(page: Page): Promise<RawPost[]> {
   return posts;
 }
 
-export type SessionState = 'ok' | 'logged_out' | 'limited' | 'unknown';
+export type SessionState = 'ok' | 'logged_out' | 'limited' | 'suspended' | 'unknown';
+
+/**
+ * Runs in the page (kept as a string, see READ_POSTS_IN_PAGE). X puts the suspension notice
+ * at the top of the home page, outside any post; posts are removed first so that somebody
+ * writing these words in a post does not count.
+ */
+const SUSPENDED_IN_PAGE = `(sel) => {
+  const main = document.querySelector(sel.mainColumn);
+  if (!main) return false;
+  const copy = main.cloneNode(true);
+  copy.querySelectorAll('article').forEach((a) => a.remove());
+  return /your account is suspended|account has been suspended/i.test(copy.textContent || '');
+}`;
 
 function stateFromUrl(url: string): SessionState | null {
   let path: string;
@@ -138,5 +151,10 @@ export async function sessionState(page: Page, timeoutMs = 15_000): Promise<Sess
   // The page may have redirected while we waited.
   const late = stateFromUrl(page.url());
   if (late) return late;
-  return visible ? 'ok' : 'unknown';
+  if (!visible) return 'unknown';
+  // An account X has suspended still shows a feed, read-only. It is not used for collection.
+  const suspended = await page
+    .evaluate<boolean>(`(${SUSPENDED_IN_PAGE})(${JSON.stringify(SELECTORS)})`)
+    .catch(() => false);
+  return suspended ? 'suspended' : 'ok';
 }

@@ -45,6 +45,7 @@ class SessionStopped extends Error {
 const STOP_NOTES: Record<Exclude<SessionState, 'ok'>, { status: AccountStatus; note: string }> = {
   logged_out: { status: 'logged_out', note: 'X просит войти в аккаунт.' },
   limited: { status: 'limited', note: 'X показал проверку или ограничил аккаунт.' },
+  suspended: { status: 'limited', note: 'X заблокировал этот аккаунт (suspended). Сбор с него не ведётся; подключите другой аккаунт.' },
   unknown: { status: 'limited', note: 'Страница X не распознана: это не лента и не форма входа. Проверьте аккаунт вручную.' },
 };
 
