@@ -28,6 +28,21 @@ const DEMO_ID_PATTERN = '1990000000000000___';
 async function removeDemo(): Promise<string> {
   await migrate();
   const counts = await withTransaction(async (c) => {
+    // Waiting tasks that would send an agent to the demo posts' pages, which do not exist on X:
+    // drop the tasks made only of demo posts, take the demo posts out of the mixed ones.
+    await c.query(
+      `delete from collect_tasks t
+        where t.kind = 'remeasure' and t.status in ('queued', 'running')
+          and not exists (select 1 from unnest(t.post_ids) as pid where pid not like $1)`,
+      [DEMO_ID_PATTERN],
+    );
+    await c.query(
+      `update collect_tasks t
+          set post_ids = array(select pid from unnest(t.post_ids) as pid where pid not like $1)
+        where t.kind = 'remeasure' and t.status in ('queued', 'running')
+          and exists (select 1 from unnest(t.post_ids) as pid where pid like $1)`,
+      [DEMO_ID_PATTERN],
+    );
     const threads = await c.query('delete from threads where source_post_id like $1', [DEMO_ID_PATTERN]);
     const posts = await c.query('delete from x_posts where id like $1', [DEMO_ID_PATTERN]);
     const accounts = await c.query(`delete from accounts where handle like 'demo\\_agent\\_%'`);

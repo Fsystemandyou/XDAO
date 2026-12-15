@@ -72,6 +72,7 @@ export async function planNiche(niche: { id: number; windowHours: number; minVie
       where p.niche_id = $1
         and p.origin = 'feed'
         and p.posted_at >= now() - make_interval(hours => $2::int)
+        and p.views_misses < 3
         and not exists (
           select 1 from collect_tasks t
            where t.kind = 'remeasure' and t.status in ('queued', 'running')

@@ -88,10 +88,14 @@ async function readSource(page: Page, url: string, screens = config.agentScrollS
 
 /** Opens each post's own page and reads its counters: the view count is shown only there. */
 async function remeasure(page: Page, postIds: string[]): Promise<RawPost[]> {
+  // The address a person would open: the post's own, as it was seen in the feed.
+  const known = await pool.query<{ id: string; url: string }>('select id, url from x_posts where id = any ($1::text[])', [postIds]);
+  const urls = new Map(known.rows.map((r) => [r.id, r.url]));
   const out: RawPost[] = [];
   for (const id of postIds) {
     if (stopping) break;
-    await open(page, `https://x.com/i/status/${id}`);
+    const url = urls.get(id);
+    await open(page, url && url.startsWith('https://x.com/') ? url : `https://x.com/i/status/${id}`);
     await page.locator(SELECTORS.post).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
     const post = (await readPosts(page)).find((p) => p.id === id);
     // A deleted or hidden post simply yields nothing.
@@ -155,7 +159,19 @@ async function runAgent(account: Account): Promise<void> {
         } else {
           const stored = await ingestPosts(account.nicheId, account.id, posts);
           await completeTask(task.id, posts.length);
-          log(`задание ${task.id}: постов ${posts.length}, новых ${stored.created}, замеров ${stored.measured}`);
+          if (task.kind === 'remeasure') {
+            // A page that gave nothing back (deleted or hidden post) counts as a miss; after three it is left alone.
+            const found = posts.map((p) => p.id);
+            const missed = task.postIds.filter((id) => !found.includes(id));
+            if (found.length) await pool.query('update x_posts set views_misses = 0 where id = any ($1::text[])', [found]);
+            // Stopped half-way: the pages not reached are not misses.
+            if (missed.length && !stopping) {
+              await pool.query('update x_posts set views_misses = views_misses + 1 where id = any ($1::text[])', [missed]);
+            }
+            log(`задание ${task.id}: открыто страниц постов ${task.postIds.length}, просмотры прочитаны у ${stored.measured}, страниц без поста ${missed.length}`);
+          } else {
+            log(`задание ${task.id}: постов ${posts.length}, новых ${stored.created}, замеров ${stored.measured}`);
+          }
         }
         await pool.query('update accounts set last_seen_at = now() where id = $1', [account.id]);
       } catch (err) {
