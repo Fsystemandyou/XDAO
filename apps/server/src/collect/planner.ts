@@ -60,11 +60,14 @@ export async function planNiche(niche: { id: number; windowHours: number; minVie
     posted_at: Date;
     last_measured_at: Date | null;
     views: string | null;
+    likes: string | null;
+    tried_at: Date | null;
   }>(
-    `select p.id as post_id, p.posted_at, l.measured_at as last_measured_at, l.views
+    `select p.id as post_id, p.posted_at, l.measured_at as last_measured_at, l.views,
+            coalesce(p.feed_likes, l.likes) as likes, p.views_tried_at as tried_at
        from x_posts p
        left join lateral (
-         select m.measured_at, m.views from post_metrics m
+         select m.measured_at, m.views, m.likes from post_metrics m
           where m.post_id = p.id order by m.measured_at desc limit 1) l on true
       where p.niche_id = $1
         and p.origin = 'feed'
@@ -80,6 +83,8 @@ export async function planNiche(niche: { id: number; windowHours: number; minVie
     postedAt: r.posted_at.toISOString(),
     lastMeasuredAt: r.last_measured_at ? r.last_measured_at.toISOString() : null,
     views: r.views === null ? null : Number(r.views),
+    likes: r.likes === null ? null : Number(r.likes),
+    lastTriedAt: r.tried_at ? r.tried_at.toISOString() : null,
   }));
 
   const due = dueRemeasures(measured, now, {
@@ -89,6 +94,8 @@ export async function planNiche(niche: { id: number; windowHours: number; minVie
   });
   for (const batch of chunk(due, REMEASURE_BATCH).slice(0, room)) {
     await enqueueRemeasure(niche.id, batch);
+    // Remember the attempt: a page that gives no views back must wait its turn like any other.
+    await pool.query('update x_posts set views_tried_at = now() where id = any ($1::text[])', [batch]);
     result.remeasureTasks++;
   }
   return result;

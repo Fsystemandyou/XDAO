@@ -99,33 +99,62 @@ export function remeasureEveryMinutes(ageHours: number, windowHours: number): nu
 export interface MeasuredPost {
   postId: string;
   postedAt: string;
+  /** Last time its views were read; null if never. */
   lastMeasuredAt: string | null;
+  /** Latest view count; null if never read. */
   views: number | null;
+  /** Likes the feed showed for it; null if unknown. */
+  likes?: number | null;
+  /** Last time its page was queued for opening, whether or not views came back. */
+  lastTriedAt?: string | null;
 }
 
 /**
- * Posts whose view count should be read again now.
- * A post is tracked while it is young (it may still take off) or once it has
- * reached a tenth of the hit threshold; the rest are not worth an agent's time.
- * Most-viewed posts come first so a short batch covers what matters.
+ * How many views to expect behind one like, for deciding which posts are worth opening.
+ * X shows views only on a post's own page, likes everywhere. On the posts looked at when
+ * this was written a like stood for about 90 views; the guess is set higher on purpose,
+ * so that a post is opened too early rather than missed.
+ */
+export const VIEWS_PER_LIKE_GUESS = 150;
+
+/**
+ * Posts whose page should be opened now to read their view count.
+ *
+ * A post with known views is tracked while it is young (it may still take off) or once
+ * it has reached a tenth of the hit threshold; the rest are not worth an agent's time.
+ * A post whose views were never read is judged by the likes the feed showed: it is opened
+ * when its likes suggest a tenth of the threshold, a young post already at a quarter of
+ * that, and a young post with unknown likes once. The busiest posts come first so that a
+ * short batch covers what matters.
  */
 export function dueRemeasures(posts: MeasuredPost[], now: Date, settings: CollectSettings): string[] {
   const trackFloor = settings.minViews / 10;
-  const due: { postId: string; views: number }[] = [];
+  const likesFloor = trackFloor / VIEWS_PER_LIKE_GUESS;
+  const due: { postId: string; weight: number }[] = [];
 
   for (const post of posts) {
     const ageHours = (now.getTime() - Date.parse(post.postedAt)) / HOUR_MS;
     const every = remeasureEveryMinutes(ageHours, settings.windowHours);
     if (every === null) continue;
 
-    const views = post.views ?? 0;
-    if (ageHours >= 3 && views < trackFloor) continue;
+    const since = (iso: string | null | undefined) => (iso ? now.getTime() - Date.parse(iso) : Infinity);
+    // Never queue the same page more often than its interval, even if nothing came back.
+    const waited = Math.min(since(post.lastMeasuredAt), since(post.lastTriedAt));
+    if (waited < every * MINUTE_MS) continue;
 
-    const waited = post.lastMeasuredAt === null ? Infinity : now.getTime() - Date.parse(post.lastMeasuredAt);
-    if (waited >= every * MINUTE_MS) due.push({ postId: post.postId, views });
+    if (post.views === null) {
+      const likes = post.likes ?? null;
+      const young = ageHours < 3;
+      const worth = likes === null ? young : likes >= likesFloor || (young && likes >= likesFloor / 4);
+      if (worth) due.push({ postId: post.postId, weight: (likes ?? 0) * VIEWS_PER_LIKE_GUESS });
+      continue;
+    }
+
+    if (ageHours >= 3 && post.views < trackFloor) continue;
+    due.push({ postId: post.postId, weight: post.views });
   }
 
-  return due.sort((a, b) => b.views - a.views).map((p) => p.postId);
+  return due.sort((a, b) => b.weight - a.weight).map((p) => p.postId);
 }
 
 export function chunk<T>(items: T[], size: number): T[][] {

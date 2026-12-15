@@ -20,6 +20,8 @@ import { readPosts, sessionState, SELECTORS, type SessionState } from './extract
 
 const IDLE_PAUSE_MS = 30_000;
 const SCROLL_PAUSE_MS = 1_500;
+/** Pause between two post pages opened in a row to read their views. */
+const POST_PAGE_PAUSE_MS = 5_000;
 const NAV_TIMEOUT_MS = 30_000;
 
 let stopping = false;
@@ -84,7 +86,7 @@ async function readSource(page: Page, url: string, screens = config.agentScrollS
   return [...seen.values()];
 }
 
-/** Opens each post and reads its current counters. */
+/** Opens each post's own page and reads its counters: the view count is shown only there. */
 async function remeasure(page: Page, postIds: string[]): Promise<RawPost[]> {
   const out: RawPost[] = [];
   for (const id of postIds) {
@@ -94,7 +96,7 @@ async function remeasure(page: Page, postIds: string[]): Promise<RawPost[]> {
     const post = (await readPosts(page)).find((p) => p.id === id);
     // A deleted or hidden post simply yields nothing.
     if (post) out.push(post);
-    await sleep(SCROLL_PAUSE_MS);
+    await pause(POST_PAGE_PAUSE_MS);
   }
   return out;
 }

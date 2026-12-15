@@ -128,6 +128,33 @@ describe('re-measuring', () => {
     assert.deepEqual(due.sort(), ['never', 'new']);
   });
 
+  it('opens a never-measured post when the likes from the feed suggest it is worth it', () => {
+    // Threshold 600k views: tracking starts at 60k views, taken as 400 likes.
+    const unread = (patch: Partial<MeasuredPost>) => post({ views: null, lastMeasuredAt: null, ...patch });
+    const due = dueRemeasures(
+      [
+        unread({ postId: 'big', likes: 8_815 }),
+        unread({ postId: 'enough', likes: 400 }),
+        unread({ postId: 'quiet', likes: 150 }),
+        unread({ postId: 'young-rising', postedAt: hoursAgo(1), likes: 120 }),
+        unread({ postId: 'young-quiet', postedAt: hoursAgo(1), likes: 20 }),
+        unread({ postId: 'old-unknown', likes: null }),
+        unread({ postId: 'too-old', postedAt: hoursAgo(40), likes: 50_000 }),
+      ],
+      NOW,
+      settings,
+    );
+    assert.deepEqual(due, ['big', 'enough', 'young-rising']);
+  });
+
+  it('does not queue a page again before its interval, even if no views came back', () => {
+    const unread = (patch: Partial<MeasuredPost>) => post({ views: null, lastMeasuredAt: null, likes: 5_000, ...patch });
+    assert.deepEqual(dueRemeasures([unread({ lastTriedAt: minutesAgo(10) })], NOW, settings), []);
+    assert.deepEqual(dueRemeasures([unread({ lastTriedAt: minutesAgo(45) })], NOW, settings), ['p']);
+    // A measured post that was queued a moment ago waits too.
+    assert.deepEqual(dueRemeasures([post({ lastTriedAt: minutesAgo(2) })], NOW, settings), []);
+  });
+
   it('splits work into batches', () => {
     assert.deepEqual(chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
     assert.deepEqual(chunk([], 3), []);

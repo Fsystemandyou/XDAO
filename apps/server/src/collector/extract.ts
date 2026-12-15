@@ -5,15 +5,16 @@ import type { Page } from 'playwright';
  * Everything that depends on X's page markup is in this file.
  *
  * STATUS: X replaced its page markup in 2026. The "new markup" part below was written
- * from a dump of the live home page taken on 15.12.2026 (npm run agent:probe): posts,
- * their text, replies, reposts and likes were on that page; a view count was not.
+ * from dumps of the live site taken on 15.12.2026 (npm run agent:probe). In a feed a post
+ * shows its text, replies, reposts and likes but no view count; the view count is only on
+ * the post's own page, in the label of its counters ("…, 87953 views").
  * The "old markup" part is kept because X may still serve the old page to some accounts;
  * it was only ever checked against a local test page.
  * When X changes the page again: run agent:probe, read probe.txt, fix this file.
  */
 export const SELECTORS = {
-  /** A post in either markup; used to wait until the page has filled. */
-  post: 'article[data-testid="tweet"], [role="article"][data-href*="/status/"]',
+  /** A post in either markup, in a feed or on its own page; used to wait until the page has filled. */
+  post: 'article',
   /** Present on every signed-in page: the main column of the old markup, the navigation link of the new one. */
   mainColumn: '[data-testid="primaryColumn"], a[href="/notifications"]',
 
@@ -60,17 +61,42 @@ const READ_POSTS_IN_PAGE = `(sel) => {
   const posts = [];
 
   // ---- New markup ----
-  for (const post of Array.from(document.querySelectorAll(sel.newPost))) {
+  // A post in a feed, on a profile, in search or among replies sits in a wrapper that carries its address.
+  const roots = [];
+  for (const wrap of Array.from(document.querySelectorAll(sel.newPost))) {
     // A post quoted inside another one is not a post of this page.
-    if (post.parentElement && post.parentElement.closest(sel.newPost)) continue;
-    const own = (el) => Boolean(el) && el.closest(sel.newPost) === post;
+    if (wrap.parentElement && wrap.parentElement.closest(sel.newPost)) continue;
+    roots.push({ root: wrap, art: wrap.querySelector('article'), href: wrap.getAttribute('data-href'), wrapped: true });
+  }
+  // The post a page is about (its own page) has no such wrapper; its address is in its links.
+  // Only there does X show the view count.
+  const statusPath = /^\\/[A-Za-z0-9_]{1,15}\\/status\\/\\d+$/;
+  for (const art of Array.from(document.querySelectorAll('article'))) {
+    if (art.matches(sel.oldPost) || art.closest(sel.newPost)) continue;
+    if (art.parentElement && art.parentElement.closest('article')) continue;
+    const inside = (el) => el.closest('article') === art;
+    if (!Array.from(art.querySelectorAll('[data-engagement-action]')).some(inside)) continue;
+    const links = Array.from(art.querySelectorAll('a[href]')).filter(inside).map((a) => a.getAttribute('href') || '');
+    const analytics = links.find((h) => /\\/status\\/\\d+\\/analytics$/.test(h));
+    const href = analytics ? analytics.replace(/\\/analytics$/, '') : links.find((h) => statusPath.test(h));
+    if (href) roots.push({ root: art, art, href, wrapped: false });
+  }
+
+  for (const { root, art, href, wrapped } of roots) {
+    // Belongs to this post: not to a post quoted inside it, not to another wrapper.
+    const own = (el) => {
+      if (!el || !root.contains(el)) return false;
+      const a = el.closest('article');
+      if (a && art && a !== art) return false;
+      return (el.closest(sel.newPost) || null) === (wrapped ? root : null);
+    };
 
     // Ads carry a filled "promoted" mark.
-    const promoted = Array.from(post.querySelectorAll('[id$="-promoted"]')).find(own);
+    const promoted = Array.from(root.querySelectorAll('[id$="-promoted"]')).find(own);
     if (promoted && (promoted.textContent || '').trim()) continue;
 
-    const textEl = Array.from(post.querySelectorAll(sel.newText)).find(own);
-    const group = Array.from(post.querySelectorAll(sel.newCounters)).find(
+    const textEl = Array.from(root.querySelectorAll(sel.newText)).find(own);
+    const group = Array.from(root.querySelectorAll(sel.newCounters)).find(
       (g) => own(g) && g.querySelector('[data-engagement-action]'),
     );
     // Label of one counter, e.g. "654 Likes. Like"; null when the counter is not on the page.
@@ -87,30 +113,32 @@ const READ_POSTS_IN_PAGE = `(sel) => {
       return /\\d/.test(text) ? text : '0';
     };
 
-    // Views: a counter of their own, a part of the group label, or any label that says "N views".
+    // Views: a part of the group label ("…, 87953 views"), a counter of their own,
+    // any label that says "N views", or plain text such as "87.9K Views".
     let views = null;
-    for (const name of ['views', 'view', 'analytics', 'impressions']) {
-      const text = counter(name);
-      if (text && /\\d/.test(text)) { views = text; break; }
-    }
-    if (!views && group) {
+    if (group) {
       const part = (group.getAttribute('aria-label') || '').split(',').find((p) => viewsText.test(p));
       if (part) views = part;
     }
     if (!views) {
-      const hit = Array.from(post.querySelectorAll('[aria-label]')).find((e) => own(e) && viewsText.test(e.getAttribute('aria-label') || ''));
+      for (const name of ['views', 'view', 'analytics', 'impressions']) {
+        const text = counter(name);
+        if (text && /\\d/.test(text)) { views = text; break; }
+      }
+    }
+    if (!views) {
+      const hit = Array.from(root.querySelectorAll('[aria-label]')).find((e) => own(e) && viewsText.test(e.getAttribute('aria-label') || ''));
       if (hit) views = hit.getAttribute('aria-label');
     }
     if (!views) {
-      // Plain text such as "1.2M Views", the way a post's own page used to show it.
-      const hit = Array.from(post.querySelectorAll('span, a, div')).find(
-        (e) => own(e) && e.children.length <= 1 && viewsText.test(e.textContent || ''),
+      const hit = Array.from(root.querySelectorAll('span, a, div')).find(
+        (e) => own(e) && e.children.length <= 2 && viewsText.test(e.textContent || ''),
       );
       if (hit) views = hit.textContent;
     }
 
     posts.push({
-      href: post.getAttribute('data-href'),
+      href,
       text: textEl ? textEl.textContent || '' : '',
       datetime: null,
       views,
