@@ -153,7 +153,10 @@ export async function runCli(provider: CliProvider, prompt: string): Promise<str
     const { text, failed } = unwrapCliOutput(stdout);
     if (code !== 0 || failed || !text) {
       const detail = (stderr.trim() || text || stdout.trim()).slice(0, 400);
-      if (QUOTA_SIGNS.test(`${stderr}\n${stdout}`)) throw new QuotaError(`${provider.name}: лимит подписки исчерпан. ${detail}`);
+      // Look for quota words only in what the tool itself says (its error stream and its own
+      // error text). The event stream also carries pages the model read on the web, and a page
+      // that mentions "rate limit" must not put the tool to rest for half an hour.
+      if (QUOTA_SIGNS.test(`${stderr}\n${failed ? text : ''}`)) throw new QuotaError(`${provider.name}: лимит подписки исчерпан. ${detail}`);
       throw new Error(`${provider.name}: команда завершилась с ошибкой${code === null ? '' : ` (код ${code})`}. ${detail || 'Вывода нет.'}`);
     }
     return text;

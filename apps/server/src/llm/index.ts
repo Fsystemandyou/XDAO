@@ -61,6 +61,15 @@ export function llmDescription(): string {
   return `подписка, порядок: ${env('LLM_ORDER', 'gemini,claude')}`;
 }
 
+// The tools are agents with more abilities than this work needs. In headless mode a shell
+// command or a file write is refused, and Antigravity then ends the run with no answer at all,
+// so the prompt says plainly what may be used. Nothing here grants an ability: the limits
+// themselves are set by how the tools are started.
+const NO_TOOLS =
+  'Work only from the text above. Do not use any tools: no web search, no shell commands, no reading or writing files.';
+const WEB_ONLY =
+  'You may search the web and open web pages; use nothing else. Do not run shell commands and do not read or write files: they are unavailable here, and attempting one ends the run with no answer. Compose the answer yourself, without scripts.';
+
 /**
  * Asks for a JSON answer described by `schema`. Returns the raw answer text and
  * who answered; the caller validates the content.
@@ -75,6 +84,8 @@ export async function generateJson(
   }
   // Command-line tools cannot be given a schema, so it goes into the prompt.
   const full = `${prompt}
+
+${NO_TOOLS}
 
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
@@ -95,6 +106,8 @@ export async function generateSearchJson(prompt: string, schema: Record<string, 
     return { text: await geminiApiJson(prompt, schema, 'hero_search', true), provider: 'gemini-api' };
   }
   const full = `${prompt}
+
+${WEB_ONLY}
 
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
