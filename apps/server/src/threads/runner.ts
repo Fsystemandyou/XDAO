@@ -33,6 +33,9 @@ async function stop(threadId: number, status: 'failed' | 'queued', error: string
   );
 }
 
+/** How long a thread waits for its post to be read and labelled before it is stopped with a reason. */
+const POST_WAIT_MINUTES = 15;
+
 /** Takes queued threads and analyses their source posts. Called from the dispatcher tick. */
 export async function runQueuedThreads(): Promise<{ analyzed: number; failed: number; quotaHit: boolean }> {
   const result = { analyzed: 0, failed: 0, quotaHit: false };
@@ -45,10 +48,17 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
             set status = 'analyzing', started_at = now(), error = null,
                 deadline_at = now() + make_interval(mins => $1::int)
           where t.id = (
+            -- A thread asked for by a link waits until an agent has read the post and the
+            -- post is labelled; after POST_WAIT_MINUTES it is taken anyway and stopped with a reason.
             select q.id from threads q
+              left join x_posts p on p.id = q.source_post_id
              where q.status = 'queued'
+               and (p.id is null
+                    or p.involves_minor
+                    or (p.text <> '' and p.labeled_at is not null)
+                    or q.created_at < now() - make_interval(mins => $2::int))
              order by q.created_at
-             for update skip locked
+             for update of q skip locked
              limit 1)
          returning t.id, t.source_post_id
        )
@@ -57,19 +67,32 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
          from next n
          left join x_posts p on p.id = n.source_post_id
          left join heroes h on h.id = p.hero_id`,
-      [THREAD_DEADLINE_MINUTES],
+      [THREAD_DEADLINE_MINUTES, POST_WAIT_MINUTES],
     );
     const thread = claimed.rows[0];
     if (!thread) break;
 
-    // The same checks as at creation, repeated here: the post may have been labelled since.
     if (thread.text === null || thread.author_handle === null) {
-      await stop(thread.id, 'failed', 'Пост по этой ссылке ещё не собран. Добавьте его автора в источники или дождитесь сбора.');
+      await stop(thread.id, 'failed', 'Пост этой нити не найден в базе.');
       result.failed++;
       continue;
     }
-    if (thread.involves_minor || !thread.labeled) {
-      await stop(thread.id, 'failed', thread.involves_minor ? 'В посте несовершеннолетний.' : 'Пост ещё не размечен.');
+    if (thread.involves_minor) {
+      await stop(thread.id, 'failed', 'В посте несовершеннолетний.');
+      result.failed++;
+      continue;
+    }
+    if (thread.text === '') {
+      await stop(
+        thread.id,
+        'failed',
+        `За ${POST_WAIT_MINUTES} минут агент не прочитал текст поста. Проверьте, что агент запущен и аккаунт X работает. Если в посте нет текста, сюжет разобрать не из чего.`,
+      );
+      result.failed++;
+      continue;
+    }
+    if (!thread.labeled) {
+      await stop(thread.id, 'failed', `Пост не размечен за ${POST_WAIT_MINUTES} минут. Посмотрите в окне диспетчера, отвечает ли ИИ.`);
       result.failed++;
       continue;
     }

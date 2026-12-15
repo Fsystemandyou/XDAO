@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { postTimeFromId } from '../src/collector/extract';
+import { postTimeFromId } from '@xdao/shared';
 
 describe('time of a post read from its id', () => {
   it('matches what X showed on the live page on 15.12.2026', () => {

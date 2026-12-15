@@ -20,13 +20,18 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
 
   await withTransaction(async (client) => {
     for (const post of posts) {
-      const inserted = await client.query(
+      // A post known only as a pasted link (a thread was asked for it) has no text yet: fill it in.
+      const inserted = await client.query<{ fresh: boolean }>(
         `insert into x_posts (id, niche_id, author_handle, url, text, posted_at, collected_by)
          values ($1, $2, $3, $4, $5, $6, $7)
-         on conflict (id) do nothing`,
+         on conflict (id) do update
+               set text = excluded.text, author_handle = excluded.author_handle, url = excluded.url,
+                   collected_by = coalesce(x_posts.collected_by, excluded.collected_by)
+             where x_posts.text = '' and excluded.text <> ''
+         returning (xmax = 0) as fresh`,
         [post.id, nicheId, post.authorHandle, post.url, post.text, post.postedAt, accountId],
       );
-      result.created += inserted.rowCount ?? 0;
+      if (inserted.rows[0]?.fresh) result.created++;
 
       // Feeds show likes, reposts and replies but no views; keep them on the post.
       if (post.likes !== null || post.reposts !== null || post.replies !== null) {

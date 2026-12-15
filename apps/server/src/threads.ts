@@ -1,34 +1,42 @@
 import {
   blockReason,
+  MINOR_BLOCK_REASON,
   parsePostUrl,
+  postTimeFromId,
   type CreateThreadRequest,
   type CreateThreadResponse,
   type ThreadStatus,
 } from '@xdao/shared';
-import { withTransaction } from './db';
+import { pool, withTransaction } from './db';
 
 type KnownPost = {
   id: string;
   url: string;
   involves_minor: boolean;
   labeled: boolean;
+  has_text: boolean;
 }
 
 /**
- * Records the requested threads with status "queued".
- * The worker that runs the pipeline (analysis, search, filters, clips) arrives in stage 4;
- * until then a queued thread stays queued.
+ * Records the requested threads with status "queued"; the dispatcher picks them up.
+ *
+ * A thread can be asked for any post by its link. A post the agents have not read yet is
+ * recorded as a bare link and a task is queued to open its page; the thread waits in the
+ * queue until the post has its text and its labels.
  */
 const blocked = (post: KnownPost) => blockReason({ labeled: post.labeled, involvesMinor: post.involves_minor });
 
 export async function createThreads(nicheId: number, req: CreateThreadRequest): Promise<CreateThreadResponse> {
   const result: CreateThreadResponse = { threads: [], rejected: [] };
+  /** Posts whose page an agent has to open before the thread can start. */
+  const toRead: string[] = [];
 
   await withTransaction(async (client) => {
     const findPost = async (id: string): Promise<KnownPost | null> => {
       const { rows } = await client.query<KnownPost>(
-        'select id, url, involves_minor, (labeled_at is not null) as labeled from x_posts where id = $1 and niche_id = $2',
-        [id, nicheId],
+        `select id, url, involves_minor, (labeled_at is not null) as labeled, (text <> '') as has_text
+           from x_posts where id = $1`,
+        [id],
       );
       return rows[0] ?? null;
     };
@@ -63,13 +71,36 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
       }
       // The pasted post may or may not be in the database yet.
       const known = await findPost(parsed.postId);
-      if (known && blocked(known)) {
-        result.rejected.push({ input, reason: blocked(known)! });
+      if (known?.involves_minor) {
+        result.rejected.push({ input, reason: MINOR_BLOCK_REASON });
         continue;
       }
-      await insert(known ? known.id : null, parsed.url);
+      if (!known) {
+        // Keep the link as a post without text; an agent fills it in from the post's page.
+        const postedAt = new Date(postTimeFromId(parsed.postId) ?? Date.now());
+        await client.query(
+          `insert into x_posts (id, niche_id, author_handle, url, text, posted_at)
+           values ($1, $2, $3, $4, '', $5)
+           on conflict (id) do nothing`,
+          [parsed.postId, nicheId, parsed.handle, parsed.url, postedAt],
+        );
+      }
+      if (!known || !known.has_text) toRead.push(parsed.postId);
+      await insert(parsed.postId, parsed.url);
     }
   });
+
+  // After the transaction, so that an agent never gets a task for a post it cannot see yet.
+  for (const postId of toRead) {
+    const open = await pool.query(
+      `select 1 from collect_tasks
+        where kind = 'remeasure' and status in ('queued', 'running') and $1 = any (post_ids) limit 1`,
+      [postId],
+    );
+    if (open.rowCount) continue;
+    await pool.query(`insert into collect_tasks (niche_id, kind, post_ids) values ($1, 'remeasure', $2::text[])`, [nicheId, [postId]]);
+    await pool.query('update x_posts set views_tried_at = now() where id = $1', [postId]);
+  }
 
   return result;
 }

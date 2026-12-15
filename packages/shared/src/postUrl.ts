@@ -36,3 +36,16 @@ export function parsePostUrls(text: string): { valid: ParsedPostUrl[]; invalid: 
   }
   return { valid, invalid };
 }
+
+/** First millisecond of X's own clock: post ids count time from here. */
+const X_EPOCH_MS = 1288834974657n;
+
+/**
+ * Moment of posting, read from the post id: X keeps milliseconds since 4 November 2010
+ * in the bits above the lowest 22. Null for ids from before that scheme or not numeric.
+ */
+export function postTimeFromId(id: string): number | null {
+  if (!/^\d{15,25}$/.test(id)) return null;
+  const ms = Number((BigInt(id) >> 22n) + X_EPOCH_MS);
+  return Number.isSafeInteger(ms) ? ms : null;
+}
