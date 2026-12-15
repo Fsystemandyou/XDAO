@@ -32,6 +32,14 @@ export const config = {
 
   /** One browser profile per collector account lives here. Holds live sessions: never commit or share. */
   profilesDir: resolve(repoRoot, process.env.PROFILES_DIR ?? 'profiles'),
+  /**
+   * Browser the agents drive: empty = the Chromium that Playwright downloads,
+   * "msedge" or "chrome" = the browser installed on the machine (the operator then signs in
+   * to X in an ordinary window of it).
+   */
+  agentBrowserChannel: (process.env.AGENT_BROWSER_CHANNEL ?? '').trim(),
+  /** Full path to that browser's program, only when it is not in the usual place. */
+  agentBrowserPath: (process.env.AGENT_BROWSER_PATH ?? '').trim(),
   /** Agents run without a window by default; a Windows service has no desktop to show one on. */
   agentHeadless: (process.env.AGENT_HEADLESS ?? '1') !== '0',
   /** Pause between two tasks of one agent, seconds. */

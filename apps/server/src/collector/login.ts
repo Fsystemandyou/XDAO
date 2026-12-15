@@ -1,17 +1,28 @@
 /**
- * Opens a browser window on the account's profile so the operator can sign in by hand.
+ * Lets the operator sign in to X on the account's browser profile.
  *   npm run agent:login -- <handle>
  *
- * The program never sees or stores the password: the operator types it into X's
- * own page. Close the window when done; the session stays in the profile folder.
+ * The program never sees or stores the password: the operator types it into X's own page.
+ *
+ * Two ways, chosen by AGENT_BROWSER_CHANNEL in .env:
+ *  - empty: a window of Playwright's Chromium, opened by this program;
+ *  - "msedge" / "chrome": an ordinary window of the installed browser, opened with no
+ *    program attached. After the operator closes it, the profile is opened once the way
+ *    an agent opens it, to see whether X shows the feed there.
  */
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { chromium } from 'playwright';
 import { config } from '../config';
 import { pool } from '../db';
 import { migrate } from '../migrate';
-import { SELECTORS } from './extract';
+import { findBrowser, parseChannel, profileDirFor } from './browser';
+import type { SessionState } from './extract';
+import { checkSession, openPlainWindow, signInDriven } from './signin';
+
+const RESULT_NOTES: Record<Exclude<SessionState, 'ok'>, string> = {
+  logged_out: 'X просит войти: вход не сохранился. Статус аккаунта не менял. Повторите вход.',
+  limited: 'X показал проверку или ограничение. Статус аккаунта не менял. Пройдите проверку в обычном браузере и повторите вход позже.',
+  unknown: 'Ленту X я не увидел, статус аккаунта не менял. Повторите вход, если нужно.',
+};
 
 async function main(): Promise<void> {
   const handle = (process.argv[2] ?? '').replace(/^@/, '');
@@ -30,43 +41,36 @@ async function main(): Promise<void> {
     return;
   }
 
-  const profileDir = join(config.profilesDir, handle);
+  const channel = parseChannel(config.agentBrowserChannel);
+  const profileDir = profileDirFor(config.profilesDir, handle, channel);
   mkdirSync(profileDir, { recursive: true });
-  const context = await chromium.launchPersistentContext(profileDir, { headless: false, viewport: null });
-  const page = context.pages()[0] ?? (await context.newPage());
-  await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded' }).catch(() => undefined);
 
-  console.log(`Войдите в X как @${handle} в открывшемся окне. Когда увидите ленту, закройте окно.`);
-
-  // Watch for the signed-in page until the operator closes the window.
-  let signedIn = false;
-  const closed = new Promise<void>((resolve) => context.on('close', () => resolve()));
-  const watch = (async () => {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 2000));
-      const pages = context.pages();
-      if (pages.length === 0) return;
-      for (const p of pages) {
-        const onMain = await p
-          .locator(SELECTORS.mainColumn)
-          .first()
-          .isVisible()
-          .catch(() => false);
-        if (onMain && new URL(p.url()).pathname === '/home') signedIn = true;
-      }
+  let state: SessionState;
+  if (channel) {
+    const executable = findBrowser(channel, config.agentBrowserPath);
+    if (!executable) {
+      console.log(
+        `Не нашёл установленный браузер (${channel}). Укажите полный путь к его программе в .env: AGENT_BROWSER_PATH=...`,
+      );
+      process.exitCode = 1;
+      return;
     }
-  })().catch(() => undefined);
-  await Promise.race([closed, watch]);
-  await context.close().catch(() => undefined);
+    console.log(`Открываю обычное окно браузера. Войдите в X как @${handle}. Когда увидите ленту, закройте окно.`);
+    await openPlainWindow(executable, profileDir);
+    console.log('Окно закрыто. Открываю профиль так, как его откроет агент, и смотрю на ленту. Это окно закроется само.');
+    state = await checkSession(profileDir, channel);
+  } else {
+    state = await signInDriven(handle, profileDir);
+  }
 
-  if (signedIn) {
+  if (state === 'ok') {
     await pool.query(
       `update accounts set status = 'active', note = null, status_changed_at = now() where id = $1`,
       [accountId],
     );
     console.log(`Готово: @${handle} вошёл, аккаунт активен. Запустите агентов: npm run agent`);
   } else {
-    console.log('Ленту X я не увидел, статус аккаунта не менял. Повторите вход, если нужно.');
+    console.log(RESULT_NOTES[state]);
   }
 }
 

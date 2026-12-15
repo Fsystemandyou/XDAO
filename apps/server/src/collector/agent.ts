@@ -7,7 +7,6 @@
  * moment X asks for a login or shows a check. It never tries to get past either.
  */
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { sourceUrl, xSearchUrl, type AccountStatus, type RawPost } from '@xdao/shared';
 import { chromium, type Page } from 'playwright';
 import { ingestPosts } from '../collect/ingest';
@@ -16,6 +15,7 @@ import { recordSearch } from '../collect/xcheck';
 import { config } from '../config';
 import { pool } from '../db';
 import { migrate } from '../migrate';
+import { parseChannel, profileDirFor } from './browser';
 import { readPosts, sessionState, SELECTORS, type SessionState } from './extract';
 
 const IDLE_PAUSE_MS = 30_000;
@@ -113,12 +113,15 @@ async function runTask(page: Page, task: ClaimedTask): Promise<RawPost[]> {
 
 async function runAgent(account: Account): Promise<void> {
   const log = (msg: string) => console.log(`${new Date().toISOString()} [@${account.handle}] ${msg}`);
-  const profileDir = join(config.profilesDir, account.handle);
+  const channel = parseChannel(config.agentBrowserChannel);
+  const profileDir = profileDirFor(config.profilesDir, account.handle, channel);
   mkdirSync(profileDir, { recursive: true });
 
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: config.agentHeadless,
     viewport: { width: 1280, height: 900 },
+    // The installed browser when one is named in .env; the profile was signed in to in that same browser.
+    ...(channel ? { channel } : {}),
   });
   const page = context.pages()[0] ?? (await context.newPage());
 
