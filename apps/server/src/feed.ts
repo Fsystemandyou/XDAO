@@ -1,5 +1,6 @@
 import {
   buildCard,
+  buildFreshCard,
   collectStalled,
   countCategories,
   sortByViews,
@@ -7,6 +8,7 @@ import {
   type FeedCard,
   type FeedResponse,
   type FeedRow,
+  type FreshResponse,
   type NicheInfo,
   type Snapshot,
   type ThreadStatus,
@@ -45,6 +47,7 @@ type PostRow = {
   text_cut: boolean;
   retelling: string | null;
   posted_at: Date;
+  first_seen_at: Date;
   media_url: string | null;
   media_kind: 'image' | 'video' | null;
   involves_minor: boolean;
@@ -73,15 +76,15 @@ type PostRow = {
   story_posted: number | null;
 }
 
-// Posts of the niche inside its time window whose latest view count passed the threshold.
-const FEED_SQL = `
+// A post with everything its card shows. The latest view count is null for a post that was never measured.
+const CARD_SQL = `
 with latest as (
   select distinct on (post_id) post_id, views
   from post_metrics
   order by post_id, measured_at desc
 )
 select
-  p.id, p.url, p.author_handle, p.text, p.text_cut, p.retelling, p.posted_at, p.media_url, p.media_kind, p.involves_minor,
+  p.id, p.url, p.author_handle, p.text, p.text_cut, p.retelling, p.posted_at, p.first_seen_at, p.media_url, p.media_kind, p.involves_minor,
   (p.labeled_at is not null) as labeled,
   h.id as hero_id, h.name as hero_name, h.descriptor, h.birth_year, h.has_wiki, h.image_url,
   c.slug as category_slug, c.name as category_name, c.tone as category_tone,
@@ -96,7 +99,7 @@ select
   st.thread_id, st.thread_status, st.thread_error, st.plot, st.shock_type, st.story_antagonist,
   st.story_heroes, st.story_writing, st.story_written, st.story_posted
 from x_posts p
-join latest l on l.post_id = p.id
+left join latest l on l.post_id = p.id
 left join heroes h on h.id = p.hero_id
 left join categories c on c.id = p.category_id
 left join lateral (
@@ -114,8 +117,24 @@ left join lateral (
    limit 1) st on true
 where p.niche_id = $1
   and p.origin = 'feed'
+`;
+
+// Posts of the niche inside its time window whose latest view count passed the threshold.
+const FEED_SQL = `${CARD_SQL}
   and p.posted_at >= now() - make_interval(hours => $2::int)
   and l.views >= $3::bigint
+`;
+
+/** How long a received post stays in the "новые" tab, and how many are shown at most. */
+const FRESH_HOURS = 24;
+const FRESH_LIMIT = 200;
+
+// Everything received lately, whatever its views. A post known only as a pasted link has no text yet.
+const FRESH_WHERE = `p.text <> '' and p.first_seen_at >= now() - make_interval(hours => $2::int)`;
+const FRESH_SQL = `${CARD_SQL}
+  and ${FRESH_WHERE}
+order by p.first_seen_at desc, p.posted_at desc
+limit $3
 `;
 
 function toFeedRow(r: PostRow): FeedRow {
@@ -171,6 +190,26 @@ async function loadSnapshots(db: Db, postIds: string[]): Promise<Map<string, Sna
     byPost.set(r.post_id, list);
   }
   return byPost;
+}
+
+/** Posts received in the last day, the last received first. */
+export async function loadFresh(db: Db, niche: NicheInfo & { id: number }): Promise<FreshResponse> {
+  const posts = await db.query<PostRow>(FRESH_SQL, [niche.id, FRESH_HOURS, FRESH_LIMIT]);
+  const total = await db.query<{ n: number }>(
+    `select count(*)::int as n from x_posts p where p.niche_id = $1 and p.origin = 'feed' and ${FRESH_WHERE}`,
+    [niche.id, FRESH_HOURS],
+  );
+  const snapshots = await loadSnapshots(
+    db,
+    posts.rows.map((r) => r.id),
+  );
+  const now = new Date();
+  return {
+    niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
+    hours: FRESH_HOURS,
+    total: total.rows[0]?.n ?? 0,
+    cards: posts.rows.map((r) => buildFreshCard(toFeedRow(r), snapshots.get(r.id) ?? [], r.first_seen_at.toISOString(), niche, now)),
+  };
 }
 
 export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promise<FeedResponse> {

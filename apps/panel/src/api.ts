@@ -2,6 +2,7 @@ import {
   MINOR_BLOCK_REASON,
   PLAIN_STYLE,
   demoFeed,
+  demoFresh,
   parsePostUrl,
   validateSource,
   type Analytics,
@@ -11,6 +12,7 @@ import {
   type CreateThreadResponse,
   type Dossier,
   type FeedResponse,
+  type FreshResponse,
   type PostDraft,
   type SourceKind,
   type StyleSettings,
@@ -42,6 +44,14 @@ export async function fetchFeed(): Promise<FeedResponse> {
   const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/feed`);
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as FeedResponse;
+}
+
+/** Posts received in the last day, whatever their views. */
+export async function fetchFresh(): Promise<FreshResponse> {
+  if (isDemo) return demoFresh();
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/fresh`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as FreshResponse;
 }
 
 export async function createThread(req: Omit<CreateThreadRequest, 'niche'>): Promise<CreateThreadResponse> {

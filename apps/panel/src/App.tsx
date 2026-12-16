@@ -1,6 +1,6 @@
-import { parsePostUrls, type FeedResponse } from '@xdao/shared';
+import { parsePostUrls, type FeedResponse, type FreshResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createThread, fetchFeed, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
+import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
 import { Accounts } from './Accounts';
 import { AnalyticsView } from './Analytics';
@@ -10,10 +10,10 @@ import { Posts } from './Posts';
 import { go, idOf, useRoute, type Route } from './route';
 import { Threads } from './Threads';
 
-type View = 'hits' | 'ready';
+type View = 'hits' | 'new' | 'ready';
 
 /** The feed changes on the server by itself: new hits, new measurements. */
-const FEED_REFRESH_MS = 60_000;
+const FEED_REFRESH_MS = 10_000;
 
 type Section = 'today' | 'posts' | 'accounts' | 'analytics';
 
@@ -41,9 +41,11 @@ export function App() {
   const [passwordOn, setPasswordOn] = useState(false);
   const route = useRoute();
   const section = sectionOf(route);
-  const view: View = route[0] === 'threads' ? 'ready' : 'hits';
-  const openPost = route[0] === 'hit' ? (route[1] ?? null) : null;
+  const view: View = route[0] === 'threads' ? 'ready' : route[0] === 'new' ? 'new' : 'hits';
+  const openPost = route[0] === 'hit' || route[0] === 'new' ? (route[1] ?? null) : null;
   const [feed, setFeed] = useState<FeedResponse | null>(null);
+  const [fresh, setFresh] = useState<FreshResponse | null>(null);
+  const [freshError, setFreshError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [links, setLinks] = useState('');
@@ -51,10 +53,18 @@ export function App() {
   const [runs, setRuns] = useState<Record<string, RunState>>({});
 
   const load = useCallback(() => {
-    setLoadError(null);
     fetchFeed()
-      .then(setFeed)
+      .then((f) => {
+        setFeed(f);
+        setLoadError(null);
+      })
       .catch((err: unknown) => setLoadError(err instanceof Error ? err.message : 'Не удалось загрузить ленту.'));
+    fetchFresh()
+      .then((f) => {
+        setFresh(f);
+        setFreshError(null);
+      })
+      .catch((err: unknown) => setFreshError(err instanceof Error ? err.message : 'Не удалось загрузить новые посты.'));
   }, []);
   useEffect(() => {
     fetchSession()
@@ -73,8 +83,16 @@ export function App() {
   useEffect(() => {
     if (session !== 'in') return;
     load();
-    const timer = setInterval(load, FEED_REFRESH_MS);
-    return () => clearInterval(timer);
+    // A tab nobody looks at asks for nothing; it catches up the moment it is opened.
+    const refresh = () => {
+      if (!document.hidden) load();
+    };
+    const timer = setInterval(refresh, FEED_REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [session, load]);
 
   const cards = useMemo(() => {
@@ -83,7 +101,10 @@ export function App() {
   }, [feed, category]);
 
   const openThread = (id: number) => go(['threads', id]);
-  const closePost = useCallback(() => go([], { replace: true, stay: true }), []);
+  // The window opens over the tab it was opened from, and closing it returns there.
+  const postPlace = view === 'new' ? 'new' : 'hit';
+  const closePost = useCallback(() => go(postPlace === 'new' ? ['new'] : [], { replace: true, stay: true }), [postPlace]);
+  const leaf = view === 'new' ? { cards: fresh?.cards, all: fresh?.cards } : { cards, all: feed?.cards };
 
   const runFromPost = async (postId: string) => {
     setRuns((r) => ({ ...r, [postId]: { kind: 'busy', text: 'Ставлю в очередь…' } }));
@@ -204,6 +225,15 @@ export function App() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={view === 'new'}
+                className={view === 'new' ? 'chip is-on' : 'chip'}
+                onClick={() => go(['new'])}
+              >
+                новые {fresh && <b>{fresh.total}</b>}
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={view === 'ready'}
                 className={view === 'ready' ? 'chip is-on' : 'chip'}
                 onClick={() => go(['threads'])}
@@ -212,7 +242,45 @@ export function App() {
               </button>
             </div>
 
-            {view === 'hits' ? (
+            {view === 'new' && (
+              <>
+                {freshError && (
+                  <div className="notice notice-error" role="alert">
+                    <span>Новые посты не загрузились. {freshError}</span>
+                    <button type="button" className="btn" onClick={load}>
+                      Загрузить снова
+                    </button>
+                  </div>
+                )}
+                {fresh && (
+                  <p className="story-note new-note">
+                    Все посты, пришедшие за {fresh.hours} ч, последние сверху. Залёт: от {Math.round(fresh.niche.minViews / 1000)}k просмотров, не старше{' '}
+                    {fresh.niche.windowHours} ч.
+                    {fresh.total > fresh.cards.length && ` Показаны последние ${fresh.cards.length} из ${fresh.total}.`}
+                  </p>
+                )}
+                {fresh && fresh.cards.length > 0 && (
+                  <div className="grid">
+                    {fresh.cards.map((card) => (
+                      <Card
+                        key={card.postId}
+                        card={card}
+                        run={runs[card.postId] ?? null}
+                        onRun={runFromPost}
+                        onOpen={(id) => go(['new', id], { stay: true })}
+                        onThread={openThread}
+                      />
+                    ))}
+                  </div>
+                )}
+                {fresh && fresh.cards.length === 0 && <p className="empty">За последние {fresh.hours} ч новых постов не приходило.</p>}
+                {!fresh && !freshError && <p className="empty">Загружаю новые посты…</p>}
+              </>
+            )}
+
+            {view === 'ready' && <Threads open={idOf(route[1])} hero={idOf(route[2])} />}
+
+            {view === 'hits' && (
               <>
                 <div className="filters" aria-label="Категории">
                   <button
@@ -286,21 +354,19 @@ export function App() {
                   </p>
                 )}
               </>
-            ) : (
-              <Threads open={idOf(route[1])} hero={idOf(route[2])} />
             )}
           </>
         )}
 
         {!feed && !loadError && <p className="empty">Загружаю ленту…</p>}
 
-        {feed && openPost && (
+        {leaf.cards && leaf.all && openPost && (
           <PostWindow
-            cards={cards}
-            all={feed.cards}
+            cards={leaf.cards}
+            all={leaf.all}
             postId={openPost}
             run={runs[openPost] ?? null}
-            onSelect={(id) => go(['hit', id], { replace: true, stay: true })}
+            onSelect={(id) => go([postPlace, id], { replace: true, stay: true })}
             onClose={closePost}
             onRun={runFromPost}
             onThread={openThread}

@@ -1,6 +1,17 @@
-import { agoLabel, compactNumber, MINOR_BLOCK_REASON, type FeedCard } from '@xdao/shared';
+import { agoLabel, compactNumber, MINOR_BLOCK_REASON } from '@xdao/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Shot, Story, type RunState } from './Card';
+import { Shot, Story, type AnyCard, type RunState } from './Card';
+
+const viewsOf = (card: AnyCard) => (card.views === null ? '—' : compactNumber(card.views));
+
+/** Why there is no retelling yet. Only hits are retold, so nothing is promised for the rest. */
+function noRetelling(card: AnyCard): string {
+  if (card.blockedReason === MINOR_BLOCK_REASON) return 'Пересказ не делается: по этому посту нить закрыта.';
+  if ('state' in card && card.state !== 'hit') return 'Пересказ делается только для залётов. Текст поста ниже.';
+  // The server ends a text it has only the beginning of with "…"; such a post is not retold.
+  if (card.text.endsWith('…')) return 'Пересказа пока нет: пришло только начало поста. Целиком он открывается кнопкой «Открыть в X».';
+  return 'Пересказ готовится, обычно это до 15 минут.';
+}
 
 /** How many posts of the same category to offer. */
 const SIMILAR = 3;
@@ -10,8 +21,8 @@ const playerUrl = (postId: string) => `https://platform.twitter.com/embed/Tweet.
 
 interface Props {
   /** Posts to leaf through, in the order of the feed. */
-  cards: FeedCard[];
-  all: FeedCard[];
+  cards: AnyCard[];
+  all: AnyCard[];
   postId: string;
   run: RunState | null;
   onSelect: (postId: string) => void;
@@ -20,7 +31,7 @@ interface Props {
   onThread: (threadId: number) => void;
 }
 
-function Media({ card }: { card: FeedCard }) {
+function Media({ card }: { card: AnyCard }) {
   const [playing, setPlaying] = useState(false);
   if (playing) {
     return <iframe className="window-player" src={playerUrl(card.postId)} title={`Пост @${card.author}`} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />;
@@ -89,7 +100,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
             <dl className="window-numbers">
               <div>
                 <dt>Просмотры</dt>
-                <dd>{compactNumber(card.views)}</dd>
+                <dd>{viewsOf(card)}</dd>
               </div>
               <div>
                 <dt>Темп</dt>
@@ -126,9 +137,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
               {card.retelling ? (
                 <p className="window-text">{card.retelling}</p>
               ) : (
-                <p className="story-note">
-                  {card.blockedReason === MINOR_BLOCK_REASON ? 'Пересказ не делается: по этому посту нить закрыта.' : 'Пересказ готовится, обычно это до 15 минут.'}
-                </p>
+                <p className="story-note">{noRetelling(card)}</p>
               )}
             </div>
 
@@ -172,7 +181,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
                         {c.media ? <img src={c.media.url} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="window-noimg" aria-hidden="true" />}
                         <span>
                           <b>{c.hero?.name ?? 'Герой не определён'}</b>
-                          {compactNumber(c.views)} · @{c.author}
+                          {viewsOf(c)} · @{c.author}
                         </span>
                       </button>
                     </li>

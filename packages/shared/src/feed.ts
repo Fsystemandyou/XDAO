@@ -1,6 +1,6 @@
 import { tempoPerHour } from './tempo';
 import type { PostMedia } from './collect';
-import type { CardStory, CategoryCount, CategoryInfo, FeedCard, HeroInfo, Snapshot } from './types';
+import type { CardStory, CategoryCount, CategoryInfo, FeedCard, FreshCard, FreshState, HeroInfo, NicheInfo, Snapshot } from './types';
 
 /** A post as stored, before view measurements are attached. */
 export interface FeedRow {
@@ -34,11 +34,30 @@ export function blockReason(post: { labeled: boolean; involvesMinor: boolean }):
 
 const SPARK_POINTS = 12;
 
+type Niche = Pick<NicheInfo, 'minViews' | 'windowHours'>;
+
+/** The same rule as the feed's query: young enough first, then enough views. */
+export function freshState(post: { views: number | null; postedAt: string }, niche: Niche, now: Date): FreshState {
+  if (Date.parse(post.postedAt) < now.getTime() - niche.windowHours * 3_600_000) return 'old';
+  if (post.views === null) return 'unmeasured';
+  return post.views >= niche.minViews ? 'hit' : 'low';
+}
+
 /** Turns a stored post and its view measurements into a feed card. Null if the post was never measured. */
 export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null {
+  const { views, ...card } = anyCard(row, snapshots);
+  return views === null ? null : { ...card, views };
+}
+
+/** A card for a post that has just come in: it is shown whatever its views, even with none. */
+export function buildFreshCard(row: FeedRow, snapshots: Snapshot[], receivedAt: string, niche: Niche, now: Date): FreshCard {
+  const card = anyCard(row, snapshots);
+  return { ...card, receivedAt, state: freshState(card, niche, now) };
+}
+
+function anyCard(row: FeedRow, snapshots: Snapshot[]): Omit<FreshCard, 'receivedAt' | 'state'> {
   const sorted = [...snapshots].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const last = sorted[sorted.length - 1];
-  if (!last) return null;
 
   return {
     postId: row.postId,
@@ -48,7 +67,7 @@ export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null 
     retelling: row.retelling,
     postedAt: row.postedAt,
     media: row.media,
-    views: last.views,
+    views: last?.views ?? null,
     tempoPerHour: tempoPerHour(sorted),
     spark: sorted.slice(-SPARK_POINTS).map((s) => s.views),
     hero: row.hero,

@@ -16,7 +16,7 @@ import { Auth, SESSION_COOKIE, clearedCookie, needsSession, readCookie, sessionC
 import { loadClipStyle, previewStyle, readLogo, saveLogo } from './clips/stylist';
 import { config } from './config';
 import { pool } from './db';
-import { findNiche, loadFeed } from './feed';
+import { findNiche, loadFeed, loadFresh } from './feed';
 import { migrate } from './migrate';
 import { byteRange } from './range';
 import { createThreads } from './threads';
@@ -81,6 +81,12 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/feed', async (req, repl
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
   return loadFeed(pool, niche);
+});
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/fresh', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return loadFresh(pool, niche);
 });
 
 app.get<{ Params: { slug: string } }>('/api/niches/:slug/collect', async (req, reply) => {

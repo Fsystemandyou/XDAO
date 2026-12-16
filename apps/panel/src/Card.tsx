@@ -1,5 +1,8 @@
-import { agoLabel, compactNumber, initials, type CardStory, type FeedCard } from '@xdao/shared';
+import { agoLabel, compactNumber, hoursAgo, initials, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
 import { useState } from 'react';
+
+/** A hit, or a post from the "новые" tab, which may have no view count and says when it came in. */
+export type AnyCard = FeedCard | FreshCard;
 
 export interface RunState {
   kind: 'busy' | 'ok' | 'error';
@@ -26,6 +29,13 @@ function Spark({ values }: { values: number[] }) {
     </svg>
   );
 }
+
+const STATE_NOTE: Record<FreshState, string> = {
+  hit: 'залёт',
+  low: 'просмотров мало',
+  old: 'пост старый',
+  unmeasured: 'без замера',
+};
 
 const THREAD_NOTE: Record<CardStory['threadStatus'], string> = {
   queued: 'Нить в очереди, разбор сюжета скоро начнётся.',
@@ -72,7 +82,7 @@ export function Story({ story }: { story: CardStory | null }) {
 }
 
 /** The post's picture with the numbers on it. Without a picture: the hero's photo, then their initials. */
-export function Shot({ card, onClick, label }: { card: FeedCard; onClick: () => void; label: string }) {
+export function Shot({ card, onClick, label }: { card: AnyCard; onClick: () => void; label: string }) {
   const [broken, setBroken] = useState(false);
   const src = card.media?.url ?? card.hero?.imageUrl ?? null;
   return (
@@ -94,7 +104,7 @@ export function Shot({ card, onClick, label }: { card: FeedCard; onClick: () => 
 }
 
 interface Props {
-  card: FeedCard;
+  card: AnyCard;
   run: RunState | null;
   onRun: (postId: string) => void;
   /** Opens the post's window. */
@@ -112,7 +122,7 @@ export function Card({ card, run, onRun, onOpen, onThread }: Props) {
       <div className="shot-box">
         <Shot card={card} onClick={() => onOpen(card.postId)} label={`Открыть пост: ${card.hero?.name ?? '@' + card.author}`} />
         <p className="shot-views">
-          <strong>{compactNumber(card.views)}</strong> просм.
+          <strong>{card.views === null ? '—' : compactNumber(card.views)}</strong> просм.
         </p>
         {card.tempoPerHour !== null && (
           <p className="shot-tempo">
@@ -131,6 +141,13 @@ export function Card({ card, run, onRun, onOpen, onThread }: Props) {
       <p className="byline">
         @{card.author} · {agoLabel(card.postedAt)}
       </p>
+      {'state' in card && (
+        <div className="facts">
+          {hoursAgo(card.receivedAt) < 1 && <span className="fact fact-ours">только что пришёл</span>}
+          <span className={card.state === 'hit' ? 'fact fact-warn' : 'fact fact-quiet'}>{STATE_NOTE[card.state]}</span>
+          {hoursAgo(card.receivedAt) >= 1 && <span className="fact fact-quiet">пришёл {agoLabel(card.receivedAt)}</span>}
+        </div>
+      )}
       {(card.continuations > 0 || card.repeats > 0) && (
         <div className="facts">
           {card.story && card.story.heroes > 0 && <span className="fact">героев: {card.story.heroes}</span>}

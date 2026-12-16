@@ -83,6 +83,25 @@ export interface NicheInfo {
   windowHours: number;
 }
 
+/** Why a received post is or is not among the hits. */
+export type FreshState = 'hit' | 'low' | 'old' | 'unmeasured';
+
+/** A post as it came in, whatever its views. */
+export interface FreshCard extends Omit<FeedCard, 'views'> {
+  /** Null when the post came without a view count. */
+  views: number | null;
+  receivedAt: string;
+  state: FreshState;
+}
+
+/** Posts received lately, the last received first. */
+export interface FreshResponse {
+  niche: NicheInfo;
+  hours: number;
+  total: number;
+  cards: FreshCard[];
+}
+
 export interface FeedResponse {
   niche: NicheInfo;
   total: number;

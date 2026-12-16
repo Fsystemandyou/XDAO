@@ -5,9 +5,11 @@ import {
   DEMO_POSTS,
   agoLabel,
   buildCard,
+  buildFreshCard,
   compactNumber,
   countCategories,
   demoFeed,
+  demoFresh,
   demoRow,
   demoSnapshots,
   initials,
@@ -168,6 +170,33 @@ describe('format', () => {
   it('labels age in hours', () => {
     assert.equal(agoLabel(at(27), NOW), '27 ч назад');
     assert.equal(agoLabel(at(0.5), NOW), 'меньше часа назад');
+  });
+});
+
+describe('fresh posts', () => {
+  const niche = { minViews: 100_000, windowHours: 72 };
+  const row = (hoursBack: number) => ({ ...demoRow(DEMO_POSTS[0]!, 0, NOW), postedAt: at(hoursBack) });
+  const state = (hoursBack: number, views: number | null) =>
+    buildFreshCard(row(hoursBack), views === null ? [] : [{ at: at(0), views }], at(0), niche, NOW).state;
+
+  it('says why a post is or is not a hit', () => {
+    assert.equal(state(5, 100_000), 'hit');
+    assert.equal(state(5, 99_999), 'low');
+    assert.equal(state(72, 100_000), 'hit');
+    assert.equal(state(73, 14_000_000), 'old');
+    assert.equal(state(5, null), 'unmeasured');
+  });
+
+  it('keeps a post that came without views', () => {
+    const card = buildFreshCard(row(5), [], at(1), niche, NOW);
+    assert.equal(card.views, null);
+    assert.equal(card.tempoPerHour, null);
+    assert.equal(card.receivedAt, at(1));
+  });
+
+  it('shows the last received first', () => {
+    const times = demoFresh(NOW).cards.map((c) => Date.parse(c.receivedAt));
+    assert.deepEqual(times, [...times].sort((a, b) => b - a));
   });
 });
 

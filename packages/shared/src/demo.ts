@@ -2,8 +2,8 @@
  * Demo data: invented people, invented posts. Used by the database seed and by
  * the panel's offline mode so both show the same thing. No real person appears here.
  */
-import { buildCard, countCategories, sortByViews, type FeedRow } from './feed';
-import type { CategoryInfo, FeedResponse, NicheInfo, Snapshot } from './types';
+import { buildCard, buildFreshCard, countCategories, sortByViews, type FeedRow } from './feed';
+import type { CategoryInfo, FeedResponse, FreshResponse, NicheInfo, Snapshot } from './types';
 
 export const DEMO_NICHE: NicheInfo = {
   slug: 'stories',
@@ -171,6 +171,15 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
       ? { threadId: 1, threadStatus: 'done', threadError: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена', heroes: 5, writing: 1, written: 2, posted: 1 }
       : null,
   };
+}
+
+/** The "новые" tab in demo mode: the same posts, received an hour after they were posted. */
+export function demoFresh(now: Date = new Date()): FreshResponse {
+  const cards = DEMO_POSTS.map((post, i) => {
+    const row = demoRow(post, i, now);
+    return buildFreshCard(row, demoSnapshots(post, now), new Date(Date.parse(row.postedAt) + HOUR_MS / 2).toISOString(), DEMO_NICHE, now);
+  }).sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
+  return { niche: DEMO_NICHE, hours: 24, total: cards.length, cards };
 }
 
 /** The feed exactly as the API would return it, built from the demo posts. */

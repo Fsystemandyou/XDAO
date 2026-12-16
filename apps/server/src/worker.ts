@@ -30,12 +30,16 @@ import { settleUnknown } from './threads/search';
 import { enrichPendingHeroes } from './enrich/wikidata';
 
 const TICK_MS = 60_000;
+/** How often the inbox folder is looked into. */
+const INBOX_MS = 2000;
 /** Arbitrary constant: the advisory lock that marks "a dispatcher is running". */
 const DISPATCHER_LOCK = 7411001;
 
 logToFile(config.logsDir, 'worker');
 
 let stopping = false;
+/** New posts have come in: the next tick starts now, so that they are labelled without waiting out the minute. */
+let newPosts = false;
 const log = (msg: string) => console.log(`${new Date().toISOString()} [dispatcher] ${msg}`);
 
 /** The report is a convenience: a failure is said once, not every minute, and never stops the work. */
@@ -88,16 +92,6 @@ async function statusLine(): Promise<string> {
 async function tick(): Promise<void> {
   const stale = await requeueStaleTasks();
   if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
-
-  // Posts an outside collector left in the inbox folder: read them before planning the niches.
-  try {
-    const inbox = await sweepInbox();
-    if (inbox.files > 0) {
-      log(`входящие: файлов ${inbox.files}, новых постов ${inbox.created}, замеров ${inbox.measured}` + (inbox.skipped ? `, пропущено ${inbox.skipped}` : ''));
-    }
-  } catch (err) {
-    log(`входящие: не прочитаны: ${err instanceof Error ? err.message : String(err)}`);
-  }
 
   const niches = await pool.query<{ id: number; slug: string; window_hours: number; min_views: string }>(
     'select id, slug, window_hours, min_views from niches order by id',
@@ -174,6 +168,16 @@ async function loop(name: string, pauseMs: number, work: () => Promise<{ wait: b
   }
 }
 
+/** Posts an outside collector left in the inbox folder. Needs no model, so labelling never holds it up. */
+async function inboxPass(): Promise<{ wait: boolean }> {
+  const inbox = await sweepInbox();
+  if (inbox.files > 0) {
+    log(`входящие: файлов ${inbox.files}, новых постов ${inbox.created}, замеров ${inbox.measured}` + (inbox.skipped ? `, пропущено ${inbox.skipped}` : ''));
+  }
+  if (inbox.created > 0) newPosts = true;
+  return { wait: false };
+}
+
 /** Takes queued threads and searches for their heroes. Clips are looked for beside it, see runClips. */
 async function threadsPass(): Promise<{ wait: boolean }> {
   const threads = await runQueuedThreads();
@@ -248,7 +252,8 @@ async function main(): Promise<void> {
 
   // What the operator waits for goes beside the ticks, not in turn with them: reading sources and
   // labelling can take minutes, and so can a thread.
-  const beside = llmConfigured() ? [runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log)] : [];
+  const beside = [loop('входящие', INBOX_MS, inboxPass)];
+  if (llmConfigured()) beside.push(runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log));
 
   let ticks = 0;
   while (!stopping) {
@@ -258,6 +263,7 @@ async function main(): Promise<void> {
         stopping = true;
         break;
       }
+      newPosts = false;
       await tick();
       // At the start and then every five minutes.
       if (ticks++ % 5 === 0) log(await statusLine());
@@ -266,7 +272,7 @@ async function main(): Promise<void> {
       log(`ошибка: ${err instanceof Error ? err.message : String(err)}`);
     }
     await refreshReport();
-    for (let waited = 0; waited < TICK_MS && !stopping; waited += 1000) {
+    for (let waited = 0; waited < TICK_MS && !stopping && !newPosts; waited += 1000) {
       await new Promise((r) => setTimeout(r, 1000));
     }
   }

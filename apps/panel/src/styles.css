@@ -471,6 +471,10 @@ h2 {
   color: var(--muted);
 }
 
+.story-note.new-note {
+  margin: 0 0 12px;
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;

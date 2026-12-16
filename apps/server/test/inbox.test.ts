@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { sweepFolder } from '../src/collect/inbox';
+
+const batch = (id: string) =>
+  JSON.stringify([{ url: `https://x.com/someone/status/${id}`, text: `Post ${id}`, views: 10, views_at: '2026-12-16T10:00:00Z' }]);
+const A = '2133242288033669272';
+const B = '2133240562593522109';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'xdao-inbox-'));
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+const files = async (sub: string) => (await readdir(join(dir, sub))).filter((n) => n.endsWith('.json'));
+
+describe('inbox folder', () => {
+  it('leaves a file that may still be being written', async () => {
+    await writeFile(join(dir, 'feed.json'), batch(A));
+    const swept = await sweepFolder(dir, async () => assert.fail('must not be read'), 60_000);
+    assert.equal(swept.files, 0);
+    assert.deepEqual(await files('.'), ['feed.json']);
+  });
+
+  it('does not lose a batch written under the same name while the first is stored', async () => {
+    const seen: string[] = [];
+    const store = async (posts: { id: string }[]) => {
+      seen.push(...posts.map((p) => p.id));
+      if (seen.length === 1) await writeFile(join(dir, 'feed.json'), batch(B));
+      return { created: posts.length, measured: posts.length };
+    };
+    await writeFile(join(dir, 'feed.json'), batch(A));
+    assert.equal((await sweepFolder(dir, store, -1000)).created, 1);
+    assert.equal((await sweepFolder(dir, store, -1000)).created, 1);
+    assert.deepEqual(seen, [A, B]);
+    assert.equal((await files('done')).length, 2);
+    assert.equal((await files('taken')).length, 0);
+  });
+
+  it('keeps a file the database could not take and stores it later', async () => {
+    await writeFile(join(dir, 'feed.json'), batch(A));
+    await assert.rejects(sweepFolder(dir, async () => Promise.reject(new Error('no database')), -1000), /no database/);
+    assert.equal((await files('taken')).length, 1);
+    assert.equal((await sweepFolder(dir, async () => ({ created: 1, measured: 1 }), -1000)).created, 1);
+    assert.equal((await files('taken')).length, 0);
+  });
+
+  it('puts a broken file aside with a note', async () => {
+    await writeFile(join(dir, 'feed.json'), '[{');
+    await sweepFolder(dir, async () => assert.fail('must not be stored'), -1000);
+    const [name] = await files('bad');
+    assert.match(await readFile(join(dir, 'bad', `${name}.error.txt`), 'utf8'), /JSON/);
+  });
+});

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
  * The place in the panel, kept in the address after "#": a refresh stays where it was, "back"
  * returns to the list, and a link to a post can be sent to a colleague.
  *   #/                 the feed          #/hit/<post>            one hit
+ *   #/new              posts received  #/new/<post>            one of them
  *   #/threads          the threads       #/threads/14/46         hero 46 of thread 14
  *   #/posts            the posts         #/posts/46              the post about hero 46
  *   #/accounts, #/analytics

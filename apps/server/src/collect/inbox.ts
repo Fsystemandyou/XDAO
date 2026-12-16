@@ -1,14 +1,14 @@
 /**
  * Inbox: posts collected elsewhere, handed to the panel as JSON files.
  *
- * An outside collector drops a file into the inbox folder; once a minute the dispatcher reads the
- * new files, stores the posts (deduplicated) and runs the usual pipeline on them. The panel does
+ * An outside collector drops a file into the inbox folder; every couple of seconds the dispatcher
+ * reads the new files, stores the posts (deduplicated) and runs the usual pipeline on them. The panel does
  * not collect anything itself. A processed file is moved to `done`, a broken one to `bad` with a
  * note beside it. See docs for the file format, or `inbox/example.json`.
  */
 import { readdir, readFile, mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseInboxFile } from '@xdao/shared';
+import { parseInboxFile, type RawPost } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
 import { ingestPosts } from './ingest';
@@ -32,61 +32,80 @@ async function defaultNicheId(): Promise<number | null> {
   return rows[0]?.id ?? null;
 }
 
-export async function sweepInbox(): Promise<InboxSweep> {
-  const dir = config.inboxDir;
+/** What becomes of the posts of one file: the database in the dispatcher, a plain function in tests. */
+type Store = (posts: RawPost[]) => Promise<{ created: number; measured: number }>;
+
+const jsonIn = async (dir: string) => (await readdir(dir)).filter((n) => n.toLowerCase().endsWith('.json')).sort();
+
+/**
+ * Takes the files of the folder. The collector writes every batch under the same name, so a file is
+ * first moved away and only then read: a batch written meanwhile becomes a file of its own instead
+ * of being carried off unread with the previous one.
+ */
+export async function sweepFolder(dir: string, store: Store, settleMs = SETTLE_MS): Promise<InboxSweep> {
+  const takenDir = join(dir, 'taken');
   const doneDir = join(dir, 'done');
   const badDir = join(dir, 'bad');
   const result: InboxSweep = { files: 0, created: 0, measured: 0, skipped: 0 };
 
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((n) => n.toLowerCase().endsWith('.json'));
+    names = await jsonIn(dir);
   } catch {
-    // No inbox folder yet: nothing to do. It is made the first time a file appears.
+    // No inbox folder yet: nothing to do.
     return result;
   }
-  if (names.length === 0) return result;
+  for (const d of [takenDir, doneDir, badDir]) await mkdir(d, { recursive: true });
 
-  const nicheId = await defaultNicheId();
-  if (nicheId === null) return result;
-  await mkdir(doneDir, { recursive: true });
-  await mkdir(badDir, { recursive: true });
-
-  for (const name of names.sort()) {
+  for (const name of names) {
     const path = join(dir, name);
-    let text: string;
     try {
       const info = await stat(path);
-      if (!info.isFile() || Date.now() - info.mtimeMs < SETTLE_MS) continue;
-      text = await readFile(path, 'utf8');
+      if (!info.isFile() || Date.now() - info.mtimeMs < settleMs) continue;
+      await rename(path, join(takenDir, stamp(name)));
     } catch {
-      continue; // moved or vanished between listing and reading
+      // Vanished, or the collector holds it open: the next sweep looks again.
     }
+  }
 
-    const fail = async (reason: string) => {
-      await writeFile(join(badDir, `${name}.error.txt`), reason).catch(() => undefined);
-      await rename(path, join(badDir, stamp(name))).catch(() => undefined);
-    };
-
+  // Also what an earlier sweep took but could not store.
+  let trouble: unknown = null;
+  for (const name of await jsonIn(takenDir)) {
+    const path = join(takenDir, name);
+    const text = await readFile(path, 'utf8');
     let raw: unknown;
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      await fail(`Файл не разобран как JSON: ${err instanceof Error ? err.message : String(err)}`);
+      await writeFile(join(badDir, `${name}.error.txt`), `Файл не разобран как JSON: ${err instanceof Error ? err.message : String(err)}`).catch(() => undefined);
+      await rename(path, join(badDir, name));
       result.files++;
       continue;
     }
 
     const { posts, errors } = parseInboxFile(raw);
-    // A database problem is not the file's fault: leave it in place and let the next sweep try again.
-    const stored = await ingestPosts(nicheId, null, posts);
-    const dest = stamp(name);
-    result.created += stored.created;
-    result.measured += stored.measured;
+    try {
+      const stored = await store(posts);
+      result.created += stored.created;
+      result.measured += stored.measured;
+    } catch (err) {
+      // A database problem is not the file's fault: it stays in `taken` for the next sweep.
+      trouble ??= err;
+      continue;
+    }
     result.skipped += errors.length;
     result.files++;
-    if (errors.length) await writeFile(join(doneDir, `${dest}.skipped.txt`), errors.join('\n')).catch(() => undefined);
-    await rename(path, join(doneDir, dest)).catch(() => undefined);
+    if (errors.length) await writeFile(join(doneDir, `${name}.skipped.txt`), errors.join('\n')).catch(() => undefined);
+    await rename(path, join(doneDir, name));
   }
+  if (trouble && result.files === 0) throw trouble;
   return result;
+}
+
+export async function sweepInbox(): Promise<InboxSweep> {
+  return sweepFolder(config.inboxDir, async (posts) => {
+    const nicheId = await defaultNicheId();
+    if (nicheId === null) throw new Error(`ниши ${config.defaultNiche} нет в базе`);
+    return ingestPosts(nicheId, null, posts);
+  });
 }
