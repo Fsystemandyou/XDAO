@@ -6,6 +6,18 @@
 import { extractJson } from './json';
 import type { CategoryInfo } from './types';
 
+/**
+ * When a story is closed because of a person under 18. The owner's decision of 15.12.2026: only
+ * where a child's rights or safety are really at stake, not for every mention of children.
+ * Used for collected posts and for found stories alike.
+ */
+export const MINOR_RULE = `true only if a person who was under 18 at the time
+  (a) appears in a sexual, romantic or nude context, including an adult dating or pursuing them, or
+  (b) is the victim of violence, abuse, exploitation or another crime, or was killed, or
+  (c) is accused of a crime, or
+  (d) is a private child whose intimate or humiliating details are exposed.
+  Otherwise false. Answer false when children are only mentioned (somebody's sons and daughters, custody, a divorce), when an adult recalls their own school years, when a child plays a role, or when a child is helped or rescued. If one of (a) to (d) is present but the age is unclear and may be under 18, answer true`;
+
 export interface LabelInput {
   postId: string;
   author: string;
@@ -35,7 +47,7 @@ For every post return one object:
 - "hero_name": the full, commonly used name of the real person the post is mainly about. Use null if the post is not about one specific named person.
 - "hero_descriptor": who that person is, in Russian, at most 8 words, for example "Американский актёр" or "Баскетболист". Use null when hero_name is null.
 - "category": exactly one slug from the list below. Pick the closest one.
-- "involves_minor": true if any person under 18 is a subject of the post or of the story it tells, otherwise false. When the age is unclear but the post suggests a child or teenager, answer true.
+- "involves_minor": ${MINOR_RULE}.
 
 Categories:
 ${categoryLines}
@@ -110,7 +122,7 @@ export function parseLabels(answer: unknown, postIds: string[], categories: Cate
       heroName,
       heroDescriptor: heroName ? cleanText(row.hero_descriptor, 120) : null,
       categorySlug: slugs.has(category) ? category : null,
-      // Anything other than an explicit false counts as "may involve a minor".
+      // Anything other than an explicit false closes the story.
       involvesMinor: row.involves_minor !== false,
     });
   }

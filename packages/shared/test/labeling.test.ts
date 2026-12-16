@@ -102,3 +102,10 @@ describe('extractJson', () => {
     assert.equal(parseLabels(answer, ['111'], DEMO_CATEGORIES).length, 1);
   });
 });
+
+describe('the rule about minors', () => {
+  it('closes a story over a child in danger, not over every mention of children', () => {
+    const prompt = buildLabelPrompt(posts, DEMO_CATEGORIES);
+    for (const part of ['sexual, romantic or nude', 'victim of violence', 'children are only mentioned', 'age is unclear']) assert.ok(prompt.includes(part), part);
+  });
+});

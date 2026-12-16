@@ -9,11 +9,12 @@
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, parseAnalysis, parseProbe, probeArgs, watchUrl } from '@xdao/shared';
+import { basename, join } from 'node:path';
+import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, parseAnalysis, parseProbe, probeArgs, watchUrl, type Probe } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
 import { killTree } from '../killtree';
+import { lastLine } from './lastline';
 
 /** A stretch of two minutes takes well under a minute; longer means YouTube has stalled. The file is retried later. */
 const DOWNLOAD_TIMEOUT_MS = 3 * 60_000;
@@ -29,7 +30,7 @@ interface RunResult {
 }
 
 /** Runs a program without a shell. Arguments are passed as a list, so nothing in them is ever interpreted. */
-function run(command: string, args: string[], timeoutMs: number, envName: string): Promise<RunResult> {
+export function run(command: string, args: string[], timeoutMs: number, envName: string): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { windowsHide: true });
     let stdout = '';
@@ -48,9 +49,83 @@ function run(command: string, args: string[], timeoutMs: number, envName: string
   });
 }
 
-const lastLine = (text: string) => text.trim().split('\n').pop()?.trim().slice(0, 300) ?? '';
 
 export type FileOutcome = { state: 'ready' } | { state: 'rejected'; reason: string } | { state: 'error'; note: string };
+
+type Cut = { state: 'cut'; out: string; bytes: number; note: string | null; probe: Probe } | { state: 'rejected'; reason: string };
+
+/** Downloads, encodes and checks one stretch inside `dir`. Throws when a tool fails. Records nothing. */
+async function cut(clip: { youtubeId: string; startS: number; endS: number }, dir: string): Promise<Cut> {
+  // A full path in FFMPEG_COMMAND is handed to yt-dlp as well: it needs ffmpeg to cut.
+  const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
+  const download = await run(
+    config.ytdlpCommand,
+    [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation })],
+    DOWNLOAD_TIMEOUT_MS,
+    'YTDLP_COMMAND',
+  );
+  const raw = (await readdir(dir)).find((f) => f.startsWith('raw.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
+  if (!raw) throw new Error(`yt-dlp не скачал отрезок: ${lastLine(download.stderr) || `код ${download.code}`}`);
+
+  const out = join(dir, 'out.mp4');
+  const encode = await run(config.ffmpegCommand, encodeArgs(join(dir, raw), out), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
+  if (encode.code !== 0) throw new Error(`ffmpeg не перекодировал отрезок: ${lastLine(encode.stderr) || `код ${encode.code}`}`);
+
+  const probed = await run(config.ffprobeCommand, probeArgs(out), 60_000, 'FFPROBE_COMMAND');
+  let probe: Probe | null = null;
+  try {
+    probe = parseProbe(JSON.parse(probed.stdout));
+  } catch {
+    // An unreadable answer is treated as "no video" below.
+  }
+  const analyzed = await run(config.ffmpegCommand, analyzeArgs(out), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
+  const analysis = parseAnalysis(analyzed.stderr, probe?.durationS ?? 0);
+  const bytes = (await stat(out)).size;
+
+  const verdict = clipFileVerdict(probe, analysis, bytes);
+  if (!verdict.ok || !probe) return { state: 'rejected', reason: verdict.reason ?? 'Файл не прошёл проверку.' };
+  return { state: 'cut', out, bytes, note: verdict.note, probe };
+}
+
+/** Puts the file in its place and records it, with its edges. */
+async function keep(clipId: number, stretch: { startS: number; endS: number }, made: Extract<Cut, { state: 'cut' }>): Promise<void> {
+  await mkdir(clipsDir(), { recursive: true });
+  // Every cut gets a name of its own: the old file stays whole until the new one is recorded, and
+  // Windows does not let a file be replaced while somebody is watching it.
+  const name = `${clipId}-${Date.now()}.mp4`;
+  await copyFile(made.out, join(clipsDir(), name));
+  const old = (await pool.query<{ file_name: string | null; clean_name: string | null }>('select file_name, clean_name from clips where id = $1', [clipId])).rows[0];
+  await pool.query(
+    `update clips
+        set file_state = 'ready', file_name = $2, file_bytes = $3, file_note = $4,
+            width = $5, height = $6, duration_s = $7, start_s = $8, end_s = $9,
+            style = null, clean_name = null, clean_width = null, clean_height = null
+      where id = $1`,
+    [clipId, name, made.bytes, made.note, made.probe.width, made.probe.height, made.probe.durationS.toFixed(2), stretch.startS, stretch.endS],
+  );
+  for (const file of [old?.file_name, old?.clean_name]) {
+    if (file && file !== name) await rm(join(clipsDir(), basename(file)), { force: true }).catch(() => undefined);
+  }
+}
+
+/** Cuts a clip anew by the operator's edges. Null on success; otherwise the reason, and the old clip stays as it was. */
+export async function recutClip(clipId: number, startS: number, endS: number): Promise<string | null> {
+  const { rows } = await pool.query<{ youtube_id: string }>('select youtube_id from clips where id = $1', [clipId]);
+  if (!rows[0]) return 'Клип не найден.';
+  const dir = await mkdtemp(join(tmpdir(), 'xdao-cut-'));
+  try {
+    const made = await cut({ youtubeId: rows[0].youtube_id, startS, endS }, dir);
+    if (made.state === 'rejected') return made.reason;
+    await keep(clipId, { startS, endS }, made);
+    return null;
+  } catch (err) {
+    const note = err instanceof Error ? err.message.slice(0, 300) : 'Неизвестная ошибка.';
+    console.error(`[клипы] обрезка клипа ${clipId}: ${note}`);
+    return note.startsWith('yt-dlp не скачал') ? 'Этот отрезок не скачался. Проверьте, что он не выходит за конец ролика, и попробуйте ещё раз.' : note;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 /**
  * ready    - the file is saved and can be downloaded
@@ -61,49 +136,12 @@ export async function prepareClipFile(clip: { id: number; youtubeId: string; sta
   await pool.query('update clips set file_attempts = file_attempts + 1 where id = $1', [clip.id]);
   const dir = await mkdtemp(join(tmpdir(), 'xdao-cut-'));
   try {
-    // A full path in FFMPEG_COMMAND is handed to yt-dlp as well: it needs ffmpeg to cut.
-    const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
-    const download = await run(
-      config.ytdlpCommand,
-      [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation })],
-      DOWNLOAD_TIMEOUT_MS,
-      'YTDLP_COMMAND',
-    );
-    const raw = (await readdir(dir)).find((f) => f.startsWith('raw.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
-    if (!raw) throw new Error(`yt-dlp не скачал отрезок: ${lastLine(download.stderr) || `код ${download.code}`}`);
-
-    const out = join(dir, 'out.mp4');
-    const encode = await run(config.ffmpegCommand, encodeArgs(join(dir, raw), out), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
-    if (encode.code !== 0) throw new Error(`ffmpeg не перекодировал отрезок: ${lastLine(encode.stderr) || `код ${encode.code}`}`);
-
-    const probed = await run(config.ffprobeCommand, probeArgs(out), 60_000, 'FFPROBE_COMMAND');
-    let probe = null;
-    try {
-      probe = parseProbe(JSON.parse(probed.stdout));
-    } catch {
-      // An unreadable answer is treated as "no video" below.
+    const made = await cut(clip, dir);
+    if (made.state === 'rejected') {
+      await pool.query(`update clips set verdict = 'rejected', reason = $2, file_state = 'none', file_note = $2 where id = $1`, [clip.id, made.reason]);
+      return made;
     }
-    const analyzed = await run(config.ffmpegCommand, analyzeArgs(out), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
-    const analysis = parseAnalysis(analyzed.stderr, probe?.durationS ?? 0);
-    const bytes = (await stat(out)).size;
-
-    const verdict = clipFileVerdict(probe, analysis, bytes);
-    if (!verdict.ok || !probe) {
-      const reason = verdict.reason ?? 'Файл не прошёл проверку.';
-      await pool.query(`update clips set verdict = 'rejected', reason = $2, file_state = 'none', file_note = $2 where id = $1`, [clip.id, reason]);
-      return { state: 'rejected', reason };
-    }
-
-    await mkdir(clipsDir(), { recursive: true });
-    const name = `${clip.id}.mp4`;
-    await copyFile(out, join(clipsDir(), name));
-    await pool.query(
-      `update clips
-          set file_state = 'ready', file_name = $2, file_bytes = $3, file_note = $4,
-              width = $5, height = $6, duration_s = $7
-        where id = $1`,
-      [clip.id, name, bytes, verdict.note, probe.width, probe.height, probe.durationS.toFixed(2)],
-    );
+    await keep(clip.id, clip, made);
     return { state: 'ready' };
   } catch (err) {
     const note = err instanceof Error ? err.message.slice(0, 400) : 'Неизвестная ошибка.';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ProviderChain, type ChainEvent } from '../src/llm/chain';
+import { ProviderChain, resetIn, type ChainEvent } from '../src/llm/chain';
 import { QuotaError } from '../src/llm/cli';
 
 const ok = (name: string, text = name) => ({ name, generate: async () => text });
@@ -28,6 +28,18 @@ describe('order of the AI tools', () => {
     now = 61_000;
     await chain.generate('q');
     assert.equal(events.filter((e) => e.provider === 'gemini').length, 2);
+  });
+
+  it('believes the tool about when the quota comes back, but not for longer than six hours', async () => {
+    assert.equal(resetIn('Individual quota reached. Resets in 149h41m10s.'), (149 * 3600 + 41 * 60 + 10) * 1000);
+    assert.equal(resetIn('resets in 45s'), 45_000);
+    for (const silent of ['quota reached', 'Resets in a while', 'Resets in 0s']) assert.equal(resetIn(silent), null);
+    let now = 0;
+    const events: ChainEvent[] = [];
+    const chain = new ProviderChain([failing('gemini', new QuotaError('Resets in 149h')), ok('claude')], 60_000, (e) => events.push(e), () => now);
+    const asked = () => events.filter((e) => e.provider === 'gemini').length;
+    for (now of [0, 5 * 3_600_000, 6 * 3_600_000 + 1]) await chain.generate('q');
+    assert.equal(asked(), 2);
   });
 
   it("does not spend the second tool on the first one's faults", async () => {

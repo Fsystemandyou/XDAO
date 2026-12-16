@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { parseInboxFile, postTimeFromId } from '../src/index';
+
+const ID = '2132567935902204172';
+const URL = `https://x.com/hanaraxbt/status/${ID}`;
+
+const full = {
+  url: URL,
+  text: 'Full uncut text of the post.',
+  views: 1234567,
+  views_at: '2026-12-16T10:00:00Z',
+  likes: 8744,
+  reposts: 462,
+  replies: 269,
+  media_url: 'https://pbs.twimg.com/media/pic.jpg',
+};
+
+describe('parseInboxFile', () => {
+  it('reads a full post from an array and derives author, id and posted time from the link', () => {
+    const { posts, errors } = parseInboxFile([full]);
+    assert.equal(errors.length, 0);
+    assert.equal(posts.length, 1);
+    const p = posts[0]!;
+    assert.equal(p.id, ID);
+    assert.equal(p.authorHandle, 'hanaraxbt');
+    assert.equal(p.url, URL);
+    assert.equal(p.text, full.text);
+    assert.equal(p.views, 1234567);
+    assert.equal(p.likes, 8744);
+    assert.equal(p.measuredAt, '2026-12-16T10:00:00.000Z');
+    assert.equal(p.postedAt, new Date(postTimeFromId(ID)!).toISOString());
+    assert.deepEqual(p.media, { kind: 'image', url: full.media_url });
+  });
+
+  it('accepts an object with a posts array', () => {
+    const { posts } = parseInboxFile({ posts: [full] });
+    assert.equal(posts.length, 1);
+  });
+
+  it('reads views written as a string with separators, and leaves absent counters null', () => {
+    const { posts } = parseInboxFile([{ url: URL, text: 'x', views: '1,234,567', views_at: '2026-12-16T10:00:00Z' }]);
+    assert.equal(posts[0]!.views, 1234567);
+    assert.equal(posts[0]!.likes, null);
+    assert.equal(posts[0]!.media, null);
+  });
+
+  it('skips a post without a usable link', () => {
+    const { posts, errors } = parseInboxFile([{ text: 'x', views: 5, views_at: '2026-12-16T10:00:00Z' }]);
+    assert.equal(posts.length, 0);
+    assert.match(errors[0]!, /ссылк/);
+  });
+
+  it('skips a post with empty text, missing views, or missing measure time', () => {
+    const base = { url: URL };
+    const empty = parseInboxFile([{ ...base, text: '  ', views: 5, views_at: '2026-12-16T10:00:00Z' }]);
+    assert.match(empty.errors[0]!, /текст/);
+    const noViews = parseInboxFile([{ ...base, text: 'x', views_at: '2026-12-16T10:00:00Z' }]);
+    assert.match(noViews.errors[0]!, /просмотр/);
+    const noTime = parseInboxFile([{ ...base, text: 'x', views: 5 }]);
+    assert.match(noTime.errors[0]!, /врем/);
+  });
+
+  it('keeps the good posts and reports the bad ones from the same file', () => {
+    const { posts, errors } = parseInboxFile([full, { text: 'no link', views: 1, views_at: '2026-12-16T10:00:00Z' }]);
+    assert.equal(posts.length, 1);
+    assert.equal(errors.length, 1);
+  });
+
+  it('rejects a file that is neither an array nor an object with posts', () => {
+    const { posts, errors } = parseInboxFile({ hello: 'world' });
+    assert.equal(posts.length, 0);
+    assert.equal(errors.length, 1);
+  });
+});

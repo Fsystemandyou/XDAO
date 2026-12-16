@@ -7,15 +7,17 @@ import {
   mergeCandidates,
   normalizeName,
   parseCandidates,
+  plotForRound,
   screenCandidate,
   searchJsonSchema,
   searchPeriods,
   type FoundCandidate,
   type PlotAnalysis,
+  type PlotLevel,
   type ThreadMode,
 } from '@xdao/shared';
 import { pool } from '../db';
-import { enrichHero } from '../enrich/wikidata';
+import { heroFor, whoIsWho, type Identity } from '../enrich/identity';
 import { generateSearchJson, QuotaError } from '../llm';
 
 const PER_AGENT = 6;
@@ -41,12 +43,12 @@ export interface RoundResult {
 }
 
 /** Runs one agent per period at the same time and joins what they found. */
-async function searchRound(ctx: ThreadContext, exclude: string[]): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean }> {
+async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[]): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean }> {
   const periods = searchPeriods(new Date(), ctx.minStoryYear);
   const answers = await Promise.allSettled(
     periods.map(async (period) => {
       const { text } = await generateSearchJson(
-        buildSearchPrompt({ plot: ctx.plot, period, mode: ctx.mode, heroName: ctx.heroName, exclude, max: PER_AGENT }),
+        buildSearchPrompt({ plot, period, mode: ctx.mode, heroName: ctx.heroName, exclude, recent, max: PER_AGENT }),
         searchJsonSchema(),
       );
       // In "same hero" mode every item carries the hero's own name, so the name must not be excluded.
@@ -66,68 +68,55 @@ async function searchRound(ctx: ThreadContext, exclude: string[]): Promise<{ can
   return { candidates: merged, quotaHit: lists.length === 0 && quota > 0 };
 }
 
-/** Finds or creates the hero row for a name and makes sure Wikidata was asked about it. */
-async function heroFor(name: string): Promise<{ id: number; birthYear: number | null; fame: number }> {
-  const norm = normalizeName(name);
-  // The row is taken from the two parts themselves: a row inserted in a statement is not yet
-  // visible to a read of the table in that same statement, so reading "heroes" again here
-  // would find nothing for a new hero.
-  const found = await pool.query<{ id: number; enriched: boolean }>(
-    `with existing as (
-       select id, (enriched_at is not null) as enriched from heroes where name_norm = $2 order by id limit 1
-     ), created as (
-       insert into heroes (name, name_norm) select $1, $2 where not exists (select 1 from existing)
-       returning id, false as enriched
-     )
-     select id, enriched from existing
-     union all
-     select id, enriched from created
-     limit 1`,
-    [name, norm],
+/** How many names of recent heroes the search agents are told. The best known: those are the ones an agent would bring. */
+const RECENT_NAMES = 40;
+
+/** People the niche wrote about within the repeat window: the filter would refuse them, so they are not searched for. */
+async function recentHeroes(ctx: ThreadContext): Promise<string[]> {
+  const { rows } = await pool.query<{ name: string }>(
+    `select h.name from heroes h
+      where h.fame_score >= $3
+        and exists (select 1 from x_posts p where p.hero_id = h.id and p.niche_id = $1 and p.posted_at > now() - make_interval(days => $2::int))
+      order by h.fame_score desc, h.id limit ${RECENT_NAMES}`,
+    [ctx.nicheId, ctx.repeatWindowDays, ctx.minFame],
   );
-  const hero = found.rows[0];
-  if (!hero) throw new Error(`не удалось завести героя «${name}»`);
-  if (!hero.enriched) {
-    // A failed lookup leaves the hero without facts; the fame check below then rejects, which is the safe side.
-    await enrichHero({ id: hero.id, name }).catch((err) =>
-      console.error(`[wikidata] ${name}: ${err instanceof Error ? err.message : String(err)}`),
-    );
-  }
-  const facts = await pool.query<{ birth_year: number | null; fame_score: number | null }>(
-    'select birth_year, fame_score from heroes where id = $1',
-    [hero.id],
-  );
-  return { id: hero.id, birthYear: facts.rows[0]?.birth_year ?? null, fame: facts.rows[0]?.fame_score ?? 0 };
+  return rows.map((r) => r.name);
 }
 
 /** One search round followed by the filters. Stores every candidate with the verdict and its reason. */
 export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
-  const known = await pool.query<{ name: string }>('select distinct name from candidates where thread_id = $1', [ctx.id]);
+  const known = await pool.query<{ name: string; round: number }>('select distinct name, round from candidates where thread_id = $1', [ctx.id]);
   const exclude = [...(ctx.heroName ? [ctx.heroName] : []), ...known.rows.map((r) => r.name)];
 
-  const { candidates, quotaHit } = await searchRound(ctx, exclude);
+  const foundBefore = Array.from({ length: ctx.round - 1 }, (_, i) => known.rows.filter((r) => r.round === i + 1).length);
+  const plot = plotForRound(ctx.plot, foundBefore);
+  const { candidates, quotaHit } = await searchRound(ctx, plot, exclude, await recentHeroes(ctx));
   let accepted = 0;
 
-  for (const candidate of candidates) {
+  const identities = await whoIsWho(candidates);
+  for (const [i, candidate] of candidates.entries()) {
     // The search is the expensive part and is already paid for: one candidate that cannot be
     // stored must not throw the whole round away.
     try {
-      if (await storeCandidate(ctx, candidate)) accepted++;
+      if (await storeCandidate(ctx, candidate, identities[i]!)) accepted++;
     } catch (err) {
       console.error(`[thread ${ctx.id}] герой «${candidate.name}» не сохранён: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+  if (!quotaHit) {
+    console.log(`${new Date().toISOString()} [нить ${ctx.id}] раунд ${ctx.round}, искали «${plot.plot}» (ширина ${plot.level + 1}, проверок ${plot.mustHave.length}): найдено героев ${candidates.length}, годных ${accepted}`);
   }
   return { found: candidates.length, accepted, quotaHit };
 }
 
 /** Checks one found hero against the filters and stores it with the verdict. Returns true if accepted. */
-async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { period: string }): Promise<boolean> {
+async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { period: string }, identity: Identity): Promise<boolean> {
   {
-    const hero = await heroFor(candidate.name);
+    const hero = await heroFor(candidate.name, identity);
     const lastPost = await pool.query<{ last: Date | null }>(
       `select max(posted_at) as last from x_posts
-        where hero_id = $1 and niche_id = $2 and ($3::text is null or id <> $3)`,
-      [hero.id, ctx.nicheId, ctx.sourcePostId],
+        where hero_id in (select id from heroes where id = $1 or name_norm = $4) and niche_id = $2 and ($3::text is null or id <> $3)`,
+      [hero.id, ctx.nicheId, ctx.sourcePostId, normalizeName(candidate.name)], // Posts are tied to people by the name alone.
     );
 
     const verdict = screenCandidate(
@@ -143,7 +132,11 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
     );
     let status: 'accepted' | 'rejected' | 'manual' = verdict.verdict === 'accept' ? 'accepted' : verdict.verdict === 'manual' ? 'manual' : 'rejected';
     let reason: string | null = verdict.reason;
-    if (status === 'accepted' && hero.fame < ctx.minFame) {
+    if (status === 'accepted' && !hero.checked) {
+      // Wikidata did not answer: neither the age nor the fame is known. That is not "little known".
+      status = 'manual';
+      reason = 'facts_unknown';
+    } else if (status === 'accepted' && hero.fame < ctx.minFame) {
       status = 'rejected';
       reason = 'low_fame';
     }
@@ -152,7 +145,7 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
       `insert into candidates (thread_id, hero_id, name, story, year_public, counterpart, round, period, status, reject_reason, fame_score, involves_minor)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        returning id`,
-      [ctx.id, hero.id, candidate.name, candidate.story, candidate.yearPublic, candidate.counterpart, ctx.round, candidate.period, status, reason, hero.fame, candidate.involvesMinor],
+      [ctx.id, hero.id, candidate.name, candidate.story, candidate.yearPublic, candidate.counterpart, ctx.round, candidate.period, status, reason, hero.checked ? hero.fame : null, candidate.involvesMinor],
     );
     for (const source of candidate.sources) {
       await pool.query('insert into candidate_sources (candidate_id, url, title) values ($1, $2, $3)', [
@@ -163,4 +156,71 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
     }
     return status === 'accepted';
   }
+}
+
+const AGE_ONLY = { minYear: 0, repeatWindowDays: 0, minSources: 0 };
+
+type Waiting = { id: number; name: string; story: string; year_public: number | null; involves_minor: boolean; min_fame: number };
+
+/**
+ * Finds out who the heroes of stored candidates are and makes the two checks that depend on it: age and fame.
+ * Returns the reason to turn the candidate down, null when there is none, undefined when Wikidata did not answer.
+ */
+async function checkPeople(list: Waiting[]): Promise<(string | null | undefined)[]> {
+  const identities = await whoIsWho(list.map((c) => ({ name: c.name, story: c.story, yearPublic: c.year_public })));
+  const out: (string | null | undefined)[] = [];
+  for (const [i, c] of list.entries()) {
+    const hero = await heroFor(c.name, identities[i]!);
+    if (!hero.checked) {
+      out.push(undefined);
+      continue;
+    }
+    await pool.query('update candidates set hero_id = $2, fame_score = $3 where id = $1', [c.id, hero.id, hero.fame]);
+    const age = screenCandidate({ yearPublic: c.year_public, birthYear: hero.birthYear, involvesMinor: c.involves_minor, sourceCount: 2, lastNichePostAt: null }, AGE_ONLY);
+    out.push(age.reason === 'minor' ? 'minor' : hero.fame < c.min_fame ? 'low_fame' : null);
+  }
+  return out;
+}
+
+const WAITING = `select c.id, c.name, c.story, c.year_public, c.involves_minor, n.min_fame
+                   from candidates c join threads t on t.id = c.thread_id join niches n on n.id = t.niche_id`;
+
+/** At most this many per tick: the first ones show whether Wikidata answers again. */
+const SETTLE_PER_TICK = 6;
+
+/** After a pass that left somebody unsettled: every pass asks a model, so it is not repeated every minute. */
+const SETTLE_REST_MS = 10 * 60_000;
+let settleAfter = 0;
+
+/** Heroes set aside because Wikidata did not answer at that moment are checked as soon as it does. */
+export async function settleUnknown(): Promise<{ accepted: number; rejected: number }> {
+  if (Date.now() < settleAfter) return { accepted: 0, rejected: 0 };
+  const { rows } = await pool.query<Waiting>(`${WAITING} where c.status = 'manual' and c.reject_reason = 'facts_unknown' order by c.id limit $1`, [SETTLE_PER_TICK]);
+  const result = { accepted: 0, rejected: 0 };
+  if (rows.length === 0) return result;
+  const reasons = await checkPeople(rows);
+  for (const [i, c] of rows.entries()) {
+    const reason = reasons[i];
+    if (reason === undefined) {
+      settleAfter = Date.now() + SETTLE_REST_MS;
+      continue;
+    }
+    const { rowCount } = await pool.query(`update candidates set status = $2, reject_reason = $3 where id = $1 and status = 'manual'`, [c.id, reason ? 'rejected' : 'accepted', reason]);
+    if (rowCount) result[reason ? 'rejected' : 'accepted']++;
+    if (rowCount && !reason) {
+      // The thread had given up with nobody found: it has a hero now, so it goes on to the clips.
+      await pool.query(
+        `update threads set status = 'clipping', search_outcome = 'partial', error = null, finished_at = null, deadline_at = now() + interval '20 minutes'
+          where status = 'failed' and id = (select thread_id from candidates where id = $1)`,
+        [c.id],
+      );
+    }
+  }
+  return result;
+}
+
+/** The same for one candidate, at the operator's request. */
+export async function checkPerson(candidateId: number): Promise<string | null | undefined> {
+  const { rows } = await pool.query<Waiting>(`${WAITING} where c.id = $1`, [candidateId]);
+  return rows[0] ? (await checkPeople(rows))[0] : undefined;
 }

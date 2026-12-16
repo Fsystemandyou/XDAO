@@ -11,7 +11,9 @@
  *     reads one JSON line per prompt from standard input and prints events,
  *     the last of which ("result") carries the answer;
  *   claude -p --output-format json
- *     reads the prompt from standard input and prints one JSON envelope.
+ *     reads the prompt from standard input and prints one JSON envelope;
+ *   claude -p --input-format stream-json --output-format stream-json --verbose
+ *     reads one message with pictures inside it, so the tool needs no right to open files.
  */
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -29,8 +31,9 @@ export interface CliProvider {
    * "stream-json": the prompt is piped as one JSON line, the way agy expects it.
    * "file": the prompt is saved as prompt.md in the working folder and the
    * command line tells the tool to read that file.
+   * "claude-message": the prompt and the pictures are piped as one JSON line, the way Claude Code expects it.
    */
-  promptVia: 'stdin' | 'file' | 'stream-json';
+  promptVia: 'stdin' | 'file' | 'stream-json' | 'claude-message';
   timeoutMs: number;
 }
 
@@ -62,7 +65,10 @@ function readEnvelope(envelope: Record<string, unknown>): Unwrapped | null {
   return { text: error, failed: true };
 }
 
-/** agy's event stream: one JSON object per line, the answer in the last "result" event. */
+/**
+ * An event stream: one JSON object per line, the answer in the last "result" event.
+ * agy names its events in "event"; Claude Code in "type", with the envelope in the line itself.
+ */
 function readEventStream(output: string): Unwrapped | null {
   const lines = output.split('\n').map((l) => l.trim()).filter(Boolean);
   let isStream = false;
@@ -73,7 +79,13 @@ function readEventStream(output: string): Unwrapped | null {
     } catch {
       continue;
     }
-    if (!event || typeof event.event !== 'string') continue;
+    if (!event) continue;
+    if (lines.length > 1 && typeof event.type === 'string' && event.event === undefined) {
+      if (event.type === 'system' || event.type === 'assistant') isStream = true;
+      if (event.type === 'result') return readEnvelope(event) ?? { text: '', failed: true };
+      continue;
+    }
+    if (typeof event.event !== 'string') continue;
     isStream = true;
     if (event.event !== 'result') continue;
     return readEnvelope(asObject(event.result) ?? event) ?? { text: '', failed: true };
@@ -99,14 +111,22 @@ export function unwrapCliOutput(stdout: string): Unwrapped {
   return { text: trimmed, failed: false };
 }
 
-/** What is written to the tool's standard input. */
-export function stdinFor(promptVia: CliProvider['promptVia'], prompt: string): string {
+/** What is written to the tool's standard input. `images` are JPEG files; only "claude-message" can carry them. */
+export function stdinFor(promptVia: CliProvider['promptVia'], prompt: string, images: Buffer[] = []): string {
+  if (promptVia === 'claude-message') {
+    const content = [
+      ...images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: data.toString('base64') } })),
+      { type: 'text', text: prompt },
+    ];
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+  }
   if (promptVia === 'stdin') return prompt;
   if (promptVia === 'stream-json') return `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`;
   return '';
 }
 
-export async function runCli(provider: CliProvider, prompt: string): Promise<string> {
+export async function runCli(provider: CliProvider, prompt: string, images: Buffer[] = []): Promise<string> {
+  if (images.length > 0 && provider.promptVia !== 'claude-message') throw new Error(`${provider.name}: этому способу вызова нельзя передать картинки.`);
   const workDir = await mkdtemp(join(tmpdir(), 'xdao-llm-'));
   try {
     if (provider.promptVia === 'file') await writeFile(join(workDir, 'prompt.md'), prompt, 'utf8');
@@ -141,7 +161,7 @@ export async function runCli(provider: CliProvider, prompt: string): Promise<str
 
       // A tool that does not read standard input closes it early; that is not an error.
       child.stdin.on('error', () => undefined);
-      child.stdin.end(stdinFor(provider.promptVia, prompt));
+      child.stdin.end(stdinFor(provider.promptVia, prompt, images));
     });
 
     if (timedOut) throw new Error(`${provider.name}: нет ответа за ${Math.round(provider.timeoutMs / 1000)} с.`);

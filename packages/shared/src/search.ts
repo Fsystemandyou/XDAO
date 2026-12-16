@@ -3,8 +3,9 @@
  * One agent per period. The prompt, the answer format and the checks on the answer.
  */
 import { extractJson } from './json';
+import { MINOR_RULE } from './labeling';
 import { normalizeName } from './names';
-import type { PlotAnalysis, SearchPeriod } from './plot';
+import type { PlotLevel, SearchPeriod } from './plot';
 import type { ThreadMode } from './types';
 
 export interface CandidateSource {
@@ -23,19 +24,23 @@ export interface FoundCandidate {
 }
 
 export interface SearchRequest {
-  plot: PlotAnalysis;
+  plot: PlotLevel;
   period: SearchPeriod;
   mode: ThreadMode;
   /** The source post's hero: excluded in "similar plot" mode, the subject in "same hero" mode. */
   heroName: string | null;
   /** People already found or known: do not return them again. */
   exclude: string[];
+  /** People the niche wrote about lately: the filter refuses them. */
+  recent?: string[];
   max: number;
 }
 
 export function buildSearchPrompt(req: SearchRequest): string {
   const checks = req.plot.mustHave.map((c) => `- ${c}`).join('\n') || '- (none)';
   const exclude = req.exclude.length > 0 ? req.exclude.join('; ') : '(nobody)';
+  const found = new Set(req.exclude.map(normalizeName));
+  const leads = req.mode === 'similar_plot' ? req.plot.examples.filter((name) => !found.has(normalizeName(name))) : [];
   const task =
     req.mode === 'same_hero' && req.heroName
       ? `Find OTHER true, notable stories about ${req.heroName} that became public between ${req.period.from} and ${req.period.to}. Each story is a separate item; "name" is always "${req.heroName}".`
@@ -51,19 +56,22 @@ A story counts only if it passes these checks:
 ${checks}
 
 Do not return these people: ${exclude}
-
+${req.mode === 'similar_plot' && req.recent?.length ? `The editors wrote about these people in the last weeks, so they are of no use either: ${req.recent.join('; ')}\n` : ''}${leads.length > 0 ? `
+Names that came to mind and were not checked: ${leads.join('; ')}. They may be wrong, or belong to other years. Check the ones that fall into this period like anybody else, and look for other people too.
+` : ''}
 Rules:
-- Only true stories reported by reliable media or told by the person on record. Never invent a story, a quote, a number or a link. If you are not sure, leave the person out.
-- Nobody who was under 18 at the time of the story. Set "involves_minor" to true if any person under 18 is part of the story.
+${req.mode === 'similar_plot' ? `- The person must be widely known: somebody with an English Wikipedia article of their own that many people read. Everybody else is dropped afterwards, however good the story is, so check this first and spend the search on better known people.
+` : ''}- Only true stories reported by reliable media or told by the person on record. Never invent a story, a quote, a number or a link. If you are not sure, leave the person out.
+- Nobody who was under 18 at the time of the story.
 - For every item give at least two different source links that confirm it. Use only links you actually found; an item without real links must be left out.
 - Returning fewer items, or none, is fine.
 
 For every item return:
 - "name": the person's full, commonly used name in English.
-- "story": what happened, in Russian, one or two sentences, with the key fact (sum, year, who did what). Keep every other name (people, shows, publications) in its original spelling, in Latin letters: "Josh Pieters", not a Russian transcription.
+- "story": what happened, in Russian, 3 to 5 sentences: who the person is and what they are known for, what exactly happened with the key fact (sum, year, who did what), how it ended. Keep every other name (people, shows, publications) in its original spelling, in Latin letters: "Josh Pieters", not a Russian transcription.
 - "year_public": the year the story became public, as a number, or null if unknown.
 - "counterpart": the other side of the story (person or company) in its original spelling, or null.
-- "involves_minor": true or false.
+- "involves_minor": ${MINOR_RULE}.
 - "sources": a list of {"url", "title"}.`;
 }
 
@@ -150,7 +158,7 @@ export function parseCandidates(answer: unknown, exclude: string[], now: Date = 
     if (typeof item !== 'object' || item === null) continue;
     const row = item as Record<string, unknown>;
     const name = clean(row.name, 120);
-    const story = clean(row.story, 600);
+    const story = clean(row.story, 1400);
     if (!name || !story) continue;
 
     const key = normalizeName(name);
@@ -186,6 +194,8 @@ export function mergeCandidates(lists: FoundCandidate[][]): FoundCandidate[] {
 /** How many accepted heroes a thread needs, and how many search rounds it may spend. */
 export const THREAD_TARGET_HEROES = 5;
 export const THREAD_MAX_ROUNDS = 3;
+/** For how many heroes of a thread, the best known first, a clip is looked for without being asked. */
+export const CLIP_HEROES = 6;
 
 export type RoundOutcome = 'done' | 'next_round' | 'partial' | 'failed';
 

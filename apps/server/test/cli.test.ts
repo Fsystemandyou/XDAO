@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { stdinFor, unwrapCliOutput } from '../src/llm/cli';
+import { runCli, stdinFor, unwrapCliOutput } from '../src/llm/cli';
 
 describe('answers of the command-line tools', () => {
   it('reads the Claude Code envelope', () => {
@@ -28,6 +28,23 @@ describe('answers of the command-line tools', () => {
     assert.deepEqual(unwrapCliOutput('{"event":"init","init":{}}\n{"event":"step_update","step_update":{}}'), { text: '', failed: true });
     const failed = unwrapCliOutput('{"event":"init","init":{}}\n{"event":"result","result":{"status":"ERROR","error":"RESOURCE_EXHAUSTED: weekly quota"}}');
     assert.deepEqual(failed, { text: 'RESOURCE_EXHAUSTED: weekly quota', failed: true });
+  });
+
+  it('reads the stream of Claude Code, which names its events in "type"', () => {
+    const lines = ['{"type":"system","subtype":"init","tools":[]}', '{"type":"assistant","message":{"content":[]}}', '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}'];
+    const result = '{"type":"result","is_error":false,"result":"{\\"places\\":[]}"}';
+    assert.deepEqual(unwrapCliOutput([...lines, result].join('\n')), { text: '{"places":[]}', failed: false });
+    assert.deepEqual(unwrapCliOutput(lines.join('\n')), { text: '', failed: true });
+    assert.equal(unwrapCliOutput([...lines, '{"type":"result","is_error":true,"result":"Usage limit reached"}'].join('\n')).failed, true);
+  });
+
+  it('puts pictures into the message for Claude Code, and refuses them to the others', async () => {
+    const line = stdinFor('claude-message', 'what is here', [Buffer.from('jpeg')]);
+    assert.equal(line.trimEnd().split('\n').length, 1);
+    const { content } = (JSON.parse(line) as { message: { content: { type: string; source?: { data: string } }[] } }).message;
+    assert.deepEqual(content.map((c) => c.type), ['image', 'text']);
+    assert.equal(Buffer.from(content[0]!.source!.data, 'base64').toString(), 'jpeg');
+    await assert.rejects(runCli({ name: 'x', command: 'echo', promptVia: 'stdin', timeoutMs: 1000 }, 'p', [Buffer.from('a')]));
   });
 
   it('leaves a plain answer alone, even one that is JSON itself', () => {

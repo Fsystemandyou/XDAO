@@ -140,10 +140,10 @@ export async function setAccountPaused(accountId: number, paused: boolean): Prom
   if (paused) {
     const res = await pool.query(
       `update accounts set status = 'paused', status_changed_at = now()
-        where id = $1 and status <> 'paused'`,
+        where id = $1 and status not in ('paused', 'suspended')`,
       [accountId],
     );
-    return (res.rowCount ?? 0) > 0 ? { ok: true } : { ok: false, status: 409, error: 'Аккаунт уже на паузе.' };
+    return (res.rowCount ?? 0) > 0 ? { ok: true } : { ok: false, status: 409, error: 'Аккаунт уже на паузе или заблокирован X.' };
   }
   const res = await pool.query(
     `update accounts set status = 'active', status_changed_at = now(), note = null

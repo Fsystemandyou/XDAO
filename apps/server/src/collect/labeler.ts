@@ -20,7 +20,7 @@ export interface LabelResult {
   quotaHit: boolean;
 }
 
-async function applyLabels(nicheId: number, labels: PostLabel[]): Promise<void> {
+async function applyLabels(nicheId: number, labels: PostLabel[], cut: Set<string>): Promise<void> {
   await withTransaction(async (client) => {
     for (const label of labels) {
       let heroId: number | null = null;
@@ -51,15 +51,21 @@ async function applyLabels(nicheId: number, labels: PostLabel[]): Promise<void> 
             set hero_id = $2,
                 category_id = (select id from categories where niche_id = $4 and slug = $3),
                 involves_minor = $5,
+                label_cut = $6,
                 labeled_at = now()
           where id = $1`,
-        [label.postId, heroId, label.categorySlug, nicheId, label.involvesMinor],
+        [label.postId, heroId, label.categorySlug, nicheId, label.involvesMinor, cut.has(label.postId)],
       );
     }
   });
 }
 
-/** Labels the newest unlabelled posts of a niche, a few batches at a time. */
+/**
+ * Labels the newest unlabelled posts of a niche, a few batches at a time.
+ *
+ * A post labelled by its beginning is labelled once more when its whole text is known, but only
+ * if it matters: it is a hit, or a thread waits for it.
+ */
 export async function labelPending(nicheId: number): Promise<LabelResult> {
   const result: LabelResult = { labeled: 0, quotaHit: false };
 
@@ -70,9 +76,15 @@ export async function labelPending(nicheId: number): Promise<LabelResult> {
   if (categories.rows.length === 0) return result;
 
   for (let batch = 0; batch < MAX_BATCHES_PER_TICK; batch++) {
-    const pending = await pool.query<{ id: string; author_handle: string; text: string }>(
-      `select id, author_handle, text from x_posts
-        where niche_id = $1 and origin = 'feed' and labeled_at is null
+    const pending = await pool.query<{ id: string; author_handle: string; text: string; text_cut: boolean }>(
+      `select id, author_handle, text, text_cut from x_posts p
+        where niche_id = $1 and origin = 'feed'
+          and (labeled_at is null
+               or (label_cut and not text_cut
+                   and (exists (select 1 from post_metrics m
+                                 where m.post_id = p.id
+                                   and m.views >= (select min_views from niches where id = $1))
+                        or exists (select 1 from threads t where t.source_post_id = p.id and t.status = 'queued'))))
           and text <> '' and label_attempts < $2
         order by posted_at desc
         limit $3`,
@@ -92,7 +104,7 @@ export async function labelPending(nicheId: number): Promise<LabelResult> {
         'label_posts',
       );
       const labels = parseLabels(answer.text, ids, categories.rows);
-      await applyLabels(nicheId, labels);
+      await applyLabels(nicheId, labels, new Set(pending.rows.filter((r) => r.text_cut).map((r) => r.id)));
       result.labeled += labels.length;
     } catch (err) {
       if (err instanceof QuotaError) {

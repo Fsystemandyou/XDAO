@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://x.com/0xMavik/status/2132538486561374329",
+    "text": "Полный, не обрезанный текст поста целиком.",
+    "views": 7950328,
+    "views_at": "2026-12-16T10:00:00Z",
+    "likes": 8561,
+    "reposts": 511,
+    "replies": 149,
+    "media_url": "https://pbs.twimg.com/media/example.jpg"
+  },
+  {
+    "url": "https://x.com/hanaraxbt/status/2132567935902204172",
+    "text": "Второй пост в том же файле. Автора и время публикации панель берёт из ссылки.",
+    "views": 1200000,
+    "views_at": "2026-12-16T10:05:00Z"
+  }
+]

@@ -1,22 +1,30 @@
 import { parsePostUrls, type FeedResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createThread, fetchFeed, fetchSession, isDemo, logout } from './api';
+import { createThread, fetchFeed, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
 import { Accounts } from './Accounts';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
+import { PostWindow } from './PostWindow';
+import { Posts } from './Posts';
+import { go, idOf, useRoute, type Route } from './route';
 import { Threads } from './Threads';
 
 type View = 'hits' | 'ready';
 
-type Section = 'today' | 'accounts' | 'analytics';
+/** The feed changes on the server by itself: new hits, new measurements. */
+const FEED_REFRESH_MS = 60_000;
 
-const SECTIONS: { label: string; id: Section | null }[] = [
+type Section = 'today' | 'posts' | 'accounts' | 'analytics';
+
+const SECTIONS: { label: string; id: Section }[] = [
   { label: 'Сегодня', id: 'today' },
-  { label: 'Посты', id: null },
+  { label: 'Посты', id: 'posts' },
   { label: 'Мои аккаунты', id: 'accounts' },
   { label: 'Аналитика', id: 'analytics' },
 ];
+
+const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
 
 function summarize(created: number, rejected: { input: string; reason: string }[]): RunState {
   if (created === 0) {
@@ -24,17 +32,19 @@ function summarize(created: number, rejected: { input: string; reason: string }[
   }
   const tail = rejected.length > 0 ? ` Не принято: ${rejected.length}.` : '';
   const head = created === 1 ? 'Нить поставлена в очередь.' : `Поставлено в очередь нитей: ${created}.`;
-  return { kind: 'ok', text: `${head}${tail} Поиск героев подключится на этапе 4.` };
+  return { kind: 'ok', text: `${head}${tail} Ход виден во вкладке «нити».` };
 }
 
 export function App() {
   // 'checking' until the server says whether a password is needed.
   const [session, setSession] = useState<'checking' | 'in' | 'out' | 'offline'>('checking');
   const [passwordOn, setPasswordOn] = useState(false);
-  const [section, setSection] = useState<Section>('today');
+  const route = useRoute();
+  const section = sectionOf(route);
+  const view: View = route[0] === 'threads' ? 'ready' : 'hits';
+  const openPost = route[0] === 'hit' ? (route[1] ?? null) : null;
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [view, setView] = useState<View>('hits');
   const [category, setCategory] = useState<string | null>(null);
   const [links, setLinks] = useState('');
   const [linksState, setLinksState] = useState<RunState | null>(null);
@@ -54,15 +64,26 @@ export function App() {
       })
       .catch(() => setSession('offline'));
   }, []);
+  useEffect(() => {
+    const out = () => setSession('out');
+    window.addEventListener(SIGNED_OUT, out);
+    return () => window.removeEventListener(SIGNED_OUT, out);
+  }, []);
   // The feed is asked for only after sign-in, otherwise the first thing on screen would be an error.
   useEffect(() => {
-    if (session === 'in') load();
+    if (session !== 'in') return;
+    load();
+    const timer = setInterval(load, FEED_REFRESH_MS);
+    return () => clearInterval(timer);
   }, [session, load]);
 
   const cards = useMemo(() => {
     if (!feed) return [];
     return category ? feed.cards.filter((c) => c.category?.slug === category) : feed.cards;
   }, [feed, category]);
+
+  const openThread = (id: number) => go(['threads', id]);
+  const closePost = useCallback(() => go([], { replace: true, stay: true }), []);
 
   const runFromPost = async (postId: string) => {
     setRuns((r) => ({ ...r, [postId]: { kind: 'busy', text: 'Ставлю в очередь…' } }));
@@ -115,23 +136,17 @@ export function App() {
           {feed && <span className="brand-niche">{feed.niche.name}</span>}
         </div>
         <nav className="sections" aria-label="Разделы">
-          {SECTIONS.map((s) =>
-            s.id ? (
-              <button
-                key={s.label}
-                type="button"
-                className={section === s.id ? 'section is-current' : 'section'}
-                aria-current={section === s.id ? 'page' : undefined}
-                onClick={() => s.id && setSection(s.id)}
-              >
-                {s.label}
-              </button>
-            ) : (
-              <span key={s.label} className="section is-off" title="Раздел ещё не собран">
-                {s.label}
-              </span>
-            ),
-          )}
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={section === s.id ? 'section is-current' : 'section'}
+              aria-current={section === s.id ? 'page' : undefined}
+              onClick={() => go(s.id === 'today' ? [] : [s.id])}
+            >
+              {s.label}
+            </button>
+          ))}
         </nav>
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
         {passwordOn && (
@@ -145,6 +160,7 @@ export function App() {
         )}
       </header>
 
+      {section === 'posts' && <Posts open={idOf(route[1])} />}
       {section === 'accounts' && <Accounts />}
       {section === 'analytics' && <AnalyticsView />}
 
@@ -167,6 +183,15 @@ export function App() {
           </div>
         )}
 
+        {feed?.stalled && (
+          <div className="notice notice-error" role="status">
+            <span>{feed.stalled}</span>
+            <button type="button" className="btn" onClick={() => go(['accounts'])}>
+              Мои аккаунты
+            </button>
+          </div>
+        )}
+
         {feed && (
           <>
             <div className="views" role="tablist" aria-label="Что показать">
@@ -175,7 +200,7 @@ export function App() {
                 role="tab"
                 aria-selected={view === 'hits'}
                 className={view === 'hits' ? 'chip is-on' : 'chip'}
-                onClick={() => setView('hits')}
+                onClick={() => go([])}
               >
                 залёты
               </button>
@@ -184,7 +209,7 @@ export function App() {
                 role="tab"
                 aria-selected={view === 'ready'}
                 className={view === 'ready' ? 'chip is-on' : 'chip'}
-                onClick={() => setView('ready')}
+                onClick={() => go(['threads'])}
               >
                 нити <b>{feed.readyThreads}</b>
               </button>
@@ -248,7 +273,14 @@ export function App() {
                 {cards.length > 0 ? (
                   <div className="grid">
                     {cards.map((card) => (
-                      <Card key={card.postId} card={card} run={runs[card.postId] ?? null} onRun={runFromPost} />
+                      <Card
+                        key={card.postId}
+                        card={card}
+                        run={runs[card.postId] ?? null}
+                        onRun={runFromPost}
+                        onOpen={(id) => go(['hit', id], { stay: true })}
+                        onThread={openThread}
+                      />
                     ))}
                   </div>
                 ) : (
@@ -258,12 +290,25 @@ export function App() {
                 )}
               </>
             ) : (
-              <Threads />
+              <Threads open={idOf(route[1])} hero={idOf(route[2])} />
             )}
           </>
         )}
 
         {!feed && !loadError && <p className="empty">Загружаю ленту…</p>}
+
+        {feed && openPost && (
+          <PostWindow
+            cards={cards}
+            all={feed.cards}
+            postId={openPost}
+            run={runs[openPost] ?? null}
+            onSelect={(id) => go(['hit', id], { replace: true, stay: true })}
+            onClose={closePost}
+            onRun={runFromPost}
+            onThread={openThread}
+          />
+        )}
       </main>
     </div>
   );

@@ -103,7 +103,7 @@ export function AnalyticsView() {
             title="О ком ниша пишет чаще всего"
             note="За 30 дней. Этих героев отсев считает недавними повторами."
             head={['Герой', 'Постов', 'Лучший пост', 'Известность']}
-            rows={data.heroes.map((h) => [h.name, h.posts, compactNumber(h.bestViews), h.fame ?? '—'])}
+            rows={data.heroes.map((h) => [h.name, h.posts, h.bestViews === null ? '—' : compactNumber(h.bestViews), h.fame ?? '—'])}
             empty="Размеченных постов с героями пока нет."
           />
           <Table

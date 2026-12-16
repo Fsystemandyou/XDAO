@@ -10,6 +10,8 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config';
 import { pool } from './db';
+import { PURPOSE_NAMES } from './llm/purposes';
+import { resetIn } from './llm/chain';
 
 export interface ReportData {
   accounts: { handle: string; status: string; note: string | null; lastSeenAt: Date | null }[];
@@ -18,6 +20,8 @@ export interface ReportData {
   posts: { last24h: number; unlabeled: number; gaveUp: number };
   llmTotals: { purpose: string; provider: string; ok: number; quota: number; error: number }[];
   llmCalls: { at: Date; purpose: string; provider: string; status: string; error: string | null }[];
+  /** What the operator asked for with the posts, newest first. */
+  jobs: { kind: string; state: string; name: string; seconds: number | null; error: string | null; createdAt: Date }[];
   threads: {
     id: number;
     status: string;
@@ -45,17 +49,8 @@ export interface ReportData {
   }[];
 }
 
-/** The same names the dispatcher window uses. */
-const PURPOSES: Record<string, string> = {
-  label_posts: 'разметка постов',
-  plot_analysis: 'разбор сюжета',
-  hero_search: 'поиск героев',
-  video_queries: 'запросы для YouTube',
-  video_pick: 'выбор роликов',
-  clip_moment: 'момент в клипе',
-  x_same_story: 'та же история в X',
-  post_text: 'текст поста',
-};
+const JOB_KIND: Record<string, string> = { write: 'написать', edit: 'поправить', trim: 'обрезать', check: 'сверить факты', clip: 'найти клип' };
+const JOB_STATE: Record<string, string> = { queued: 'ждёт', running: 'идёт', done: 'готово', error: 'не вышло', cancelled: 'отменено' };
 
 const THREAD_STATUS: Record<string, string> = {
   queued: 'в очереди',
@@ -110,14 +105,22 @@ export function formatReport(data: ReportData, now: Date, timeZone: string): str
   out.push('', '== Вызовы ИИ за 24 ч ==');
   if (data.llmTotals.length === 0) out.push('не было');
   for (const l of data.llmTotals) {
-    out.push(`${PURPOSES[l.purpose] ?? l.purpose} · ${l.provider}: ответил ${l.ok}, лимит ${l.quota}, ошибка ${l.error}`);
+    out.push(`${PURPOSE_NAMES[l.purpose] ?? l.purpose} · ${l.provider}: ответил ${l.ok}, лимит ${l.quota}, ошибка ${l.error}`);
   }
   if (data.llmCalls.length > 0) {
     out.push('', `последние вызовы (${data.llmCalls.length}), новые сверху:`);
     for (const c of data.llmCalls) {
-      const why = c.error ? ` · ${oneLine(c.error, 500)}` : '';
-      out.push(`  ${at(c.at)} · ${PURPOSES[c.purpose] ?? c.purpose} · ${c.provider} · ${LLM_STATUS[c.status] ?? c.status}${why}`);
+      // A used-up quota is an ordinary thing and always says the same: only when it comes back matters.
+      const back = c.status === 'quota' && c.error ? resetIn(c.error) : null;
+      const why = back !== null ? ` · вернётся через ${Math.max(1, Math.round(back / 3_600_000))} ч` : c.error ? ` · ${oneLine(c.error, 500)}` : '';
+      out.push(`  ${at(c.at)} · ${PURPOSE_NAMES[c.purpose] ?? c.purpose} · ${c.provider} · ${LLM_STATUS[c.status] ?? c.status}${why}`);
     }
+  }
+
+  out.push('', '== Работа с постами за 24 ч ==');
+  if (data.jobs.length === 0) out.push('не было');
+  for (const j of data.jobs) {
+    out.push(`${at(j.createdAt)} · ${JOB_KIND[j.kind] ?? j.kind} · ${j.name} · ${JOB_STATE[j.state] ?? j.state}${j.seconds === null ? '' : ` за ${j.seconds} с`}${j.error ? ` · ${oneLine(j.error, 300)}` : ''}`);
   }
 
   out.push('', `== Нити (последние ${data.threads.length}) ==`);
@@ -180,6 +183,12 @@ export async function collectReport(): Promise<ReportData> {
     `select created_at, purpose, provider, status, error from llm_calls order by id desc limit $1`,
     [LAST_LLM_CALLS],
   );
+  const jobs = await pool.query<{ kind: string; state: string; name: string; seconds: number | null; error: string | null; created_at: Date }>(
+    `select j.kind, j.state, c.name, round(extract(epoch from j.finished_at - j.started_at))::int as seconds, j.error, j.created_at
+       from post_jobs j join candidates c on c.id = j.candidate_id
+      where j.created_at > now() - interval '24 hours'
+      order by j.id desc limit 30`,
+  );
   const threads = await pool.query<{
     id: number;
     status: string;
@@ -226,6 +235,7 @@ export async function collectReport(): Promise<ReportData> {
     posts: { last24h: posts.rows[0]?.last24h ?? 0, unlabeled: posts.rows[0]?.unlabeled ?? 0, gaveUp: posts.rows[0]?.gave_up ?? 0 },
     llmTotals: llmTotals.rows,
     llmCalls: llmCalls.rows.map((c) => ({ at: c.created_at, purpose: c.purpose, provider: c.provider, status: c.status, error: c.error })),
+    jobs: jobs.rows.map((j) => ({ kind: j.kind, state: j.state, name: j.name, seconds: j.seconds, error: j.error, createdAt: j.created_at })),
     threads: threads.rows.map((t) => ({
       id: t.id,
       status: t.status,

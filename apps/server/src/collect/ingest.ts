@@ -21,15 +21,17 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
   await withTransaction(async (client) => {
     for (const post of posts) {
       // A post known only as a pasted link (a thread was asked for it) has no text yet: fill it in.
+      // The same for a long post: a feed gives its beginning, its own page gives the rest.
       const inserted = await client.query<{ fresh: boolean }>(
-        `insert into x_posts (id, niche_id, author_handle, url, text, posted_at, collected_by)
-         values ($1, $2, $3, $4, $5, $6, $7)
+        `insert into x_posts (id, niche_id, author_handle, url, text, posted_at, collected_by, text_cut)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
          on conflict (id) do update
-               set text = excluded.text, author_handle = excluded.author_handle, url = excluded.url,
+               set text = excluded.text, text_cut = excluded.text_cut, label_attempts = 0, author_handle = excluded.author_handle, url = excluded.url,
                    collected_by = coalesce(x_posts.collected_by, excluded.collected_by)
-             where x_posts.text = '' and excluded.text <> ''
+             where excluded.text <> ''
+               and (x_posts.text = '' or (x_posts.text_cut and not excluded.text_cut))
          returning (xmax = 0) as fresh`,
-        [post.id, nicheId, post.authorHandle, post.url, post.text, post.postedAt, accountId],
+        [post.id, nicheId, post.authorHandle, post.url, post.text, post.postedAt, accountId, post.textCut ?? false],
       );
       if (inserted.rows[0]?.fresh) result.created++;
 
@@ -46,15 +48,24 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
         );
       }
 
+      // A page may not have loaded the picture yet: never replace a known one with nothing.
+      if (post.media) {
+        await client.query('update x_posts set media_url = $2, media_kind = $3 where id = $1', [post.id, post.media.url, post.media.kind]);
+      }
+
       if (post.views === null) continue;
+      // The measurement time is the one given (an inbox file may carry an older reading); now() otherwise.
       const measured = await client.query(
-        `insert into post_metrics (post_id, views, likes, reposts, replies)
-         select $1, $2::bigint, $3::bigint, $4::bigint, $5::bigint
+        `insert into post_metrics (post_id, measured_at, views, likes, reposts, replies)
+         select $1, coalesce($6::timestamptz, now()), $2::bigint, $3::bigint, $4::bigint, $5::bigint
           where exists (select 1 from x_posts where id = $1)
             and not exists (
               select 1 from post_metrics m
-               where m.post_id = $1 and m.measured_at > now() - interval '5 minutes')`,
-        [post.id, post.views, post.likes, post.reposts, post.replies],
+               where m.post_id = $1
+                 and m.measured_at >  coalesce($6::timestamptz, now()) - interval '5 minutes'
+                 and m.measured_at <  coalesce($6::timestamptz, now()) + interval '5 minutes')
+         on conflict (post_id, measured_at) do nothing`,
+        [post.id, post.views, post.likes, post.reposts, post.replies, post.measuredAt ?? null],
       );
       result.measured += measured.rowCount ?? 0;
     }

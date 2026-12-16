@@ -1,4 +1,4 @@
-import { parseCount, postTimeFromId, type RawPost } from '@xdao/shared';
+import { parseCount, parseMedia, postTimeFromId, type RawPost } from '@xdao/shared';
 import type { Page } from 'playwright';
 
 /**
@@ -37,12 +37,17 @@ export const SELECTORS = {
 interface DomPost {
   href: string;
   text: string;
+  /** The page showed only the beginning, with a "Show more" button after it. */
+  textCut: boolean;
   /** Null in the new markup, where the page shows only "13h"; the time is then taken from the post id. */
   datetime: string | null;
   views: string | null;
   replies: string | null;
   reposts: string | null;
   likes: string | null;
+  /** Address of the post's picture or of its video's still. */
+  media: string | null;
+  hasVideo: boolean;
 }
 
 /**
@@ -59,6 +64,29 @@ const READ_POSTS_IN_PAGE = `(sel) => {
   };
   const viewsText = /^\\s*[\\d.,\\s]+[KMBкмтысмлнрд.]*\\s+(views|просмотр)/i;
   const posts = [];
+  // A long post in a feed ends with a "Show more" button inside its text. The button is told by
+  // its place, not by its words: they depend on the language of the account.
+  const textOf = (el) => {
+    if (!el) return { text: '', textCut: false };
+    const all = (el.textContent || '').trim();
+    const button = Array.from(el.querySelectorAll('button')).pop();
+    const words = button ? (button.textContent || '').trim() : '';
+    if (!words || /^[$#@]/.test(words) || !all.endsWith(words)) return { text: all, textCut: false };
+    return { text: all.slice(0, all.length - words.length).trim(), textCut: true };
+  };
+  // The first picture of the post itself. Avatars, emoji and link icons live under other addresses.
+  const mediaOf = (root, own) => {
+    const video = Array.from(root.querySelectorAll('video')).find(own) || null;
+    const picture = /pbs\\.twimg\\.com\\/(media|card_img|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\\//;
+    const found = [];
+    if (video) found.push(video.poster);
+    for (const el of Array.from(root.querySelectorAll('img, [style*="pbs.twimg.com"]'))) {
+      if (!own(el)) continue;
+      if (el.tagName === 'IMG') found.push(el.currentSrc || el.src);
+      else found.push((/url\\(["']?([^"')]+)/.exec(el.getAttribute('style') || '') || [])[1]);
+    }
+    return { media: found.find((u) => u && picture.test(u)) || null, hasVideo: video !== null };
+  };
 
   // ---- New markup ----
   // A post in a feed, on a profile, in search or among replies sits in a wrapper that carries its address.
@@ -139,12 +167,13 @@ const READ_POSTS_IN_PAGE = `(sel) => {
 
     posts.push({
       href,
-      text: textEl ? textEl.textContent || '' : '',
+      ...textOf(textEl),
       datetime: null,
       views,
       replies: count('reply'),
       reposts: count('retweet'),
       likes: count('like'),
+      ...mediaOf(root, own),
     });
   }
 
@@ -169,11 +198,13 @@ const READ_POSTS_IN_PAGE = `(sel) => {
     posts.push({
       href,
       text: textEl ? textEl.textContent || '' : '',
+      textCut: article.querySelector('[data-testid="tweet-text-show-more-link"]') !== null,
       datetime,
       views,
       replies: label(article, sel.reply),
       reposts: label(article, sel.repost),
       likes: label(article, sel.like),
+      ...mediaOf(article, (el) => el.closest(sel.oldPost) === article),
     });
   }
   return posts;
@@ -198,11 +229,13 @@ export async function readPosts(page: Page): Promise<RawPost[]> {
       authorHandle: handle,
       url: `https://x.com/${handle}/status/${id}`,
       text: r.text.trim(),
+      textCut: r.textCut,
       postedAt: new Date(postedAt).toISOString(),
       views: parseCount(r.views),
       likes: parseCount(r.likes),
       reposts: parseCount(r.reposts),
       replies: parseCount(r.replies),
+      media: parseMedia(r.media, r.hasVideo),
     });
   }
   return posts;

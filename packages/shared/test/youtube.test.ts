@@ -128,8 +128,8 @@ describe('searching YouTube itself', () => {
       '',
     ].join('\n');
     assert.deepEqual(parseYtSearch(output), [
-      { youtubeId: 'aaaaaaaaaaa', title: 'Video aaaaaaaaaaa', channel: 'BBC', durationS: 120 },
-      { youtubeId: 'ddddddddddd', title: 'Video ddddddddddd', channel: 'Someone', durationS: null },
+      { youtubeId: 'aaaaaaaaaaa', title: 'Video aaaaaaaaaaa', channel: 'BBC', durationS: 120, views: null },
+      { youtubeId: 'ddddddddddd', title: 'Video ddddddddddd', channel: 'Someone', durationS: null, views: null },
     ]);
     assert.deepEqual(parseYtSearch(''), []);
   });

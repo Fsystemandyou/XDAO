@@ -1,14 +1,20 @@
 import {
   MINOR_BLOCK_REASON,
+  PLAIN_STYLE,
   demoFeed,
   parsePostUrl,
   validateSource,
   type Analytics,
+  type ClipStyle,
   type CollectOverview,
   type CreateThreadRequest,
   type CreateThreadResponse,
+  type Dossier,
   type FeedResponse,
+  type PostDraft,
   type SourceKind,
+  type StyleSettings,
+  type ThreadCandidate,
   type ThreadDetail,
   type ThreadSummary,
 } from '@xdao/shared';
@@ -17,7 +23,11 @@ import {
 export const isDemo = import.meta.env.VITE_MOCK === '1';
 export const nicheSlug = import.meta.env.VITE_NICHE ?? 'stories';
 
+/** Sent when the server says that the session is over: it forgets them all when it is restarted. */
+export const SIGNED_OUT = 'xdao-signed-out';
+
 async function readError(res: Response): Promise<string> {
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   try {
     const body = (await res.json()) as { error?: string };
     if (body.error) return body.error;
@@ -172,6 +182,8 @@ export async function setSourceActive(id: number, active: boolean): Promise<stri
 const demoAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const demoNoCheck = { state: 'waiting' as const, checkedAt: null, posts: [] };
 
+const demoNoWork: Pick<ThreadCandidate, 'remarks' | 'hasFacts' | 'checked' | 'canUndo' | 'job' | 'figures' | 'monthPosts'> = { remarks: [], hasFacts: false, checked: true, canUndo: false, job: null, figures: { youtubeMax: null, xBest21d: null, wikiPerDay: null }, monthPosts: [] };
+
 const demoThread: ThreadDetail = {
   id: 1,
   status: 'partial',
@@ -185,10 +197,10 @@ const demoThread: ThreadDetail = {
   finishedAt: ago(2.5 * HOUR),
   plot: { plot: 'звезде недоплатили', shockType: 'несправедливость и деньги', antagonist: 'студия', heroRole: 'актриса', mustHave: ['названа сумма или факт недоплаты', 'герой сам об этом говорил'] },
   candidates: [
-    { id: 1, name: 'Mirela Stroud', story: 'В 2018 году узнала, что за пересъёмки получила в тысячу раз меньше партнёра, и рассказала об этом в интервью.', yearPublic: 2018, counterpart: 'киностудия', round: 1, period: '2015–2019', status: 'accepted', rejectReason: null, fame: 74, descriptor: 'Американская актриса', birthYear: 1980, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/stroud-pay-gap', title: 'Stroud on the reshoot pay gap' }, { url: 'https://example.org/interview-stroud', title: null }], clipState: 'found', clipNote: null, clip: { youtubeId: 'aaaaaaaaaaa', title: 'Demo interview (вымышленный ролик)', channel: 'Demo Channel', startS: 125, endS: 181, speaker: 'hero', quote: 'I found out I was paid a fraction', file: { clipId: 1, state: 'ready', note: null, bytes: 8_400_000, durationS: 56, width: 1280, height: 720 } }, xCheck: { state: 'clear', checkedAt: demoAgo(0.4), posts: [{ url: 'https://x.com/demo_filmfacts/status/1990000000000000101', authorHandle: 'demo_filmfacts', text: 'Mirela Stroud on her new role and why she almost said no.', postedAt: demoAgo(90), views: 48_000, sameStory: false }] }, postText: 'She did the reshoots for less than 1% of what her co-star got.\n\nMirela Stroud found out from a newspaper. Then she said it on camera.' },
-    { id: 2, name: 'Tobias Renner', story: 'В 2011 году ушёл из сериала после отказа уравнять гонорар с коллегами.', yearPublic: 2011, counterpart: 'телеканал', round: 2, period: '2010–2014', status: 'accepted', rejectReason: null, fame: 61, descriptor: 'Британский актёр', birthYear: 1972, imageUrl: null, hasWiki: true, nichePosts: 2, sources: [{ url: 'https://example.com/renner-exit', title: 'Why Renner left' }, { url: 'https://example.net/renner-salary', title: 'Salary dispute' }], clipState: 'none', clipNote: 'Подходящего ролика не нашлось.', clip: null, xCheck: { state: 'found', checkedAt: demoAgo(1.5), posts: [{ url: 'https://x.com/demo_setleaks/status/1990000000000000102', authorHandle: 'demo_setleaks', text: 'Tobias Renner walked away from the show when they refused to match his pay.', postedAt: demoAgo(52), views: 1_240_000, sameStory: true }, { url: 'https://x.com/demo_tvnotes/status/1990000000000000103', authorHandle: 'demo_tvnotes', text: 'Why Tobias Renner really left: the salary dispute, explained.', postedAt: demoAgo(30), views: 310_000, sameStory: true }] }, postText: 'He asked for the same pay as everyone else on set.\n\nThe network said no. Tobias Renner left the show.' },
-    { id: 3, name: 'Ilse Varga', story: 'В 1997 году судилась со студией из-за невыплаченных процентов.', yearPublic: 1997, counterpart: 'студия', round: 1, period: '2000–2004', status: 'rejected', rejectReason: 'before_min_year', fame: 58, descriptor: 'Актриса', birthYear: 1960, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/varga', title: null }, { url: 'https://example.org/varga-suit', title: null }], clipState: 'pending', clipNote: null, clip: null, xCheck: demoNoCheck, postText: null },
-    { id: 4, name: 'Dana Kole', story: 'Рассказала о разнице в гонорарах в подкасте.', yearPublic: 2022, counterpart: null, round: 2, period: '2020–2023', status: 'rejected', rejectReason: 'low_fame', fame: 12, descriptor: null, birthYear: null, imageUrl: null, hasWiki: false, nichePosts: 0, sources: [{ url: 'https://example.com/kole', title: null }, { url: 'https://example.org/kole-podcast', title: null }], clipState: 'pending', clipNote: null, clip: null, xCheck: demoNoCheck, postText: null },
+    { id: 1, name: 'Mirela Stroud', story: 'В 2018 году узнала, что за пересъёмки получила в тысячу раз меньше партнёра, и рассказала об этом в интервью.', yearPublic: 2018, counterpart: 'киностудия', round: 1, period: '2015–2019', status: 'accepted', rejectReason: null, fame: 74, descriptor: 'Американская актриса', birthYear: 1980, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/stroud-pay-gap', title: 'Stroud on the reshoot pay gap' }, { url: 'https://example.org/interview-stroud', title: null }], clipState: 'found', clipWaiting: false, clipNote: null, clip: { youtubeId: 'aaaaaaaaaaa', title: 'Demo interview (вымышленный ролик)', channel: 'Demo Channel', startS: 125, endS: 181, speaker: 'hero', quote: 'I found out I was paid a fraction', showsAction: null, seenNote: null, file: { clipId: 1, state: 'ready', note: null, bytes: 8_400_000, durationS: 56, width: 1280, height: 720, style: null, cleanWidth: 1280, cleanHeight: 720 } }, xCheck: { state: 'clear', checkedAt: demoAgo(0.4), posts: [{ url: 'https://x.com/demo_filmfacts/status/1990000000000000101', authorHandle: 'demo_filmfacts', text: 'Mirela Stroud on her new role and why she almost said no.', postedAt: demoAgo(90), views: 48_000, sameStory: false }] }, postText: 'She did the reshoots for less than 1% of what her co-star got.\n\nMirela Stroud found out from a newspaper. Then she said it on camera.', postedAt: null, ...demoNoWork, remarks: [{ phrase: 'from a newspaper', kind: 'unsure', note: 'В источниках сказано «от агента», а не из газеты.' }], figures: { youtubeMax: 4_100_000, xBest21d: 108_000, wikiPerDay: 848 }, monthPosts: [{ url: 'https://x.com/demo_setleaks/status/1990000000000000104', author: 'demo_setleaks', views: 864_000 }] },
+    { id: 2, name: 'Tobias Renner', story: 'В 2011 году ушёл из сериала после отказа уравнять гонорар с коллегами.', yearPublic: 2011, counterpart: 'телеканал', round: 2, period: '2010–2014', status: 'accepted', rejectReason: null, fame: 61, descriptor: 'Британский актёр', birthYear: 1972, imageUrl: null, hasWiki: true, nichePosts: 2, sources: [{ url: 'https://example.com/renner-exit', title: 'Why Renner left' }, { url: 'https://example.net/renner-salary', title: 'Salary dispute' }], clipState: 'none', clipWaiting: false, clipNote: 'Подходящего ролика не нашлось.', clip: null, xCheck: { state: 'found', checkedAt: demoAgo(1.5), posts: [{ url: 'https://x.com/demo_setleaks/status/1990000000000000102', authorHandle: 'demo_setleaks', text: 'Tobias Renner walked away from the show when they refused to match his pay.', postedAt: demoAgo(52), views: 1_240_000, sameStory: true }, { url: 'https://x.com/demo_tvnotes/status/1990000000000000103', authorHandle: 'demo_tvnotes', text: 'Why Tobias Renner really left: the salary dispute, explained.', postedAt: demoAgo(30), views: 310_000, sameStory: true }] }, postText: 'He asked for the same pay as everyone else on set.\n\nThe network said no. Tobias Renner left the show.', postedAt: null, ...demoNoWork },
+    { id: 3, name: 'Ilse Varga', story: 'В 1997 году судилась со студией из-за невыплаченных процентов.', yearPublic: 1997, counterpart: 'студия', round: 1, period: '2000–2004', status: 'rejected', rejectReason: 'before_min_year', fame: 58, descriptor: 'Актриса', birthYear: 1960, imageUrl: null, hasWiki: true, nichePosts: 0, sources: [{ url: 'https://example.com/varga', title: null }, { url: 'https://example.org/varga-suit', title: null }], clipState: 'pending', clipWaiting: false, clipNote: null, clip: null, xCheck: demoNoCheck, postText: null, postedAt: null, ...demoNoWork },
+    { id: 4, name: 'Dana Kole', story: 'Рассказала о разнице в гонорарах в подкасте.', yearPublic: 2022, counterpart: null, round: 2, period: '2020–2023', status: 'rejected', rejectReason: 'low_fame', fame: 12, descriptor: null, birthYear: null, imageUrl: null, hasWiki: false, nichePosts: 0, sources: [{ url: 'https://example.com/kole', title: null }, { url: 'https://example.org/kole-podcast', title: null }], clipState: 'pending', clipWaiting: false, clipNote: null, clip: null, xCheck: demoNoCheck, postText: null, postedAt: null, ...demoNoWork },
   ],
 };
 
@@ -207,6 +219,92 @@ export async function fetchThread(id: number): Promise<ThreadDetail> {
   const res = await fetch(`/api/threads/${id}`);
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as ThreadDetail;
+}
+
+/* ---------- ready posts of all threads ---------- */
+
+export async function fetchPosts(): Promise<PostDraft[]> {
+  if (isDemo) {
+    return demoThread.candidates
+      .filter((c) => c.status === 'accepted')
+      .map((c) => ({ threadId: demoThread.id, plot: demoThread.plot?.plot ?? null, createdAt: demoAgo(3), hidden: false, hero: structuredClone(c) }));
+  }
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/posts`);
+  if (!res.ok) throw new Error(await readError(res));
+  return ((await res.json()) as { posts: PostDraft[] }).posts;
+}
+
+/** Returns null on success or the server's message. */
+export async function setPosted(candidateId: number, posted: boolean): Promise<string | null> {
+  if (!isDemo) return act(`/api/candidates/${candidateId}/posted`, { posted });
+  const hero = demoThread.candidates.find((c) => c.id === candidateId);
+  if (!hero) return 'Пост не найден.';
+  hero.postedAt = posted ? new Date().toISOString() : null;
+  return null;
+}
+
+/* ---------- writing one post ---------- */
+
+const DEMO_REFUSAL = 'В демо-режиме это не работает: нет сервера и ИИ.';
+let demoStyle: StyleSettings = { style: 'C', long: true, ownStyle: '' };
+
+/** Each returns null on success or the server's message. */
+const ask = async (path: string, body: unknown = {}): Promise<string | null> => (isDemo ? DEMO_REFUSAL : act(path, body));
+
+export const takeHero = (candidateId: number) => ask(`/api/candidates/${candidateId}/take`);
+export const askClip = (candidateId: number) => ask(`/api/candidates/${candidateId}/clip`);
+export const askCheck = (candidateId: number) => ask(`/api/candidates/${candidateId}/check`);
+export const askWrite = (candidateId: number) => ask(`/api/candidates/${candidateId}/write`);
+export const askEdit = (candidateId: number, instruction: string) => ask(`/api/candidates/${candidateId}/edit`, { instruction });
+export const saveText = (candidateId: number, text: string) => ask(`/api/candidates/${candidateId}/text`, { text });
+export const undoText = (candidateId: number) => ask(`/api/candidates/${candidateId}/undo`);
+export const cancelJob = (candidateId: number) => ask(`/api/candidates/${candidateId}/cancel`);
+export const askTrim = (clipId: number, startS: number, endS: number) => ask(`/api/clips/${clipId}/trim`, { startS, endS });
+
+export const askStyle = (clipId: number, style: ClipStyle) => ask(`/api/clips/${clipId}/style`, style);
+
+/** One frame of the clip as it will look with these settings. */
+export const previewUrl = (clipId: number, style: ClipStyle, atS: number, logo: string | null) =>
+  `/api/clips/${clipId}/preview?${new URLSearchParams({ at: atS.toFixed(1), style: JSON.stringify(style), logo: logo ?? '' })}`;
+
+/** The look the last clip was given, and the name of the logo file: it changes with the picture. */
+export async function fetchClipStyle(): Promise<{ style: ClipStyle; logo: string | null }> {
+  if (isDemo) return { style: PLAIN_STYLE, logo: null };
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/clip-style`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as { style: ClipStyle; logo: string | null };
+}
+
+export const logoUrl = (logo: string) => `/api/niches/${encodeURIComponent(nicheSlug)}/logo?v=${encodeURIComponent(logo)}`;
+
+export async function uploadLogo(file: File): Promise<string | null> {
+  if (isDemo) return DEMO_REFUSAL;
+  // The server looks at the bytes; the type only says "a picture is coming".
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/logo`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+  return res.ok ? null : readError(res);
+}
+
+export async function fetchFacts(candidateId: number): Promise<Dossier> {
+  const res = await fetch(`/api/candidates/${candidateId}/facts`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as Dossier;
+}
+
+export async function fetchStyle(): Promise<StyleSettings> {
+  if (isDemo) return demoStyle;
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/style`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StyleSettings;
+}
+
+export async function saveStyle(style: StyleSettings): Promise<string | null> {
+  if (!isDemo) return act(`/api/niches/${encodeURIComponent(nicheSlug)}/style`, style);
+  demoStyle = style;
+  return null;
+}
+
+export async function setHidden(candidateId: number, hidden: boolean): Promise<string | null> {
+  return isDemo ? DEMO_REFUSAL : act(`/api/candidates/${candidateId}/hidden`, { hidden });
 }
 
 /* ---------- analytics ---------- */

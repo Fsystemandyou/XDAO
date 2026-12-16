@@ -102,3 +102,12 @@ export function startupProblem(host: string, password: string): string | null {
   if (password.length < MIN_PASSWORD_LENGTH) return `PANEL_PASSWORD короче ${MIN_PASSWORD_LENGTH} знаков. Для панели, открытой наружу, нужен пароль длиннее.`;
   return null;
 }
+
+/** Open without a session: signing in itself and the question "am I signed in". */
+const OPEN_ROUTES = new Set(['/api/login', '/api/session']);
+
+/**
+ * Does this request need a session? Decided by the route that was found, not by the spelling of the
+ * address: "/%61pi/..." leads to the same route as "/api/..." but does not look like it.
+ */
+export const needsSession = (route: string | undefined): boolean => route !== undefined && route.startsWith('/api/') && !OPEN_ROUTES.has(route);

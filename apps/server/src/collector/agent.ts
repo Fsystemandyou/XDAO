@@ -1,6 +1,6 @@
 /**
  * Collector agents: one browser profile per account, each taking tasks from the queue.
- *   npm run agent                 - all accounts with status "active"
+ *   npm run agent                 - all accounts with status "active", also those put to work later
  *   npm run agent -- handle1 ...  - only the named accounts
  *
  * An agent reads pages the way a signed-in person would see them and stops the
@@ -20,6 +20,7 @@ import { logToFile } from '../logfile';
 import { migrate } from '../migrate';
 import { parseChannel, profileDirFor } from './browser';
 import { readPosts, sessionState, SELECTORS, type SessionState } from './extract';
+import { SearchClosed, trustedSearch } from './search';
 
 logToFile(config.logsDir, 'agent');
 
@@ -28,6 +29,9 @@ const SCROLL_PAUSE_MS = 1_500;
 /** Pause between two post pages opened in a row to read their views. */
 const POST_PAGE_PAUSE_MS = 5_000;
 const NAV_TIMEOUT_MS = 30_000;
+const HOME = 'https://x.com/home';
+/** X tells about a suspension only on the home page, so a working agent looks there this often. */
+const HOME_EVERY_MS = 30 * 60_000;
 
 let stopping = false;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -42,21 +46,24 @@ interface Account {
   handle: string;
 }
 
+type StopReason = Exclude<SessionState, 'ok'> | 'search_closed';
+
 /** Raised when the page shows that the account can no longer work. */
 class SessionStopped extends Error {
-  constructor(readonly state: Exclude<SessionState, 'ok'>) {
+  constructor(readonly state: StopReason) {
     super(`session ${state}`);
   }
 }
 
-const STOP_NOTES: Record<Exclude<SessionState, 'ok'>, { status: AccountStatus; note: string }> = {
+const STOP_NOTES: Record<StopReason, { status: AccountStatus; note: string }> = {
   logged_out: { status: 'logged_out', note: 'X просит войти в аккаунт.' },
   limited: { status: 'limited', note: 'X показал проверку или ограничил аккаунт.' },
-  suspended: { status: 'limited', note: 'X заблокировал этот аккаунт (suspended). Сбор с него не ведётся; подключите другой аккаунт.' },
+  suspended: { status: 'suspended', note: 'На главной странице X написано: «Your account is suspended».' },
+  search_closed: { status: 'limited', note: 'X не показывает этому аккаунту результаты поиска, даже по самым частым словам. Похоже на ограничение: проверьте поиск в X вручную.' },
   unknown: { status: 'limited', note: 'Страница X не распознана: это не лента и не форма входа. Проверьте аккаунт вручную.' },
 };
 
-async function markStopped(account: Account, state: Exclude<SessionState, 'ok'>): Promise<void> {
+async function markStopped(account: Account, state: StopReason): Promise<void> {
   const { status, note } = STOP_NOTES[state];
   await pool.query(
     `update accounts set status = $2, note = $3, status_changed_at = now() where id = $1 and status = 'active'`,
@@ -75,6 +82,15 @@ async function open(page: Page, url: string): Promise<void> {
   if (state !== 'ok') throw new SessionStopped(state);
 }
 
+/** Looks at the home page, the only place where X says that the account is suspended. */
+async function checkHome(page: Page): Promise<void> {
+  await open(page, HOME);
+  // The notice comes together with the feed, a little after the page itself.
+  await page.locator(SELECTORS.post).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
+  const state = await sessionState(page);
+  if (state !== 'ok') throw new SessionStopped(state);
+}
+
 /** Opens a page of posts (a source or a search) and reads them while scrolling a fixed number of screens. */
 async function readSource(page: Page, url: string, screens = config.agentScrollScreens): Promise<RawPost[]> {
   await open(page, url);
@@ -82,12 +98,14 @@ async function readSource(page: Page, url: string, screens = config.agentScrollS
   await page.locator(SELECTORS.post).first().waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
 
   const seen = new Map<string, RawPost>();
+  // The latest reading wins, but a picture that has scrolled out of view is not forgotten.
+  const remember = (post: RawPost) => seen.set(post.id, { ...post, media: post.media ?? seen.get(post.id)?.media ?? null });
   for (let screen = 0; screen < screens && !stopping; screen++) {
-    for (const post of await readPosts(page)) seen.set(post.id, post);
+    for (const post of await readPosts(page)) remember(post);
     await page.mouse.wheel(0, 2400);
     await sleep(SCROLL_PAUSE_MS);
   }
-  for (const post of await readPosts(page)) seen.set(post.id, post);
+  for (const post of await readPosts(page)) remember(post);
   return [...seen.values()];
 }
 
@@ -118,7 +136,18 @@ async function runTask(page: Page, task: ClaimedTask): Promise<RawPost[]> {
   if (task.kind === 'search') {
     if (!task.search) throw new Error('Герой задания удалён.');
     // The same search a person would type into X; the result page is read like any other.
-    return readSource(page, xSearchUrl(task.search.query), config.agentSearchScreens);
+    let first = true;
+    const search = async (query: string) => {
+      if (!first) await pause(config.agentTaskPauseSeconds * 1000);
+      first = false;
+      return readSource(page, xSearchUrl(query), config.agentSearchScreens);
+    };
+    return trustedSearch(search, task.search.query).catch(async (err: unknown) => {
+      if (!(err instanceof SearchClosed) || stopping) throw err;
+      // A closed search is often the first sign of a suspension.
+      await checkHome(page);
+      throw new SessionStopped('search_closed');
+    });
   }
   return remeasure(page, task.postIds);
 }
@@ -138,7 +167,8 @@ async function runAgent(account: Account): Promise<void> {
   const page = context.pages()[0] ?? (await context.newPage());
 
   try {
-    await open(page, 'https://x.com/home');
+    await checkHome(page);
+    let homeAt = Date.now();
     log('сессия в порядке, беру задания');
 
     while (!stopping) {
@@ -146,6 +176,10 @@ async function runAgent(account: Account): Promise<void> {
       if ((await currentStatus(account.id)) !== 'active') {
         log('аккаунт больше не активен, останавливаюсь');
         break;
+      }
+      if (Date.now() - homeAt > HOME_EVERY_MS) {
+        await checkHome(page);
+        homeAt = Date.now();
       }
 
       const task = await claimTask(account.id, account.nicheId);
@@ -202,21 +236,30 @@ async function runAgent(account: Account): Promise<void> {
   }
 }
 
-async function main(): Promise<void> {
-  await migrate();
-  const only = process.argv.slice(2).map((h) => h.replace(/^@/, '').toLowerCase());
+/** How often the program looks whether an account was put to work in the panel. */
+const ACCOUNTS_PAUSE_MS = 15_000;
+/** A browser that closed by itself is opened again after a minute, then after two, and so on up to half an hour. */
+const REOPEN_MS = 60_000;
+const REOPEN_LONGEST_MS = 30 * 60_000;
+/** An agent that worked this long before its browser closed starts the count anew. */
+const WORKED_MS = 10 * 60_000;
 
+async function activeAccounts(only: string[]): Promise<Account[]> {
   const { rows } = await pool.query<{ id: number; niche_id: number | null; handle: string }>(
     `select id, niche_id, handle from accounts where status = 'active' order by handle`,
   );
-  const accounts: Account[] = rows
+  return rows
     .filter((r) => r.niche_id !== null && (only.length === 0 || only.includes(r.handle.toLowerCase())))
     .map((r) => ({ id: r.id, nicheId: r.niche_id!, handle: r.handle }));
+}
 
-  if (accounts.length === 0) {
-    console.log('Нет активных аккаунтов. Добавьте аккаунт в панели и войдите: npm run agent:login -- <имя>');
-    return;
-  }
+/**
+ * Runs an agent for every active account and waits for more. An account X has stopped is no longer
+ * active, so nothing here opens it again: that is up to the operator and the button in the panel.
+ */
+async function main(): Promise<void> {
+  await migrate();
+  const only = process.argv.slice(2).map((h) => h.replace(/^@/, '').toLowerCase());
 
   const stop = () => {
     stopping = true;
@@ -224,8 +267,38 @@ async function main(): Promise<void> {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
-  console.log(`Запускаю агентов: ${accounts.map((a) => '@' + a.handle).join(', ')}`);
-  await Promise.all(accounts.map(runAgent));
+  const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`);
+  const running = new Map<number, Promise<void>>();
+  const falls = new Map<number, { times: number; notBefore: number }>();
+  let idleSaid = false;
+  while (!stopping) {
+    try {
+      for (const account of await activeAccounts(only)) {
+        if (running.has(account.id) || Date.now() < (falls.get(account.id)?.notBefore ?? 0)) continue;
+        idleSaid = false;
+        say(`запускаю агента @${account.handle}`);
+        const started = Date.now();
+        const work = runAgent(account)
+          .catch((err: unknown) => say(`[@${account.handle}] ${err instanceof Error ? err.message : String(err)}`))
+          .then(async () => {
+            // Stopped by X or by the operator: not a fall, and "Возобновить" works at once.
+            if ((await currentStatus(account.id).catch(() => 'active')) !== 'active') return void falls.delete(account.id);
+            const times = Date.now() - started > WORKED_MS ? 1 : (falls.get(account.id)?.times ?? 0) + 1;
+            falls.set(account.id, { times, notBefore: Date.now() + Math.min(REOPEN_LONGEST_MS, REOPEN_MS * 2 ** (times - 1)) });
+          })
+          .finally(() => running.delete(account.id));
+        running.set(account.id, work);
+      }
+      if (running.size === 0 && falls.size === 0 && !idleSaid) {
+        say('активных аккаунтов нет, жду: войти — npm run agent:login -- <имя>, вернуть остановленный — «Возобновить» в панели');
+        idleSaid = true;
+      }
+    } catch (err) {
+      say(`не прочитал список аккаунтов: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await pause(ACCOUNTS_PAUSE_MS);
+  }
+  await Promise.all(running.values());
 }
 
 main()

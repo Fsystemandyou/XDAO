@@ -1,0 +1,96 @@
+import type { RawPost } from './collect';
+import { parsePostUrl, postTimeFromId } from './postUrl';
+
+/**
+ * Posts an outside collector drops into the inbox folder, as a JSON file. The panel reads the
+ * public post data and runs its usual pipeline on it; it never collects anything itself.
+ *
+ * The file is either an array of posts or an object with a "posts" array. Per post:
+ *   url        required — the link to the post; author and time of posting are read from it
+ *   text       required — the full, uncut text
+ *   views      required — a number; without it a post cannot become a залёт
+ *   views_at   required — when the views were measured (ISO time); the tempo is read from it
+ *   likes, reposts, replies   optional numbers
+ *   media_url  optional — a link to its picture or a still of its video
+ */
+export interface InboxParse {
+  posts: RawPost[];
+  /** One line per skipped item, saying which and why. */
+  errors: string[];
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const n = Number(value.replace(/[\s,]/g, ''));
+    return value.trim() !== '' && Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function pick(item: Record<string, unknown>, ...names: string[]): unknown {
+  for (const name of names) if (item[name] !== undefined && item[name] !== null) return item[name];
+  return undefined;
+}
+
+function parseOne(item: unknown, index: number): { post?: RawPost; error?: string } {
+  const where = `пост ${index + 1}`;
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) return { error: `${where}: не объект` };
+  const obj = item as Record<string, unknown>;
+
+  const rawUrl = pick(obj, 'url', 'link');
+  const parsed = typeof rawUrl === 'string' ? parsePostUrl(rawUrl) : null;
+  if (!parsed) return { error: `${where}: нет или не разобрана ссылка на пост (url)` };
+
+  const text = pick(obj, 'text', 'full_text', 'fullText');
+  if (typeof text !== 'string' || text.trim() === '') return { error: `${where} (${parsed.url}): пустой текст (text)` };
+
+  const views = asNumber(pick(obj, 'views', 'view_count', 'viewCount'));
+  if (views === null) return { error: `${where} (${parsed.url}): нет числа просмотров (views)` };
+
+  const rawMeasured = pick(obj, 'views_at', 'viewsAt', 'measured_at', 'measuredAt');
+  const measuredMs = typeof rawMeasured === 'string' || typeof rawMeasured === 'number' ? Date.parse(String(rawMeasured)) : NaN;
+  if (Number.isNaN(measuredMs)) return { error: `${where} (${parsed.url}): нет или не разобрано время замера просмотров (views_at)` };
+
+  const postedMs = postTimeFromId(parsed.postId);
+  if (postedMs === null) return { error: `${where} (${parsed.url}): из ссылки не читается время публикации` };
+
+  const mediaUrl = pick(obj, 'media_url', 'mediaUrl', 'image', 'media');
+  const media =
+    typeof mediaUrl === 'string' && /^https?:\/\//.test(mediaUrl) ? ({ kind: 'image', url: mediaUrl } as const) : null;
+
+  return {
+    post: {
+      id: parsed.postId,
+      authorHandle: parsed.handle,
+      url: parsed.url,
+      text,
+      postedAt: new Date(postedMs).toISOString(),
+      views,
+      likes: asNumber(pick(obj, 'likes', 'like_count')),
+      reposts: asNumber(pick(obj, 'reposts', 'retweets', 'repost_count')),
+      replies: asNumber(pick(obj, 'replies', 'reply_count')),
+      measuredAt: new Date(measuredMs).toISOString(),
+      media,
+    },
+  };
+}
+
+/** Turns the parsed JSON of one inbox file into posts and a list of what was skipped. */
+export function parseInboxFile(raw: unknown): InboxParse {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'object' && raw !== null && Array.isArray((raw as { posts?: unknown }).posts)
+      ? (raw as { posts: unknown[] }).posts
+      : null;
+  if (!list) return { posts: [], errors: ['файл должен быть списком постов или объектом с полем "posts"'] };
+
+  const posts: RawPost[] = [];
+  const errors: string[] = [];
+  list.forEach((item, i) => {
+    const { post, error } = parseOne(item, i);
+    if (post) posts.push(post);
+    if (error) errors.push(error);
+  });
+  return { posts, errors };
+}

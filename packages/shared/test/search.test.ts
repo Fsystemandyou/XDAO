@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { afterRound, buildSearchPrompt, mergeCandidates, parseCandidates, type FoundCandidate, type PlotAnalysis } from '../src/index';
+import { afterRound, buildSearchPrompt, mergeCandidates, parseCandidates, type FoundCandidate, type PlotLevel } from '../src/index';
 
 const NOW = new Date('2026-12-11T00:00:00Z');
-const plot: PlotAnalysis = {
+const plot: PlotLevel = {
   plot: 'звезде недоплатили',
-  shockType: 'несправедливость и деньги',
-  antagonist: 'студия',
-  heroRole: 'актриса',
   searchTemplate: 'Famous actors who were paid far less than a co-star.',
   mustHave: ['названа сумма или факт недоплаты'],
+  examples: ['Tamsin Roe', 'Orrin Vale'],
 };
 const period = { from: 2010, to: 2014, label: '2010–2014' };
 
@@ -20,6 +18,22 @@ describe('search prompt', () => {
     assert.ok(prompt.includes('Do not return these people: Sable Quint; Orrin Vale'));
     assert.ok(prompt.includes('- названа сумма или факт недоплаты'));
     assert.ok(prompt.includes('up to 6 real'));
+  });
+
+  it('passes on the names that came to mind as unchecked leads, without those already found', () => {
+    const prompt = buildSearchPrompt({ plot, period, mode: 'similar_plot', heroName: null, exclude: ['Orrin Vale'], max: 6 });
+    assert.ok(prompt.includes('were not checked: Tamsin Roe.'));
+    assert.ok(!buildSearchPrompt({ plot, period, mode: 'same_hero', heroName: 'Sable Quint', exclude: [], max: 6 }).includes('came to mind'));
+    assert.ok(!buildSearchPrompt({ plot: { ...plot, examples: [] }, period, mode: 'similar_plot', heroName: null, exclude: [], max: 6 }).includes('came to mind'));
+  });
+
+  it('says beforehand whom the filter will drop: the little known and the recent ones', () => {
+    const req = { plot, period, heroName: 'Sable Quint', exclude: [], recent: ['Nell Arden'], max: 6 };
+    const prompt = buildSearchPrompt({ ...req, mode: 'similar_plot' });
+    assert.ok(prompt.includes('no use either: Nell Arden') && prompt.includes('Wikipedia article of their own'));
+    // Other stories of one hero: the hero is given, whoever it is.
+    const same = buildSearchPrompt({ ...req, mode: 'same_hero' });
+    assert.ok(!same.includes('Nell Arden') && !same.includes('Wikipedia article'));
   });
 
   it('switches to other stories of the same hero', () => {

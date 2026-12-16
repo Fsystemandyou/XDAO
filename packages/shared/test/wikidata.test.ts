@@ -50,6 +50,32 @@ describe('choosing the entity', () => {
     assert.equal(pickHeroEntity([film, namesake], 'Sable Quint'), null);
     assert.equal(pickHeroEntity([], 'Sable Quint'), null);
   });
+
+  it('of several namesakes takes the best known one, and never one without an article', () => {
+    const clerk: WikidataEntity = { ...actress, id: 'Q900005', sitelinks: { dewiki: { title: 'x' } } };
+    const ancestor: WikidataEntity = { ...actress, id: 'Q900006', sitelinks: { commonswiki: { title: 'x' } } };
+    assert.equal(pickHeroEntity([ancestor, clerk, actress], 'Sable Quint')?.id, 'Q900001');
+    assert.equal(pickHeroEntity([ancestor], 'Sable Quint'), null);
+  });
+
+  it('does not take a namesake from another century', () => {
+    const when = (year: number) => [{ mainsnak: { datavalue: { value: { time: `+${year}-01-01T00:00:00Z` } } } }];
+    const old: WikidataEntity = { ...actress, id: 'Q900009', claims: { ...actress.claims, P569: when(1840), P570: when(1922) } };
+    assert.equal(pickHeroEntity([old, actress], 'Sable Quint', 2003)?.id, 'Q900001');
+    assert.equal(pickHeroEntity([old], 'Sable Quint', 2003), null);
+    assert.equal(pickHeroEntity([old], 'Sable Quint'), null);
+    // Not born yet when the story came out.
+    assert.equal(pickHeroEntity([actress], 'Sable Quint', 1985), null);
+    // A story that came out some years after the death is about this person.
+    const late: WikidataEntity = { ...actress, claims: { ...actress.claims, P570: when(2010) } };
+    assert.equal(pickHeroEntity([late], 'Sable Quint', 2012)?.id, 'Q900001');
+    assert.equal(pickHeroEntity([late], 'Sable Quint', 2020), null);
+    // Without a year: a star of the past is taken, an unknown person of the past is not.
+    const sitelinks = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${String.fromCharCode(97 + (i % 26))}${i > 25 ? "x" : "y"}wiki`, { title: 'x' }]));
+    const past = { ...actress.claims, P569: when(1908), P570: when(1989) };
+    assert.equal(pickHeroEntity([{ ...actress, claims: past }], 'Sable Quint'), null);
+    assert.equal(pickHeroEntity([{ ...actress, claims: past, sitelinks }], 'Sable Quint')?.id, 'Q900001');
+  });
 });
 
 describe('heroFacts', () => {
@@ -61,7 +87,7 @@ describe('heroFacts', () => {
       sitelinks: 3,
       hasWiki: true,
       enwikiTitle: 'Sable Quint',
-      descriptionRu: 'американская актриса',
+      description: 'американская актриса',
     });
   });
 
@@ -73,7 +99,7 @@ describe('heroFacts', () => {
       sitelinks: 0,
       hasWiki: false,
       enwikiTitle: null,
-      descriptionRu: null,
+      description: null,
     });
   });
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildPlotPrompt, parsePlot, plotJsonSchema, searchPeriods } from '../src/index';
+import { buildPlotPrompt, parsePlot, plotForRound, plotJsonSchema, searchPeriods } from '../src/index';
 
 describe('plot prompt', () => {
   it('carries the post, its author and the hero, and keeps post text inside one block', () => {
@@ -14,6 +14,10 @@ describe('plot prompt', () => {
     assert.equal(prompt.match(/<\/post>/g)?.length, 1);
   });
 
+  it('asks for the pattern of the post itself, not for a wider one', () => {
+    assert.ok(buildPlotPrompt({ author: 'a', heroName: null, text: 't' }).includes('Keep the pattern as specific as the post itself'));
+  });
+
   it('omits the hero when there is none', () => {
     assert.ok(buildPlotPrompt({ author: 'a', heroName: null, text: 't' }).includes('<post author="@a">'));
   });
@@ -21,6 +25,37 @@ describe('plot prompt', () => {
   it('requires every field in the schema', () => {
     const schema = plotJsonSchema() as { required: string[]; properties: Record<string, unknown> };
     assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort());
+  });
+});
+
+describe('plotForRound', () => {
+  const level = (plot: string, examples: number) => ({ plot, searchTemplate: `${plot} template`, mustHave: ['a', 'b'], examples: Array.from({ length: examples }, (_, i) => `Person ${i}`) });
+  const plot = (...counts: number[]) => {
+    const levels = counts.map((n, i) => level(['exact', 'wider', 'widest'][i]!, n));
+    return { plot: 'exact', shockType: null, antagonist: null, heroRole: null, searchTemplate: 'exact template', mustHave: ['a', 'b'], levels };
+  };
+
+  it('searches by the next wider pattern after every round that found next to nobody', () => {
+    assert.deepEqual([[], [0], [0, 1]].map((found) => plotForRound(plot(5, 5, 5), found).plot), ['exact', 'wider', 'widest']);
+    assert.equal(plotForRound(plot(5, 5, 5), [0]).searchTemplate, 'wider template');
+  });
+
+  it('stays with the pattern that works', () => {
+    assert.equal(plotForRound(plot(5, 5, 5), [4]).plot, 'exact');
+    assert.equal(plotForRound(plot(5, 5, 5), [0, 3]).plot, 'wider');
+  });
+
+  it('does not spend a round on a pattern nobody is remembered for', () => {
+    assert.equal(plotForRound(plot(0, 4, 8), []).plot, 'wider');
+    assert.equal(plotForRound(plot(1, 2, 8), []).plot, 'widest');
+    assert.equal(plotForRound(plot(0, 0, 0), []).plot, 'exact');
+  });
+
+  it('drops the last checks when nothing wider is left', () => {
+    assert.deepEqual(plotForRound(plot(0, 0, 8), [0]).mustHave, ['a']);
+    const old = { ...plot(), mustHave: ['a', 'b', 'c'] };
+    assert.deepEqual([[], [0], [0, 0], [0, 0, 0]].map((found) => plotForRound(old, found).mustHave.length), [3, 2, 1, 1]);
+    assert.equal(plotForRound(old, [0]).searchTemplate, 'exact template');
   });
 });
 
@@ -32,6 +67,8 @@ describe('parsePlot', () => {
     hero_role: 'актриса',
     search_template: 'Famous actors who were paid far less than a co-star and spoke about it publicly.',
     must_have: ['названа сумма или факт недоплаты', '', 'герой сам об этом говорил', 5],
+    examples: ['Sable Quint', null],
+    wider: [{ plot: 'звезду обманули с деньгами', search_template: 'Famous people cheated out of money.', must_have: ['обман'], examples: [] }, { plot: '', search_template: 'x' }, 'junk'],
   };
 
   it('reads a well-formed answer, tidies text and drops bad checks', () => {
@@ -42,6 +79,10 @@ describe('parsePlot', () => {
       heroRole: 'актриса',
       searchTemplate: good.search_template,
       mustHave: ['названа сумма или факт недоплаты', 'герой сам об этом говорил'],
+      levels: [
+        { plot: 'звезде недоплатили', searchTemplate: good.search_template, mustHave: ['названа сумма или факт недоплаты', 'герой сам об этом говорил'], examples: ['Sable Quint'] },
+        { plot: 'звезду обманули с деньгами', searchTemplate: 'Famous people cheated out of money.', mustHave: ['обман'], examples: [] },
+      ],
     });
   });
 

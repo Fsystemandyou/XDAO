@@ -1,4 +1,5 @@
 import { tempoPerHour } from './tempo';
+import type { PostMedia } from './collect';
 import type { CardStory, CategoryCount, CategoryInfo, FeedCard, HeroInfo, Snapshot } from './types';
 
 /** A post as stored, before view measurements are attached. */
@@ -7,7 +8,9 @@ export interface FeedRow {
   url: string;
   author: string;
   text: string;
+  retelling: string | null;
   postedAt: string;
+  media: PostMedia | null;
   involvesMinor: boolean;
   /** False until a model has labelled the post (hero, category, minor flag). */
   labeled: boolean;
@@ -19,7 +22,7 @@ export interface FeedRow {
   story: CardStory | null;
 }
 
-export const MINOR_BLOCK_REASON = 'В посте несовершеннолетний. Нить по такому посту не запускается.';
+export const MINOR_BLOCK_REASON = 'История затрагивает права или безопасность несовершеннолетнего. Нить по такому посту не запускается.';
 export const UNLABELED_BLOCK_REASON = 'Пост ещё не размечен. Нить можно запустить после разметки.';
 
 /** Why a thread may not start from this post, or null if it may. Unlabelled posts are blocked: the minor check has not run yet. */
@@ -42,7 +45,9 @@ export function buildCard(row: FeedRow, snapshots: Snapshot[]): FeedCard | null 
     url: row.url,
     author: row.author,
     text: row.text,
+    retelling: row.retelling,
     postedAt: row.postedAt,
+    media: row.media,
     views: last.views,
     tempoPerHour: tempoPerHour(sorted),
     spark: sorted.slice(-SPARK_POINTS).map((s) => s.views),

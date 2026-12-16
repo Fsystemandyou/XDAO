@@ -1,7 +1,10 @@
-import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, embedUrl, initials, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, embedUrl, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
 import { isDemo } from './api';
-import { useCallback, useEffect, useState } from 'react';
+import { StyleClip } from './ClipStyler';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { fetchThread, fetchThreads } from './api';
+import { go } from './route';
+import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useRefresh, WriteBox } from './Writing';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -15,28 +18,55 @@ const STATUS: Record<ThreadSummary['status'], string> = {
 };
 const RUNNING = new Set<ThreadSummary['status']>(['queued', 'analyzing', 'searching', 'filtering', 'clipping']);
 
-function Hero({ c }: { c: ThreadCandidate }) {
+/** The size of the person in three numbers, and what the niche has already posted about them. */
+export function Figures({ c }: { c: ThreadCandidate }) {
+  const { youtubeMax, xBest21d, wikiPerDay } = c.figures;
   return (
-    <article className="card">
-      <header className="card-head">
-        {c.imageUrl ? (
-          <img className="avatar" src={c.imageUrl} alt="" loading="lazy" />
+    <div className="facts">
+      {youtubeMax !== null && (
+        <span className="fact" title="Самое просматриваемое видео, где герой назван в заголовке">
+          YouTube {compactNumber(youtubeMax)} <i>макс.</i>
+        </span>
+      )}
+      {xBest21d !== null && (
+        <span className="fact" title="Лучший пост о герое в X за 21 день из тех, что видели агенты">
+          X {compactNumber(xBest21d)} <i>21 д.</i>
+        </span>
+      )}
+      {wikiPerDay !== null && (
+        <span className="fact" title="Читателей статьи о герое в английской Википедии, в среднем за год">
+          Wiki {compactNumber(wikiPerDay)} <i>/день</i>
+        </span>
+      )}
+      {c.xCheck.state === 'found' && <span className="fact fact-alert">в X уже постили: {c.xCheck.posts.filter((p) => p.sameStory === true).length}</span>}
+      {c.xCheck.state === 'clear' && <span className="fact fact-ours">в X не нашли</span>}
+    </div>
+  );
+}
+
+function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChange: () => void; onOpenPost: () => void; onRead: () => void }) {
+  const month = c.monthPosts;
+  const ready = !isDemo && c.clip?.file.state === 'ready';
+  return (
+    <article className="card hero-card">
+      <div className="shot-box">
+        {ready ? (
+          <video className="hero-video" src={clipUrl(c)} controls preload="metadata" />
+        ) : c.imageUrl ? (
+          <img className="hero-video" src={c.imageUrl.replace('?width=160', '?width=640')} alt="" loading="lazy" />
         ) : (
-          <span className="avatar avatar-blank" aria-hidden="true">
-            {initials(c.name)}
-          </span>
+          <p className="post-video is-none">{c.clip ? 'файл клипа не готов' : clipState(c) || 'без клипа'}</p>
         )}
-        <div className="who">
-          <h2>{c.name}</h2>
-          {c.yearPublic !== null && <span className="tag tone-cool">{c.yearPublic}</span>}
-        </div>
-        {c.fame !== null && (
-          <div className="reach" title="Известность по шкале 0–100">
-            <strong>{c.fame}</strong>
-            <span>известность</span>
-          </div>
+        {month.length > 0 && (
+          <p className="month-posts">
+            за месяц в нише: {month.map((p) => `${p.views === null ? '?' : compactNumber(p.views)} @${p.author}`).join(' · ')}
+          </p>
         )}
-      </header>
+      </div>
+      <div className="who">
+        <h2>{c.name}</h2>
+        {c.yearPublic !== null && <span className="tag tone-cool">{c.yearPublic}</span>}
+      </div>
       {(c.descriptor || c.hasWiki || c.birthYear !== null) && (
         <p className="descriptor">
           {c.descriptor}
@@ -44,35 +74,134 @@ function Hero({ c }: { c: ThreadCandidate }) {
           {c.hasWiki && <span className="wiki">wiki</span>}
         </p>
       )}
-      <p className="post is-open">{c.story}</p>
-      <div className="facts">
-        {c.counterpart && <span className="fact">вторая сторона: {c.counterpart}</span>}
-        <span className={c.nichePosts > 0 ? 'fact' : 'fact fact-quiet'}>постили в нише: {c.nichePosts}</span>
-        <span className="fact fact-quiet">раунд {c.round}{c.period ? ` · ${c.period}` : ''}</span>
-      </div>
-      <ul className="sources">
-        {c.sources.map((s) => (
-          <li key={s.url}>
-            <a href={s.url} target="_blank" rel="noreferrer">
-              {s.title ?? new URL(s.url).hostname}
-            </a>
-          </li>
-        ))}
-      </ul>
-      <div className="card-part">
-        <span className="foot-label">Уже в X?</span>
-        <XCheck c={c} />
-      </div>
-      <div className="card-part">
-        <span className="foot-label">Клип</span>
-        <Clip c={c} />
-      </div>
-      <div className="card-part">
-        <span className="foot-label">Текст поста</span>
-        <PostText c={c} />
-      </div>
-      <Download c={c} />
+      <p className="post">{c.story}</p>
+      <button type="button" className="link-btn" onClick={onRead}>
+        Читать полностью
+      </button>
+      <Figures c={c} />
+      {c.clip && <ClipNote c={c} />}
+      <WriteBox c={c} onChange={onChange} onOpenPost={onOpenPost} />
     </article>
+  );
+}
+
+/** In one line: does the clip show the event or only tell about it. */
+function ClipNote({ c }: { c: ThreadCandidate }) {
+  const { showsAction } = c.clip!;
+  if (showsAction === null) return null;
+  return <p className="row-meta">{showsAction ? 'событие в кадре' : 'в клипе о событии только говорят'}</p>;
+}
+
+/** The player must not show the old file after the clip was cut anew, so the address changes with the file. */
+export const clipUrl = (c: ThreadCandidate) => `/api/clips/${c.clip!.file.clipId}/file?v=${c.clip!.startS}-${c.clip!.endS}-${c.clip!.file.bytes ?? 0}`;
+
+/** Everything about one hero: the post on the left, the clip and what it rests on at the right. Arrows go to the neighbours. */
+export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: ThreadCandidate; back: string; onBack: () => void; onChange: () => void; extra?: ReactNode; onStep?: (by: 1 | -1) => void }) {
+  useEffect(() => {
+    if (!onStep) return;
+    const key = (e: KeyboardEvent) => {
+      // Arrows inside a field or the player belong to it.
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video')) return;
+      if (e.key === 'ArrowRight') onStep(1);
+      if (e.key === 'ArrowLeft') onStep(-1);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onStep]);
+  return (
+    <section>
+      <div className="thread-head">
+        <button type="button" className="btn" onClick={onBack}>
+          {back}
+        </button>
+        {onStep && (
+          <>
+            <button type="button" className="btn" onClick={() => onStep(-1)} aria-label="Предыдущий герой">
+              ←
+            </button>
+            <button type="button" className="btn" onClick={() => onStep(1)} aria-label="Следующий герой">
+              →
+            </button>
+          </>
+        )}
+        {extra}
+      </div>
+      <h2 className="post-title">{c.name}</h2>
+      <div className="post-detail">
+        <div>
+          {c.postText ? (
+            <>
+              <PostEditor c={c} onChange={onChange} />
+              <div className="post-buttons">
+                <CopyButton text={c.postText} />
+                <Download c={c} />
+              </div>
+            </>
+          ) : (
+            <>
+              <StylePicker />
+              <WriteBox c={c} onChange={onChange} onOpenPost={() => undefined} />
+            </>
+          )}
+          {c.hasFacts && <Facts key={`${c.id}-${c.hasFacts}`} id={c.id} />}
+          <div className="card-part">
+            <span className="foot-label">История</span>
+            <p className="story-note story-full">{c.story}</p>
+            <ul className="sources">
+              {c.sources.map((s) => (
+                <li key={s.url}>
+                  <a href={s.url} target="_blank" rel="noreferrer">
+                    {s.title ?? new URL(s.url).hostname}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div>
+          <Clip c={c} onChange={onChange} />
+          <Figures c={c} />
+          <div className="facts">
+            {c.counterpart && <span className="fact">вторая сторона: {c.counterpart}</span>}
+            {c.fame !== null && <span className="fact fact-quiet">известность {c.fame} из 100</span>}
+            <span className="fact fact-quiet">
+              раунд {c.round}
+              {c.period ? ` · ${c.period}` : ''}
+            </span>
+          </div>
+          {c.monthPosts.length > 0 && (
+            <div className="card-part">
+              <span className="foot-label">Ниша за месяц писала о герое: {c.nichePosts}</span>
+              <ul className="sources">
+                {c.monthPosts.map((p) => (
+                  <li key={p.url}>
+                    <a href={p.url} target="_blank" rel="noreferrer">
+                      @{p.author} · {p.views === null ? 'просмотры неизвестны' : compactNumber(p.views)}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="card-part">
+            <span className="foot-label">Уже в X?</span>
+            <XCheck c={c} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function CopyButton({ text }: { text: string }) {
+  const { copied, copy } = useCopy();
+  return (
+    <>
+      <button type="button" className="btn btn-solid" onClick={() => copy(text)}>
+        {copied === 'yes' ? 'Скопировано' : 'Копировать пост'}
+      </button>
+      {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Выделите текст и скопируйте вручную.</p>}
+    </>
   );
 }
 
@@ -83,13 +212,19 @@ const CLIP_STATE: Record<ThreadCandidate['clipState'], string> = {
   error: 'Клип проверить не удалось.',
 };
 
-function Clip({ c }: { c: ThreadCandidate }) {
+const clipState = (c: ThreadCandidate) => (c.clipWaiting ? 'Клип ищется.' : CLIP_STATE[c.clipState]);
+
+export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void }) {
+  const player = useRef<HTMLVideoElement>(null);
   if (!c.clip) {
     return (
-      <p className="story-note">
-        {CLIP_STATE[c.clipState]}
-        {c.clipState === 'error' && c.clipNote ? ` ${c.clipNote}` : ''}
-      </p>
+      <div className="clip">
+        <p className="story-note">
+          {clipState(c)}
+          {c.clipState === 'error' && c.clipNote ? ` ${c.clipNote}` : ''}
+        </p>
+        <FindClip c={c} onChange={onChange} />
+      </div>
     );
   }
   const { clip } = c;
@@ -97,7 +232,7 @@ function Clip({ c }: { c: ThreadCandidate }) {
     <div className="clip">
       {/* The demo clip is invented, so there is nothing to play. */}
       {!isDemo && clip.file.state === 'ready' && (
-        <video src={`/api/clips/${clip.file.clipId}/file`} controls preload="metadata" />
+        <video ref={player} src={clipUrl(c)} controls preload="metadata" />
       )}
       {!isDemo && clip.file.state !== 'ready' && (
         <iframe
@@ -115,9 +250,17 @@ function Clip({ c }: { c: ThreadCandidate }) {
         {clip.channel && ` · ${clip.channel}`}
       </p>
       <p className="row-meta">
-        {clock(clip.startS)}–{clock(clip.endS)} · говорит {clip.speaker === 'hero' ? 'сам герой' : 'вторая сторона'}
+        {clock(clip.startS)}–{clock(clip.endS)}
+        {clip.speaker !== 'unknown' && ` · говорит ${clip.speaker === 'hero' ? 'сам герой' : 'вторая сторона'}`}
         {clip.quote && ` · «${clip.quote}»`}
       </p>
+      {clip.showsAction === true && <p className="row-meta">Событие в кадре{clip.seenNote ? `: ${clip.seenNote}` : '.'}</p>}
+      {clip.showsAction === false && <p className="run-note">{clip.seenNote ?? 'Само событие в ролике не показано, о нём только говорят.'}</p>}
+      <div className="clip-actions">
+        {clip.file.state === 'ready' && <Trim c={c} player={() => player.current} onChange={onChange} />}
+        {clip.file.state === 'ready' && <StyleClip key={clip.file.clipId} c={c} player={() => player.current} onChange={onChange} />}
+        <FindClip c={c} onChange={onChange} />
+      </div>
       <ClipFile c={c} />
     </div>
   );
@@ -141,6 +284,7 @@ function ClipFile({ c }: { c: ThreadCandidate }) {
         {file.durationS !== null && ` · ${Math.round(file.durationS)} с`}
         {file.width !== null && file.height !== null && ` · ${file.width}×${file.height}`}
         {file.bytes !== null && ` · ${megabytes(file.bytes)}`}
+        {file.style && ' · оформлен'}
       </p>
       <p className="story-note">
         Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} Кто говорит, определено по субтитрам, посмотрите клип перед постом.
@@ -149,7 +293,7 @@ function ClipFile({ c }: { c: ThreadCandidate }) {
   );
 }
 
-function XCheck({ c }: { c: ThreadCandidate }) {
+export function XCheck({ c }: { c: ThreadCandidate }) {
   const { state, checkedAt, posts } = c.xCheck;
   const same = posts.filter((p) => p.sameStory === true);
   const rest = posts.filter((p) => p.sameStory !== true);
@@ -199,53 +343,42 @@ function XCheck({ c }: { c: ThreadCandidate }) {
   );
 }
 
-function PostText({ c }: { c: ThreadCandidate }) {
+export function useCopy() {
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
-  if (!c.postText) {
-    return <p className="story-note">{c.clipState === 'pending' ? 'Текст появится после поиска клипа.' : 'Текст ещё пишется.'}</p>;
-  }
-  const text = c.postText;
-  const copy = () => {
+  const copy = (text: string) => {
     navigator.clipboard.writeText(text).then(
       () => setCopied('yes'),
       () => setCopied('failed'),
     );
   };
-  return (
-    <>
-      <p className="post-text">{text}</p>
-      <div className="post-actions">
-        <button type="button" className="btn" onClick={copy}>
-          {copied === 'yes' ? 'Скопировано' : 'Скопировать текст'}
-        </button>
-        <span className="row-meta">{[...text].length} знаков</span>
-      </div>
-      {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Выделите текст и скопируйте вручную.</p>}
-      <p className="story-note">Текст написан ИИ по найденной истории. Сверьте факты с источниками выше.</p>
-    </>
-  );
+  return { copied, copy };
 }
 
-function Download({ c }: { c: ThreadCandidate }) {
+export function Download({ c }: { c: ThreadCandidate }) {
   const hasVideo = c.clip?.file.state === 'ready';
-  const hasText = Boolean(c.postText);
-  if (!hasVideo && !hasText) return null;
-  const label = hasVideo && hasText ? 'Скачать видео и текст' : hasVideo ? 'Скачать видео (текста ещё нет)' : 'Скачать текст (видео нет)';
+  if (!hasVideo && !c.postText) return null;
   if (isDemo) {
     return (
-      <button type="button" className="btn btn-solid btn-wide" disabled title="В демо-режиме файлов нет">
-        {label}
+      <button type="button" className="btn" disabled title="В демо-режиме файлов нет">
+        Скачать клип
       </button>
     );
   }
   return (
-    <a className="btn btn-solid btn-wide" href={`/api/candidates/${c.id}/package`} download>
-      {label}
-    </a>
+    <>
+      {hasVideo && (
+        <a className="btn" href={`${clipUrl(c)}&download=1`} download>
+          Скачать клип
+        </a>
+      )}
+      <a className="btn" href={`/api/candidates/${c.id}/package`} download title="Архив: клип, текст и заметка с источниками">
+        Всё архивом
+      </a>
+    </>
   );
 }
 
-function Detail({ id, onBack }: { id: number; onBack: () => void }) {
+function Detail({ id, hero }: { id: number; hero: number | null }) {
   const [thread, setThread] = useState<ThreadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -257,28 +390,45 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить нить.'));
   }, [id]);
-  useEffect(() => {
-    load();
-    // A running thread changes by itself: keep the screen fresh.
-    const timer = setInterval(load, 15_000);
-    return () => clearInterval(timer);
-  }, [load]);
+  useEffect(load, [load]);
+  // A running thread changes by itself, a post being written changes by the second.
+  useRefresh(load, thread?.candidates.some(isOpen) ?? false);
+  const openHero = (heroId: number) => go(['threads', id, heroId]);
 
-  if (error) return <p className="empty">Нить не загрузилась. {error}</p>;
+  if (error && !thread) return <p className="empty">Нить не загрузилась. {error}</p>;
   if (!thread) return <p className="empty">Загружаю нить…</p>;
 
   const accepted = thread.candidates.filter((c) => c.status === 'accepted');
   const others = thread.candidates.filter((c) => c.status !== 'accepted');
+  const at = accepted.findIndex((c) => c.id === hero);
+  if (at >= 0) {
+    return (
+      <HeroDetail
+        key={accepted[at]!.id}
+        c={accepted[at]!}
+        back="К героям нити"
+        onBack={() => go(['threads', id])}
+        onChange={load}
+        onStep={accepted.length > 1 ? (by) => go(['threads', id, accepted[(at + by + accepted.length) % accepted.length]!.id], { replace: true }) : undefined}
+        extra={
+          <span className="links-label">
+            герой {at + 1} из {accepted.length} · нить {thread.id}
+            {thread.plot && ` · ${thread.plot.plot}`}
+          </span>
+        }
+      />
+    );
+  }
 
   return (
     <section>
       <div className="thread-head">
-        <button type="button" className="btn" onClick={onBack}>
+        <button type="button" className="btn" onClick={() => go(['threads'])}>
           К списку нитей
         </button>
         <span className={`state state-thread-${thread.status}`}>{STATUS[thread.status]}</span>
         <span className="links-label">
-          раунд {thread.round} из 3 · годных героев {accepted.length} из 5
+          нить {thread.id} · раунд {thread.round} из 3 · годных героев {accepted.length}
         </span>
       </div>
       {thread.error && <p className="run-note is-error">{thread.error}</p>}
@@ -309,11 +459,14 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
       )}
 
       {accepted.length > 0 ? (
-        <div className="grid">
-          {accepted.map((c) => (
-            <Hero key={c.id} c={c} />
-          ))}
-        </div>
+        <>
+          <StylePicker />
+          <div className="grid">
+            {accepted.map((c) => (
+              <Hero key={c.id} c={c} onChange={load} onOpenPost={() => openHero(c.id)} onRead={() => openHero(c.id)} />
+            ))}
+          </div>
+        </>
       ) : (
         <p className="empty">
           {RUNNING.has(thread.status) ? 'Годных героев пока нет, поиск продолжается.' : 'Годных героев не найдено.'}
@@ -336,6 +489,7 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
                   {c.yearPublic !== null && ` · ${c.yearPublic}`}
                   {c.fame !== null && ` · известность ${c.fame}`}
                 </p>
+                <TakeHero c={c} onChange={load} />
               </div>
             ))}
           </div>
@@ -346,10 +500,9 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
 }
 
 /** The list of threads and, when one is opened, its heroes. */
-export function Threads() {
+export function Threads({ open, hero }: { open: number | null; hero: number | null }) {
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
 
   const load = useCallback(() => {
     fetchThreads()
@@ -365,7 +518,7 @@ export function Threads() {
     return () => clearInterval(timer);
   }, [load]);
 
-  if (open !== null) return <Detail id={open} onBack={() => setOpen(null)} />;
+  if (open !== null) return <Detail key={open} id={open} hero={hero} />;
   if (error) return <p className="empty">Нити не загрузились. {error}</p>;
   if (!threads) return <p className="empty">Загружаю нити…</p>;
   if (threads.length === 0) {
@@ -385,11 +538,11 @@ export function Threads() {
             {t.sourceText ?? 'нить по ссылке'}
           </p>
           <p className="row-meta">
-            создана {agoLabel(t.createdAt)} · раунд {t.round} · годных {t.accepted} из найденных {t.found}
+            нить {t.id} · создана {agoLabel(t.createdAt)} · раунд {t.round} · годных {t.accepted} из найденных {t.found}
             {t.error && ` · ${t.error}`}
           </p>
           <div className="row-actions">
-            <button type="button" className="btn" onClick={() => setOpen(t.id)}>
+            <button type="button" className="btn" onClick={() => go(['threads', t.id])}>
               Открыть
             </button>
           </div>

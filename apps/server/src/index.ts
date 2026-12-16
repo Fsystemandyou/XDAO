@@ -2,6 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { LOGO_MAX_BYTES, OWN_STYLE_MAX, parseClipStyle } from '@xdao/shared';
 import {
   addAccount,
   addSource,
@@ -11,14 +12,17 @@ import {
   type ActionResult,
 } from './collect/overview';
 import { loadAnalytics } from './analytics';
-import { Auth, SESSION_COOKIE, clearedCookie, readCookie, sessionCookie, startupProblem } from './auth';
+import { Auth, SESSION_COOKIE, clearedCookie, needsSession, readCookie, sessionCookie, startupProblem } from './auth';
+import { loadClipStyle, previewStyle, readLogo, saveLogo } from './clips/stylist';
 import { config } from './config';
 import { pool } from './db';
 import { findNiche, loadFeed } from './feed';
 import { migrate } from './migrate';
 import { byteRange } from './range';
 import { createThreads } from './threads';
-import { buildPackage, clipFile } from './threads/package';
+import { listDrafts, setHidden, setPosted } from './threads/drafts';
+import { buildPackage, clipFile, clipFileName } from './threads/package';
+import { askCheck, askClip, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
 import { listThreads, loadThread } from './threads/results';
 
 const unsafe = startupProblem(config.host, config.panelPassword);
@@ -30,11 +34,18 @@ if (unsafe) {
 const app = Fastify({ logger: true, trustProxy: config.trustProxy });
 const auth = new Auth(config.panelPassword);
 
+// Another site opened in the same browser must not press the panel's buttons: without a password
+// nothing else would stop it. Browsers name the sender themselves, a page cannot forge this header.
+app.addHook('onRequest', async (req, reply) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['sec-fetch-site'] === 'cross-site') {
+    return reply.code(403).send({ error: 'Запрос пришёл с чужого сайта.' });
+  }
+});
+
 // With a password set, every API call needs a session; signing in and asking "am I signed in" do not.
 app.addHook('onRequest', async (req, reply) => {
   if (!auth.enabled) return;
-  const path = req.url.split('?')[0] ?? '';
-  if (!path.startsWith('/api/') || path === '/api/login' || path === '/api/session') return;
+  if (!needsSession(req.routeOptions.url)) return;
   if (!auth.valid(readCookie(req.headers.cookie, SESSION_COOKIE))) {
     return reply.code(401).send({ error: 'Нужен вход.' });
   }
@@ -159,6 +170,154 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, r
   return { threads: await listThreads(niche.id) };
 });
 
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/posts', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return { posts: await listDrafts(niche.id) };
+});
+
+app.post('/api/candidates/:id/posted', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ posted: z.boolean() }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return (await setPosted(params.data.id, body.data.posted)) ? { ok: true } : reply.code(404).send({ error: 'Пост не найден.' });
+});
+
+app.post('/api/candidates/:id/hidden', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ hidden: z.boolean() }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  if (!(await setHidden(params.data.id, body.data.hidden))) return reply.code(404).send({ error: 'Пост не найден.' });
+  return { ok: true };
+});
+
+/** A request that either went through or comes back with words for the operator. */
+const answered = (reply: FastifyReply, problem: string | null) => (problem ? reply.code(409).send({ error: problem }) : reply.send({ ok: true }));
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/style', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return loadStyle(niche.id);
+});
+
+const styleBody = z.object({ style: z.enum(['A', 'B', 'C', 'own']), long: z.boolean(), ownStyle: z.string().max(OWN_STYLE_MAX, `Описание стиля не длиннее ${OWN_STYLE_MAX} знаков.`) });
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/style', async (req, reply) => {
+  const body = styleBody.safeParse(req.body);
+  if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? 'Неверный запрос.' });
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return answered(reply, await saveStyle(niche.id, body.data));
+});
+
+app.get('/api/candidates/:id/facts', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return (await loadFacts(params.data.id)) ?? reply.code(404).send({ error: 'Факты по этой истории ещё не собирали.' });
+});
+
+app.post('/api/candidates/:id/write', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await askWrite(params.data.id));
+});
+
+app.post('/api/candidates/:id/take', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await takeHero(params.data.id));
+});
+
+app.post('/api/candidates/:id/clip', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await askClip(params.data.id));
+});
+
+app.post('/api/candidates/:id/check', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await askCheck(params.data.id));
+});
+
+app.post('/api/candidates/:id/edit', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ instruction: z.string().trim().min(3).max(1000) }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Напишите, что поправить: от 3 до 1000 знаков.' });
+  return answered(reply, await askEdit(params.data.id, body.data.instruction));
+});
+
+app.post('/api/candidates/:id/text', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ text: z.string().trim().min(1).max(25_000) }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Текст пуст или слишком длинный.' });
+  return answered(reply, await saveText(params.data.id, body.data.text));
+});
+
+app.post('/api/candidates/:id/undo', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await undoText(params.data.id));
+});
+
+app.post('/api/candidates/:id/cancel', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  await cancelJob(params.data.id);
+  return { ok: true };
+});
+
+app.post('/api/clips/:id/trim', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const body = z.object({ startS: z.number().int(), endS: z.number().int() }).safeParse(req.body);
+  if (!params.success || !body.success) return reply.code(400).send({ error: 'Укажите начало и конец в секундах.' });
+  return answered(reply, await askTrim(params.data.id, body.data.startS, body.data.endS));
+});
+
+/* ---------- dressing a clip: frame, logo, colours ---------- */
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/clip-style', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return loadClipStyle(niche.id);
+});
+
+app.get<{ Params: { slug: string } }>('/api/niches/:slug/logo', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  const logo = niche && (await readLogo(niche.id));
+  if (!logo) return reply.code(404).send({ error: 'Логотип не загружен.' });
+  return reply.header('content-type', logo.type).header('x-content-type-options', 'nosniff').header('cache-control', 'private, max-age=3600').send(logo.data);
+});
+
+app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/logo', { bodyLimit: LOGO_MAX_BYTES }, async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  if (!Buffer.isBuffer(req.body)) return reply.code(400).send({ error: 'Картинка не пришла.' });
+  return answered(reply, await saveLogo(niche.id, req.body));
+});
+
+app.post('/api/clips/:id/style', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const style = parseClipStyle(req.body);
+  if (!params.success || !style) return reply.code(400).send({ error: 'Неверные настройки оформления.' });
+  return answered(reply, await askStyle(params.data.id, style));
+});
+
+app.get('/api/clips/:id/preview', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const query = z.object({ at: z.coerce.number().min(0).max(600), style: z.string().max(500) }).safeParse(req.query);
+  let style = null;
+  try {
+    style = query.success ? parseClipStyle(JSON.parse(query.data.style)) : null;
+  } catch {
+    // Not JSON: refused below.
+  }
+  if (!params.success || !query.success || !style) return reply.code(400).send({ error: 'Неверные настройки оформления.' });
+  const frame = await previewStyle(params.data.id, style, query.data.at);
+  if (!frame) return reply.code(404).send({ error: 'Кадр не получился.' });
+  return reply.header('content-type', 'image/jpeg').header('cache-control', 'no-store').send(frame);
+});
+
 /** The cut clip, for the player in the hero's card. Answers byte ranges so the player can seek. */
 app.get('/api/clips/:id/file', async (req, reply) => {
   const id = Number((req.params as { id: string }).id);
@@ -166,6 +325,7 @@ app.get('/api/clips/:id/file', async (req, reply) => {
   if (!file || !existsSync(file.path)) return reply.code(404).send({ error: 'Файл клипа не найден.' });
 
   reply.header('content-type', 'video/mp4').header('accept-ranges', 'bytes').header('cache-control', 'private, max-age=3600');
+  if ((req.query as { download?: string }).download) reply.header('content-disposition', `attachment; filename="${await clipFileName(id)}"`);
   const range = byteRange(req.headers.range, file.bytes);
   if (range === 'unsatisfiable') return reply.code(416).header('content-range', `bytes */${file.bytes}`).send();
   if (range) {

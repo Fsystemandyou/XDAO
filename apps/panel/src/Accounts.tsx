@@ -7,6 +7,7 @@ const STATUS_LABEL: Record<AccountInfo['status'], string> = {
   paused: 'пауза',
   logged_out: 'нужен вход',
   limited: 'ограничен',
+  suspended: 'заблокирован',
 };
 
 const KIND_LABEL: Record<SourceKind, string> = {

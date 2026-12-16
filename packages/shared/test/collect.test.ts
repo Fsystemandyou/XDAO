@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   chunk,
+  collectStalled,
   dueRemeasures,
   dueSources,
   parseCount,
+  parseMedia,
   remeasureEveryMinutes,
   sourceUrl,
   validateSource,
@@ -41,6 +43,29 @@ describe('parseCount', () => {
     assert.equal(parseCount(''), null);
     assert.equal(parseCount(null), null);
     assert.equal(parseCount('Views'), null);
+  });
+});
+
+describe('parseMedia', () => {
+  it('keeps the picture of a post and asks for the small size', () => {
+    assert.deepEqual(parseMedia('https://pbs.twimg.com/media/AbC?format=jpg&name=900x900', false), {
+      kind: 'image',
+      url: 'https://pbs.twimg.com/media/AbC?format=jpg&name=small',
+    });
+    assert.equal(parseMedia('https://pbs.twimg.com/media/AbC.jpg:large', false)?.url, 'https://pbs.twimg.com/media/AbC.jpg?name=small');
+  });
+
+  it('knows a video by its still or by the player on the page', () => {
+    assert.equal(parseMedia('https://pbs.twimg.com/amplify_video_thumb/1/img/x.jpg', false)?.kind, 'video');
+    assert.equal(parseMedia('https://pbs.twimg.com/media/AbC?format=jpg', true)?.kind, 'video');
+  });
+
+  it('refuses avatars, other hosts and broken addresses', () => {
+    assert.equal(parseMedia('https://pbs.twimg.com/profile_images/1/a.jpg', false), null);
+    assert.equal(parseMedia('https://example.com/media/a.jpg', false), null);
+    assert.equal(parseMedia('http://pbs.twimg.com/media/a.jpg', false), null);
+    assert.equal(parseMedia('not a link', false), null);
+    assert.equal(parseMedia(null, true), null);
   });
 });
 
@@ -129,14 +154,15 @@ describe('re-measuring', () => {
   });
 
   it('opens a never-measured post when the likes from the feed suggest it is worth it', () => {
-    // Threshold 600k views: tracking starts at 60k views, taken as 400 likes.
+    // Threshold 600k views: tracking starts at 60k views, taken as 100 likes.
     const unread = (patch: Partial<MeasuredPost>) => post({ views: null, lastMeasuredAt: null, ...patch });
     const due = dueRemeasures(
       [
         unread({ postId: 'big', likes: 8_815 }),
-        unread({ postId: 'enough', likes: 400 }),
-        unread({ postId: 'quiet', likes: 150 }),
-        unread({ postId: 'young-rising', postedAt: hoursAgo(1), likes: 120 }),
+        unread({ postId: 'hit-with-few-likes', likes: 456 }),
+        unread({ postId: 'enough', likes: 100 }),
+        unread({ postId: 'quiet', likes: 60 }),
+        unread({ postId: 'young-rising', postedAt: hoursAgo(1), likes: 30 }),
         unread({ postId: 'young-quiet', postedAt: hoursAgo(1), likes: 20 }),
         unread({ postId: 'old-unknown', likes: null }),
         unread({ postId: 'too-old', postedAt: hoursAgo(40), likes: 50_000 }),
@@ -144,7 +170,7 @@ describe('re-measuring', () => {
       NOW,
       settings,
     );
-    assert.deepEqual(due, ['big', 'enough', 'young-rising']);
+    assert.deepEqual(due, ['big', 'hit-with-few-likes', 'enough', 'young-rising']);
   });
 
   it('does not queue a page again before its interval, even if no views came back', () => {
@@ -158,5 +184,17 @@ describe('re-measuring', () => {
   it('splits work into batches', () => {
     assert.deepEqual(chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
     assert.deepEqual(chunk([], 3), []);
+  });
+});
+
+describe('why no new posts come in', () => {
+  it('is told when nobody collects, and only then', () => {
+    const now = new Date('2026-12-16T08:00:00Z');
+    const said = (active: number, seenAt: string | null, accounts = 2) => collectStalled({ accounts, active, seenAt }, now);
+    assert.equal(said(1, '2026-12-16T06:30:00Z'), null);
+    assert.match(said(1, '2026-12-16T04:30:00Z')!, /уже 3 ч/);
+    assert.match(said(1, null)!, /ещё ни разу/);
+    assert.match(said(0, '2026-12-16T07:59:00Z')!, /нет рабочего аккаунта/);
+    assert.match(said(0, null, 0)!, /не добавлен/);
   });
 });

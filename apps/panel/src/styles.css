@@ -110,11 +110,6 @@ textarea {
   border-bottom-color: var(--bone);
 }
 
-.section.is-off {
-  color: var(--dim);
-  cursor: default;
-}
-
 .demo-flag {
   margin-left: auto;
   color: var(--warm);
@@ -310,6 +305,23 @@ h1 {
     padding: 0 16px;
     overflow-x: auto;
     white-space: nowrap;
+  }
+  /* On a phone the sections get a line of their own: one hidden past the edge is never found. */
+  .topbar:has(.sections) {
+    flex-wrap: wrap;
+    gap: 0 16px;
+    height: auto;
+    padding-top: 12px;
+  }
+  .topbar .sections {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: space-between;
+    gap: 10px;
+    height: 44px;
+  }
+  .topbar .logout {
+    min-height: 32px;
   }
   .page {
     padding: 20px 16px 48px;
@@ -708,7 +720,8 @@ button.section.is-current {
   color: var(--warm);
 }
 
-.state-limited {
+.state-limited,
+.state-suspended {
   color: var(--alert);
 }
 
@@ -1005,7 +1018,790 @@ button.section.is-current {
 }
 
 a.btn {
+  color: inherit;
   display: inline-block;
   text-align: center;
   text-decoration: none;
+}
+
+/* ---------- ready posts ---------- */
+
+.fact-alert {
+  color: var(--alert);
+}
+
+.post-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin: 0;
+  background: #000;
+  border: 1px solid var(--line);
+}
+
+.post-video.is-none {
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  background: transparent;
+  border-style: dashed;
+}
+
+.post-lines {
+  white-space: pre-line;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
+/* Cards in a row are equally tall; the buttons line up at the bottom. */
+.post-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.post-title {
+  margin: 0 0 14px;
+}
+
+.post-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.post-detail > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.post-detail .clip,
+.post-detail .post-text {
+  width: 100%;
+}
+
+@media (max-width: 960px) {
+  .post-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- feed card with a picture ---------- */
+
+.shot-box {
+  position: relative;
+  width: 100%;
+}
+
+.shot {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.shot:hover {
+  border-color: var(--bone);
+}
+
+.shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Faces are usually in the upper part of a tall picture. */
+  object-position: center 25%;
+}
+
+.shot-none {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-family: var(--narrow);
+  font-size: 22px;
+  color: var(--dim);
+  background: var(--panel-raised);
+}
+
+.shot-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding-left: 3px;
+  transform: translate(-50%, -50%);
+  font-size: 15px;
+  color: var(--bone);
+  background: rgba(8, 9, 11, 0.72);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.shot-views,
+.shot-tempo {
+  position: absolute;
+  margin: 0;
+  padding: 4px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: rgba(8, 9, 11, 0.8);
+  pointer-events: none;
+}
+
+.shot-views {
+  left: 1px;
+  bottom: 1px;
+}
+
+.shot-views strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.shot-tempo {
+  top: 1px;
+  left: 1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.feed-card .who {
+  flex: none;
+}
+
+.feed-card .card-foot {
+  margin-top: auto;
+  width: 100%;
+}
+
+/* ---------- window of one post ---------- */
+
+.window {
+  width: min(1240px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+.window::backdrop {
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.window-body {
+  padding: 16px 20px 20px;
+}
+
+.window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.window-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.window-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.window-cols > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.window-player {
+  /* X draws a post no wider than this. */
+  width: min(552px, 100%);
+  height: min(680px, 72vh);
+  margin: 0 auto;
+  border: 0;
+  /* Without it the browser paints the frame of a light page white. */
+  color-scheme: light;
+}
+
+.window-numbers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+
+.window-numbers dt {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.window-numbers dd {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 17px;
+}
+
+.window-text {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.window-original summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.window-original summary:hover {
+  color: var(--bone);
+}
+
+.window-original .window-text {
+  margin-top: 8px;
+}
+
+.window-similar {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.window-similar button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.window-similar button:hover {
+  border-color: var(--bone);
+}
+
+.window-similar img,
+.window-noimg {
+  flex: none;
+  width: 72px;
+  height: 42px;
+  object-fit: cover;
+  background: #000;
+}
+
+.window-similar b {
+  display: block;
+  color: var(--bone);
+  font-weight: 600;
+}
+
+@media (max-width: 860px) {
+  .window-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- hero cards of a thread ---------- */
+
+.hero-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  object-position: center 25%;
+  background: #000;
+  border: 1px solid var(--line);
+}
+
+video.hero-video {
+  object-fit: contain;
+}
+
+.month-posts {
+  position: absolute;
+  inset: 6px 6px auto;
+  margin: 0;
+  padding: 3px 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: rgba(8, 9, 11, 0.85);
+  pointer-events: none;
+}
+
+.fact i {
+  font-style: normal;
+  color: var(--dim);
+}
+
+.fact-warn {
+  color: var(--warm);
+}
+
+.link-btn {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cool);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.story-full {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.write-box {
+  width: 100%;
+  margin-top: auto;
+}
+
+/* ---------- style of the posts ---------- */
+
+.style-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  width: 100%;
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.style-bar .views {
+  margin: 0;
+}
+
+.style-bar > .run-note {
+  margin: 0;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.own-style {
+  flex-basis: 100%;
+}
+
+.own-style textarea,
+.wish textarea,
+.post-edit {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 10px 12px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line-strong);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* ---------- a job in progress ---------- */
+
+.progress {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line-strong);
+}
+
+.progress-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.progress-head span {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.progress-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.progress-bar i {
+  flex: 1;
+  height: 2px;
+  background: var(--line-strong);
+}
+
+.progress-bar .is-done {
+  background: var(--bone);
+}
+
+.progress-bar .is-now {
+  background: var(--warm);
+  animation: working 1.4s ease-in-out infinite;
+}
+
+@keyframes working {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar .is-now {
+    animation: none;
+  }
+}
+
+/* ---------- the text with remarks ---------- */
+
+.editor {
+  width: 100%;
+}
+
+.editor .post-text {
+  padding: 18px 20px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.editor .row-meta {
+  margin: 6px 0 12px;
+}
+
+.editor .post-actions,
+.trim .post-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.post-text mark {
+  color: inherit;
+  background: rgba(230, 180, 80, 0.12);
+  text-decoration: underline dashed var(--warm) 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.post-text mark.remark-wrong {
+  background: rgba(226, 114, 91, 0.16);
+  text-decoration-color: var(--alert);
+}
+
+.post-text mark.is-chosen {
+  outline: 1px solid currentColor;
+}
+
+.remarks {
+  margin-bottom: 12px;
+}
+
+.remarks ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.remarks li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.remarks li.is-chosen {
+  background: var(--panel-raised);
+}
+
+.remarks b {
+  font-weight: 500;
+  color: var(--warm);
+}
+
+.remarks b.remark-wrong {
+  color: var(--alert);
+}
+
+.remarks q {
+  color: var(--muted);
+}
+
+.remarks span {
+  flex-basis: 100%;
+}
+
+.wish {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ---------- trimming ---------- */
+
+.trim {
+  padding: 10px 12px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line-strong);
+}
+
+.trim-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.trim-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+  font-size: 13px;
+}
+
+.trim-row label input {
+  width: 74px;
+  margin-left: auto;
+  padding: 5px 7px;
+  font: 13px var(--mono);
+  color: inherit;
+  background: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+
+/* ---------- dressing the clip ---------- */
+
+.styler {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 14px;
+}
+
+.styler-view {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.styler-view img {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  background: #000;
+  border: 1px solid var(--line-strong);
+}
+
+.styler-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.styler .views {
+  margin: 0;
+}
+
+.styler-slider {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.styler-slider input {
+  width: 100%;
+  accent-color: var(--bone);
+}
+
+.styler-slider output {
+  font: 12px var(--mono);
+  text-align: right;
+  color: var(--muted);
+}
+
+.styler-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Light squares behind: a white logo on a clear ground would not be seen on the dark panel. */
+.styler-logo img {
+  max-width: 96px;
+  max-height: 40px;
+  background: repeating-conic-gradient(#555 0 25%, #777 0 50%) 0 0 / 12px 12px;
+}
+
+.styler > .post-actions,
+.styler > .run-note {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 620px) {
+  .styler {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.hero-card .who {
+  flex: none;
+  width: 100%;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hero-card .post {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.clip .btn {
+  align-self: flex-start;
+}
+
+.find {
+  flex: 1 1 220px;
+  max-width: 360px;
+  padding: 5px 10px;
+  font: 13px var(--sans);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.more-btn {
+  display: block;
+  margin: 16px auto 0;
+}
+
+.found-facts {
+  font-size: 13px;
+}
+
+.found-facts summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.found-facts ul {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.found-facts li {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.found-facts a {
+  color: var(--cool);
+  white-space: nowrap;
+}
+
+.found-facts .is-unknown {
+  color: var(--muted);
+}
+
+.clip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.clip-actions > .trim,
+.clip-actions > .progress,
+.clip-actions > .run-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* Four numbers side by side do not fit a phone: "+101k/ч" must stay on one line. */
+.window-numbers dd {
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .window-numbers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The headings of number columns may take two lines on a phone, the numbers never. */
+@media (max-width: 480px) {
+  .table thead th,
+  .table thead .num {
+    white-space: normal;
+    vertical-align: bottom;
+  }
+  .table th,
+  .table td {
+    padding-inline: 4px;
+  }
 }

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { QuotaError, runCli, type CliProvider } from '../src/llm/cli';
+
+const made: string[] = [];
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 /** A stand-in for a command-line tool: prints the given lines to stdout and stderr, then exits. */
 function tool(out: string[], err: string[], code = 0): CliProvider {
   const dir = mkdtempSync(join(tmpdir(), 'xdao-tool-'));
+  made.push(dir);
   const file = join(dir, 'tool.js');
   writeFileSync(
     file,

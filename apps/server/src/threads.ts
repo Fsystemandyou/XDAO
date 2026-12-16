@@ -14,6 +14,7 @@ type KnownPost = {
   url: string;
   involves_minor: boolean;
   labeled: boolean;
+  /** The whole text is stored, not just the beginning a feed shows. */
   has_text: boolean;
 }
 
@@ -34,7 +35,7 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
   await withTransaction(async (client) => {
     const findPost = async (id: string): Promise<KnownPost | null> => {
       const { rows } = await client.query<KnownPost>(
-        `select id, url, involves_minor, (labeled_at is not null) as labeled, (text <> '') as has_text
+        `select id, url, involves_minor, (labeled_at is not null) as labeled, (text <> '' and not text_cut) as has_text
            from x_posts where id = $1`,
         [id],
       );
@@ -59,6 +60,7 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
       } else if (blocked(post)) {
         result.rejected.push({ input: req.postId, reason: blocked(post)! });
       } else {
+        if (!post.has_text) toRead.push(post.id);
         await insert(post.id, post.url);
       }
     }

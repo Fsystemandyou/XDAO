@@ -158,6 +158,8 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
     author: post.author,
     text: post.text,
     postedAt: new Date(now.getTime() - post.hoursAgo * HOUR_MS).toISOString(),
+    media: null,
+    retelling: null,
     involvesMinor: post.involvesMinor ?? false,
     labeled: true,
     hero: post.hero ? { id: index + 1, imageUrl: null, ...post.hero } : null,
@@ -166,7 +168,7 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
     continuations: post.bestContinuation ? 1 : 0,
     bestContinuationViews: post.bestContinuation ?? null,
     story: post.bestContinuation
-      ? { threadStatus: 'done', threadError: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена' }
+      ? { threadId: 1, threadStatus: 'done', threadError: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена', heroes: 5, writing: 1, written: 2, posted: 1 }
       : null,
   };
 }
@@ -179,6 +181,7 @@ export function demoFeed(now: Date = new Date()): FeedResponse {
   return {
     niche: DEMO_NICHE,
     total: cards.length,
+    stalled: null,
     readyThreads: DEMO_POSTS.filter((p) => p.bestContinuation).length,
     categories: countCategories(cards, DEMO_CATEGORIES),
     cards: sortByViews(cards),

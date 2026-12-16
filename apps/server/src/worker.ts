@@ -7,19 +7,26 @@
  * Everything printed here also goes to logs/worker.log, and once a minute the state of
  * threads, heroes and model calls is written to logs/report.txt.
  */
+import { backupDaily } from './backup';
+import type { PoolClient } from 'pg';
 import { config } from './config';
 import { pool } from './db';
+import { sweepLeftovers } from './leftovers';
 import { logToFile } from './logfile';
 import { writeReportFile } from './report';
 import { llmConfigured, llmDescription } from './llm';
-import { runClippingThreads, runQueuedThreads, runSearchingThreads } from './threads/runner';
+import { runClips, runQueuedThreads, runSearchingThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
+import { sweepInbox } from './collect/inbox';
+import { retellHits } from './collect/reteller';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks } from './collect/tasks';
 import { judgeMentions, planXChecks } from './collect/xcheck';
 import { retryClipFiles } from './clips/cutter';
-import { writePostTexts } from './threads/posttext';
+import { runPostJobs } from './threads/writer';
+import { measureYouTube } from './enrich/youtube';
+import { settleUnknown } from './threads/search';
 import { enrichPendingHeroes } from './enrich/wikidata';
 
 const TICK_MS = 60_000;
@@ -82,6 +89,16 @@ async function tick(): Promise<void> {
   const stale = await requeueStaleTasks();
   if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
 
+  // Posts an outside collector left in the inbox folder: read them before planning the niches.
+  try {
+    const inbox = await sweepInbox();
+    if (inbox.files > 0) {
+      log(`входящие: файлов ${inbox.files}, новых постов ${inbox.created}, замеров ${inbox.measured}` + (inbox.skipped ? `, пропущено ${inbox.skipped}` : ''));
+    }
+  } catch (err) {
+    log(`входящие: не прочитаны: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   const niches = await pool.query<{ id: number; slug: string; window_hours: number; min_views: string }>(
     'select id, slug, window_hours, min_views from niches order by id',
   );
@@ -103,62 +120,144 @@ async function tick(): Promise<void> {
       // Labelling trouble must not stop planning for the other niches.
       log(`${n.slug}: разметка не удалась: ${err instanceof Error ? err.message : String(err)}`);
     }
+    try {
+      const retold = await retellHits(n.id);
+      if (retold.retold > 0) log(`${n.slug}: пересказано залётов ${retold.retold}`);
+    } catch (err) {
+      log(`${n.slug}: пересказ не удался: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   if (llmConfigured()) {
-    const threads = await runQueuedThreads();
-    if (threads.analyzed > 0 || threads.failed > 0) log(`нити: сюжет разобран ${threads.analyzed}, остановлено ${threads.failed}`);
-    if (threads.quotaHit) log('нити: лимит ИИ исчерпан, продолжу позже');
-
-    const search = await runSearchingThreads();
-    if (search.rounds > 0 || search.finished > 0) log(`нити: раундов поиска ${search.rounds}, завершено нитей ${search.finished}`);
-    if (search.quotaHit) log('нити: поиск ждёт обновления лимита ИИ');
-
-    const clips = await runClippingThreads();
-    if (clips.clips > 0 || clips.finished > 0) log(`нити: проверено героев на клипы ${clips.clips}, завершено нитей ${clips.finished}`);
-    if (clips.quotaHit) log('нити: клипы ждут обновления лимита ИИ');
-
-    // Each of the next two is useful on its own: trouble in one must not stop the tick.
     try {
       const judged = await judgeMentions();
       if (judged.judged > 0) log(`проверка в X: разобрано постов ${judged.judged}, про ту же историю ${judged.same}`);
-      const texts = await writePostTexts();
-      if (texts.written > 0) log(`тексты постов: написано ${texts.written}`);
     } catch (err) {
-      log(`проверка в X или тексты не удались: ${err instanceof Error ? err.message : String(err)}`);
+      log(`проверка в X не удалась: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
   const files = await retryClipFiles();
   if (files.ready > 0 || files.failed > 0) log(`файлы клипов: готово ${files.ready}, не получилось ${files.failed}`);
 
+  try {
+    const copy = await backupDaily();
+    if (copy) log(`копия базы: ${copy.name}, ${(copy.bytes / 1_048_576).toFixed(1)} МБ`);
+  } catch (err) {
+    log(`копия базы не сделана, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const measured = await measureYouTube();
+  if (measured > 0) log(`герои: просмотры на YouTube посмотрены у ${measured}`);
+
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
   const heroes = await enrichPendingHeroes();
+  const settled = await settleUnknown();
+  if (settled.accepted + settled.rejected > 0) log(`нити: проверены герои, по которым молчала Wikidata: годных ${settled.accepted}, отсеяно ${settled.rejected}`);
   if (heroes.checked > 0) log(`герои: проверено в Wikidata ${heroes.checked}, найдено ${heroes.linked}`);
+}
+
+/** Works until told to stop; after trouble or a used-up quota it waits a minute instead of knocking every few seconds. */
+async function loop(name: string, pauseMs: number, work: () => Promise<{ wait: boolean }>): Promise<void> {
+  while (!stopping) {
+    let wait = false;
+    try {
+      ({ wait } = await work());
+    } catch (err) {
+      // One bad pass (database restart, network drop) must not stop the dispatcher.
+      log(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+      wait = true;
+    }
+    for (let waited = 0; waited < (wait ? TICK_MS : pauseMs) && !stopping; waited += 500) {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
+/** Takes queued threads and searches for their heroes. Clips are looked for beside it, see runClips. */
+async function threadsPass(): Promise<{ wait: boolean }> {
+  const threads = await runQueuedThreads();
+  if (threads.analyzed > 0 || threads.failed > 0) log(`нити: сюжет разобран ${threads.analyzed}, остановлено ${threads.failed}`);
+  if (threads.quotaHit) log('нити: лимит ИИ исчерпан, продолжу позже');
+
+  const search = await runSearchingThreads();
+  if (search.rounds > 0 || search.finished > 0) log(`нити: раундов поиска ${search.rounds}, завершено нитей ${search.finished}`);
+  if (search.quotaHit) log('нити: поиск ждёт обновления лимита ИИ');
+  return { wait: threads.quotaHit || search.quotaHit };
+}
+
+/**
+ * Work that was cut off when the dispatcher was closed or killed and that nothing else would pick up:
+ * a clip that was found but whose file was not finished, and the temp folders of such work.
+ */
+async function pickUpUnfinished(): Promise<void> {
+  const swept = await sweepLeftovers();
+  if (swept) log(`убрал временные папки прерванных работ: ${swept}`);
+  // Marked as failed, the file is made by the ordinary retry.
+  const clips = await pool.query(`update clips set file_state = 'error' where verdict = 'ok' and file_state = 'none' and start_s is not null and end_s is not null`);
+  await pool.query(
+    `update candidates c set clip_state = 'found', clip_note = null
+      where c.clip_state = 'pending' and exists (select 1 from clips k where k.candidate_id = c.id and k.verdict = 'ok')`,
+  );
+  if (clips.rowCount) log(`продолжаю прерванное: файлов клипов ${clips.rowCount}`);
+}
+
+let lockClient: PoolClient | null = null;
+
+/**
+ * Makes sure that this is the only dispatcher. The lock lives as long as its connection, so a crashed
+ * dispatcher frees it by itself; and when the database is restarted, the lock has to be taken anew.
+ */
+async function takeLock(): Promise<boolean> {
+  if (lockClient) return true;
+  const client = await pool.connect();
+  client.on('error', (err) => {
+    log(`соединение с базой оборвалось, возьму новое: ${err.message}`);
+    if (lockClient !== client) return;
+    lockClient = null;
+    client.release(true);
+  });
+  const got = await client.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [DISPATCHER_LOCK]).catch((err: unknown) => {
+    client.release(true);
+    throw err;
+  });
+  if (!got.rows[0]?.locked) {
+    client.removeAllListeners('error');
+    client.release();
+    return false;
+  }
+  lockClient = client;
+  return true;
 }
 
 async function main(): Promise<void> {
   await migrate();
 
-  // The lock lives as long as this connection, so a crashed dispatcher frees it by itself.
-  const lockClient = await pool.connect();
-  const got = await lockClient.query<{ locked: boolean }>('select pg_try_advisory_lock($1) as locked', [DISPATCHER_LOCK]);
-  if (!got.rows[0]?.locked) {
+  if (!(await takeLock())) {
     log('другой диспетчер уже работает, выхожу');
-    lockClient.release();
     return;
   }
 
   log(llmConfigured() ? `запущен, ИИ включён (${llmDescription()})` : `запущен, ИИ выключен (${llmDescription()})`);
+  await pickUpUnfinished();
   const stop = () => {
     stopping = true;
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
+  // What the operator waits for goes beside the ticks, not in turn with them: reading sources and
+  // labelling can take minutes, and so can a thread.
+  const beside = llmConfigured() ? [runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log)] : [];
+
   let ticks = 0;
   while (!stopping) {
     try {
+      if (!(await takeLock())) {
+        log('работу взял другой диспетчер, останавливаюсь');
+        stopping = true;
+        break;
+      }
       await tick();
       // At the start and then every five minutes.
       if (ticks++ % 5 === 0) log(await statusLine());
@@ -171,7 +270,9 @@ async function main(): Promise<void> {
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
-  lockClient.release();
+  await Promise.allSettled(beside);
+  // Closed with its connection; the cast is for the compiler, which does not see takeLock change it.
+  (lockClient as PoolClient | null)?.release(true);
   log('остановлен');
 }
 

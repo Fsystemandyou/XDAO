@@ -23,6 +23,12 @@ export async function clipFile(clipId: number): Promise<ClipFile | null> {
   return { path: join(clipsDir(), basename(row.file_name)), bytes: Number(row.file_bytes ?? 0) };
 }
 
+/** The name under which the browser saves the clip: the hero, not a number. */
+export async function clipFileName(clipId: number): Promise<string> {
+  const { rows } = await pool.query<{ name: string }>('select c.name from clips k join candidates c on c.id = k.candidate_id where k.id = $1', [clipId]);
+  return `${fileSlug(rows[0]?.name ?? '')}.mp4`;
+}
+
 export async function buildPackage(candidateId: number): Promise<{ name: string; zip: Buffer } | null> {
   const { rows } = await pool.query<{
     name: string;

@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
+    "start": "tsx src/keep.ts src/index.ts",
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
     "check": "tsc -p tsconfig.json",
-    "worker": "tsx src/worker.ts",
+    "worker": "tsx src/keep.ts src/worker.ts",
     "report": "tsx src/report-cli.ts",
     "agent": "tsx src/collector/agent.ts",
     "agent:login": "tsx src/collector/login.ts",
@@ -17,13 +17,13 @@
     "agent:probe": "tsx src/collector/probe.ts"
   },
   "dependencies": {
-    "@fastify/static": "^8.0.0",
+    "@fastify/static": "^11.0.0",
     "@xdao/shared": "*",
     "fastify": "^5.0.0",
     "pg": "^8.13.0",
     "playwright": "^1.49.0",
     "tsx": "^4.19.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.11.0"

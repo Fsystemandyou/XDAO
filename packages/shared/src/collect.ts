@@ -19,6 +19,38 @@ export interface RawPost {
   likes: number | null;
   reposts: number | null;
   replies: number | null;
+  /** True when the page showed only the beginning of the text (a long post in a feed). */
+  textCut?: boolean;
+  /** When the views were measured (ISO). Defaults to the moment of ingest when omitted. */
+  measuredAt?: string;
+  /** Its picture or the still of its video; null when it has none or the page had not loaded it. */
+  media?: PostMedia | null;
+}
+
+export interface PostMedia {
+  kind: 'image' | 'video';
+  url: string;
+}
+
+const MEDIA_PATH = /^\/(media|card_img|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//;
+
+/**
+ * Checks a picture address read from the page: only post pictures on X's own image server pass
+ * (not avatars, emoji or anything else). Asks for the small size, which is enough for a card.
+ */
+export function parseMedia(raw: string | null, hasVideo: boolean): PostMedia | null {
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'pbs.twimg.com' || !MEDIA_PATH.test(url.pathname)) return null;
+  // "….jpg:large" is the old way to name a size.
+  url.pathname = url.pathname.replace(/:[a-z0-9]+$/, '');
+  url.searchParams.set('name', 'small');
+  return { kind: hasVideo || url.pathname.includes('_video_thumb/') ? 'video' : 'image', url: url.toString() };
 }
 
 export interface SourceInfo {
@@ -111,11 +143,12 @@ export interface MeasuredPost {
 
 /**
  * How many views to expect behind one like, for deciding which posts are worth opening.
- * X shows views only on a post's own page, likes everywhere. On the posts looked at when
- * this was written a like stood for about 90 views; the guess is set higher on purpose,
- * so that a post is opened too early rather than missed.
+ * X shows views only on a post's own page, likes everywhere. The ratio varies a lot: among
+ * the first measured posts a like stood for 80 to 1,400 views, and a hit with 650k views had
+ * only 456 likes. The guess is set high so that a post is opened too early rather than missed:
+ * one look is cheap, and a post that turns out quiet after three hours is not opened again.
  */
-export const VIEWS_PER_LIKE_GUESS = 150;
+export const VIEWS_PER_LIKE_GUESS = 600;
 
 /**
  * Posts whose page should be opened now to read their view count.
@@ -164,7 +197,7 @@ export function chunk<T>(items: T[], size: number): T[][] {
 }
 
 /** Plain-language explanation of an account status for the operator. */
-export function accountStatusHint(status: 'active' | 'paused' | 'logged_out' | 'limited', handle: string): string {
+export function accountStatusHint(status: 'active' | 'paused' | 'logged_out' | 'limited' | 'suspended', handle: string): string {
   switch (status) {
     case 'active':
       return 'Работает.';
@@ -174,5 +207,20 @@ export function accountStatusHint(status: 'active' | 'paused' | 'logged_out' | '
       return `Нужен вход. На сервере выполните: npm run agent:login -- ${handle}`;
     case 'limited':
       return 'X ограничил аккаунт или показал проверку. Агент остановлен. Откройте X под этим аккаунтом, разберитесь и нажмите «Возобновить».';
+    case 'suspended':
+      return 'X заблокировал аккаунт навсегда. Для сбора он больше не используется. Обжаловать блокировку можно в самом X.';
   }
+}
+
+/** An agent has something to read at least once an hour; twice that without a sign of it is silence. */
+const SILENCE_MS = 2 * 3_600_000;
+
+/** Why no new posts come in, or null while they do. `seenAt`: the last finished task of any working account. */
+export function collectStalled(input: { accounts: number; active: number; seenAt: string | null }, now: Date): string | null {
+  if (input.accounts === 0) return 'Новые посты не собираются: не добавлен ни один аккаунт X.';
+  if (input.active === 0) return 'Новые посты не собираются: нет рабочего аккаунта X.';
+  const silent = input.seenAt ? now.getTime() - Date.parse(input.seenAt) : Infinity;
+  if (silent < SILENCE_MS) return null;
+  const how = Number.isFinite(silent) ? `уже ${Math.floor(silent / 3_600_000)} ч` : 'ещё ни разу';
+  return `Новые посты не собираются: агент X не работал ${how}. Проверьте, что открыто его окно (npm run agent).`;
 }

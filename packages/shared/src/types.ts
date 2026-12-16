@@ -1,3 +1,7 @@
+import type { PostJob, Remark } from './writing';
+import type { PostMedia } from './collect';
+import type { ClipStyle } from './clipstyle';
+
 /** Colour group of a category chip: "warm" is used for money and divorce topics. */
 export type CategoryTone = 'warm' | 'cool';
 
@@ -28,11 +32,17 @@ export interface CategoryCount extends CategoryInfo {
 
 /** State of the latest thread started from a post. Plot fields are null until the analysis is done. */
 export interface CardStory {
+  threadId: number;
   threadStatus: ThreadStatus;
   threadError: string | null;
   plot: string | null;
   shockType: string | null;
   antagonist: string | null;
+  /** Accepted heroes of the thread, and how far their posts are. */
+  heroes: number;
+  writing: number;
+  written: number;
+  posted: number;
 }
 
 /** One card of the "Продолжить нить" feed. */
@@ -41,7 +51,11 @@ export interface FeedCard {
   url: string;
   author: string;
   text: string;
+  /** What the post tells, in Russian; null until it is written. */
+  retelling: string | null;
   postedAt: string;
+  /** The post's picture or the still of its video; null when it has none or was not read yet. */
+  media: PostMedia | null;
   views: number;
   /** Views gained per hour, null until there are two measurements. */
   tempoPerHour: number | null;
@@ -73,6 +87,8 @@ export interface FeedResponse {
   niche: NicheInfo;
   total: number;
   readyThreads: number;
+  /** Why no new posts come in, in words for the operator; null while the agents work. */
+  stalled: string | null;
   categories: CategoryCount[];
   cards: FeedCard[];
 }
@@ -103,7 +119,7 @@ export interface CreateThreadResponse {
   rejected: { input: string; reason: string }[];
 }
 
-export type AccountStatus = 'active' | 'paused' | 'logged_out' | 'limited';
+export type AccountStatus = 'active' | 'paused' | 'logged_out' | 'limited' | 'suspended';
 
 export interface AccountTask {
   kind: 'read_source' | 'remeasure' | 'search';
@@ -163,6 +179,8 @@ export interface ThreadCandidate {
   sources: { url: string; title: string | null }[];
   /** pending = not looked for yet, found = clip below, none = nothing suitable, error = could not check. */
   clipState: 'pending' | 'found' | 'none' | 'error';
+  /** The thread is still going to look for a clip by itself. */
+  clipWaiting: boolean;
   clipNote: string | null;
   clip: {
     youtubeId: string;
@@ -170,10 +188,28 @@ export interface ThreadCandidate {
     channel: string | null;
     startS: number;
     endS: number;
-    speaker: 'hero' | 'counterpart';
+    /** unknown = the clip was chosen by what is seen, who speaks in it was not asked. */
+    speaker: 'hero' | 'counterpart' | 'unknown';
     quote: string | null;
+    /** true = the event itself is in the frame, false = it is only talked about, null = the frames were not looked at. */
+    showsAction: boolean | null;
+    /** What is seen in the frames, one sentence. */
+    seenNote: string | null;
     /** The cut file: none = not made yet, ready = can be downloaded, error = could not be made (see note). */
-    file: { clipId: number; state: 'none' | 'ready' | 'error'; note: string | null; bytes: number | null; durationS: number | null; width: number | null; height: number | null };
+    file: {
+      clipId: number;
+      state: 'none' | 'ready' | 'error';
+      note: string | null;
+      bytes: number | null;
+      durationS: number | null;
+      width: number | null;
+      height: number | null;
+      /** How the file is dressed; null = the clean cut. */
+      style: ClipStyle | null;
+      /** Size of the clean cut: what an upright frame is taken from. */
+      cleanWidth: number | null;
+      cleanHeight: number | null;
+    };
   } | null;
   /** Whether X already has posts about this story. */
   xCheck: {
@@ -182,8 +218,34 @@ export interface ThreadCandidate {
     /** Posts that mention the hero inside the repeat window, biggest first. */
     posts: { url: string; authorHandle: string; text: string; postedAt: string; views: number | null; sameStory: boolean | null }[];
   };
-  /** Ready text of the post, or null while it is being written. */
+  /** Text of the post, or null when nobody asked to write it yet. */
   postText: string | null;
+  /** What the fact check found in the text. An empty phrase is a remark about the whole text. */
+  remarks: Remark[];
+  /** Facts with links were collected for the post, see /api/candidates/:id/facts. */
+  hasFacts: boolean;
+  /** The text as it stands was compared with the collected facts. False after a change by hand. */
+  checked: boolean;
+  /** There is an earlier text to go back to. */
+  canUndo: boolean;
+  /** What is being done with the post now, or how the last attempt failed. */
+  job: PostJob | null;
+  /** How big the person is: best video on YouTube, best post on X in 21 days, Wikipedia readers a day. */
+  figures: { youtubeMax: number | null; xBest21d: number | null; wikiPerDay: number | null };
+  /** The niche's posts about the hero in the last 30 days, biggest first. */
+  monthPosts: { url: string; author: string; views: number | null }[];
+  /** When the team marked the post as published on X; null for a draft. */
+  postedAt: string | null;
+}
+
+/** A card of the "Посты" section: a hero whose text or clip is ready, with the thread it came from. */
+export interface PostDraft {
+  /** Put away by the operator. */
+  hidden: boolean;
+  threadId: number;
+  plot: string | null;
+  createdAt: string;
+  hero: ThreadCandidate;
 }
 
 export interface ThreadDetail {
@@ -219,12 +281,13 @@ export interface ThreadSummary {
 
 /** Why the filters turned a candidate down, in the operator's words. */
 export const REJECT_REASON_TEXT: Record<string, string> = {
-  minor: 'в истории несовершеннолетний',
+  minor: 'права или безопасность несовершеннолетнего',
   no_sources: 'меньше двух источников',
   year_unknown: 'год истории не установлен, нужна ручная проверка',
   before_min_year: 'история старше допустимого года',
   recent_repeat: 'ниша недавно постила про этого героя',
   low_fame: 'герой недостаточно известен',
+  facts_unknown: 'Wikidata не ответила: возраст и известность не проверены',
 };
 
 /** Everything the "Аналитика" tab shows. */
@@ -234,7 +297,7 @@ export interface Analytics {
   /** Posts of the feed window by category. */
   categories: { name: string; posts: number; hits: number; hitViews: number }[];
   /** Heroes the niche posted about most in the last 30 days. */
-  heroes: { name: string; posts: number; bestViews: number; fame: number | null }[];
+  heroes: { name: string; posts: number; /** Null: the views of these posts were never measured. */ bestViews: number | null; fame: number | null }[];
   /** Threads of the last 30 days. */
   threads: { status: ThreadStatus; count: number }[];
   candidates: { accepted: number; rejected: number; manual: number; reasons: { reason: string; count: number }[] };

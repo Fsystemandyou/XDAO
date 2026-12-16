@@ -13,6 +13,12 @@ Thumbs.db
 
 # Cut clips
 media/
+# Daily copies of the database
+backups/
 # what agent:probe writes
 probe.txt
 probe-posts.html
+
+# Входящие файлы постов (данные, не код)
+/inbox/done/
+/inbox/bad/

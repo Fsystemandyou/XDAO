@@ -1,5 +1,6 @@
 import {
   buildCard,
+  collectStalled,
   countCategories,
   sortByViews,
   type CategoryTone,
@@ -41,7 +42,11 @@ type PostRow = {
   url: string;
   author_handle: string;
   text: string;
+  text_cut: boolean;
+  retelling: string | null;
   posted_at: Date;
+  media_url: string | null;
+  media_kind: 'image' | 'video' | null;
   involves_minor: boolean;
   labeled: boolean;
   hero_id: number | null;
@@ -56,11 +61,16 @@ type PostRow = {
   repeats: number;
   continuations: number;
   best_continuation_views: string | null;
+  thread_id: number | null;
   thread_status: ThreadStatus | null;
   thread_error: string | null;
   plot: string | null;
   shock_type: string | null;
   story_antagonist: string | null;
+  story_heroes: number | null;
+  story_writing: number | null;
+  story_written: number | null;
+  story_posted: number | null;
 }
 
 // Posts of the niche inside its time window whose latest view count passed the threshold.
@@ -71,7 +81,7 @@ with latest as (
   order by post_id, measured_at desc
 )
 select
-  p.id, p.url, p.author_handle, p.text, p.posted_at, p.involves_minor,
+  p.id, p.url, p.author_handle, p.text, p.text_cut, p.retelling, p.posted_at, p.media_url, p.media_kind, p.involves_minor,
   (p.labeled_at is not null) as labeled,
   h.id as hero_id, h.name as hero_name, h.descriptor, h.birth_year, h.has_wiki, h.image_url,
   c.slug as category_slug, c.name as category_name, c.tone as category_tone,
@@ -83,14 +93,20 @@ select
      join thread_posts tp on tp.thread_id = t.id
      join latest l2 on l2.post_id = tp.post_id
     where t.source_post_id = p.id) as best_continuation_views,
-  st.thread_status, st.thread_error, st.plot, st.shock_type, st.story_antagonist
+  st.thread_id, st.thread_status, st.thread_error, st.plot, st.shock_type, st.story_antagonist,
+  st.story_heroes, st.story_writing, st.story_written, st.story_posted
 from x_posts p
 join latest l on l.post_id = p.id
 left join heroes h on h.id = p.hero_id
 left join categories c on c.id = p.category_id
 left join lateral (
-  select t.status as thread_status, t.error as thread_error,
-         a.plot, a.shock_type, a.antagonist as story_antagonist
+  select t.id as thread_id, t.status as thread_status, t.error as thread_error,
+         a.plot, a.shock_type, a.antagonist as story_antagonist,
+         (select count(*)::int from candidates k where k.thread_id = t.id and k.status = 'accepted') as story_heroes,
+         (select count(*)::int from candidates k where k.thread_id = t.id and exists (
+            select 1 from post_jobs j where j.candidate_id = k.id and j.kind = 'write' and j.state in ('queued', 'running'))) as story_writing,
+         (select count(*)::int from candidates k where k.thread_id = t.id and k.post_text is not null) as story_written,
+         (select count(*)::int from candidates k where k.thread_id = t.id and k.posted_at is not null) as story_posted
     from threads t
     left join plot_analyses a on a.thread_id = t.id
    where t.source_post_id = p.id
@@ -107,8 +123,10 @@ function toFeedRow(r: PostRow): FeedRow {
     postId: r.id,
     url: r.url,
     author: r.author_handle,
-    text: r.text,
+    text: r.text_cut ? `${r.text}…` : r.text,
+    retelling: r.retelling,
     postedAt: r.posted_at.toISOString(),
+    media: r.media_url && r.media_kind ? { url: r.media_url, kind: r.media_kind } : null,
     involvesMinor: r.involves_minor,
     labeled: r.labeled,
     hero:
@@ -129,8 +147,9 @@ function toFeedRow(r: PostRow): FeedRow {
     repeats: r.repeats,
     continuations: r.continuations,
     bestContinuationViews: r.best_continuation_views === null ? null : Number(r.best_continuation_views),
-    story: r.thread_status
-      ? { threadStatus: r.thread_status, threadError: r.thread_error, plot: r.plot, shockType: r.shock_type, antagonist: r.story_antagonist }
+    story: r.thread_id !== null && r.thread_status
+      ? { threadId: r.thread_id, threadStatus: r.thread_status, threadError: r.thread_error, plot: r.plot, shockType: r.shock_type, antagonist: r.story_antagonist,
+          heroes: r.story_heroes ?? 0, writing: r.story_writing ?? 0, written: r.story_written ?? 0, posted: r.story_posted ?? 0 }
       : null,
   };
 }
@@ -176,8 +195,17 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
     [niche.id],
   );
 
+  const agents = await db.query<{ accounts: number; active: number; seen_at: Date | null }>(
+    `select count(*)::int as accounts, (count(*) filter (where status = 'active'))::int as active,
+            max(last_seen_at) filter (where status = 'active') as seen_at
+       from accounts where niche_id = $1`,
+    [niche.id],
+  );
+  const a = agents.rows[0];
+
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
+    stalled: collectStalled({ accounts: a?.accounts ?? 0, active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null }, new Date()),
     total: cards.length,
     readyThreads: ready.rows[0]?.n ?? 0,
     categories: countCategories(cards, categories.rows),

@@ -35,6 +35,7 @@ export async function planXChecks(nicheId: number, now = new Date()): Promise<nu
        join niches n on n.id = t.niche_id
       where t.niche_id = $1
         and c.status = 'accepted'
+        and c.posted_at is null and c.hidden_at is null
         and t.status <> 'failed'
         and t.created_at > now() - make_interval(days => $2::int)
       order by 5 nulls first, c.id`,

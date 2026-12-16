@@ -91,7 +91,7 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     windowHours: niche.windowHours,
     minViews: niche.minViews,
     categories: categories.rows.map((r) => ({ name: r.name, posts: r.posts, hits: r.hits, hitViews: Number(r.hit_views) })),
-    heroes: heroes.rows.map((r) => ({ name: r.name, posts: r.posts, bestViews: Number(r.best_views ?? 0), fame: r.fame_score })),
+    heroes: heroes.rows.map((r) => ({ name: r.name, posts: r.posts, bestViews: r.best_views === null ? null : Number(r.best_views), fame: r.fame_score })),
     threads: threads.rows,
     candidates: { ...totals, reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) },
     clips,

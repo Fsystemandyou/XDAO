@@ -30,7 +30,7 @@ function Spark({ values }: { values: number[] }) {
 const THREAD_NOTE: Record<CardStory['threadStatus'], string> = {
   queued: 'Нить в очереди, разбор сюжета скоро начнётся.',
   analyzing: 'Разбираю сюжет…',
-  searching: 'Сюжет разобран. Поиск героев появится в следующем обновлении.',
+  searching: 'Сюжет разобран, идёт поиск героев.',
   filtering: 'Идёт отсев найденных героев.',
   clipping: 'Идёт поиск клипов.',
   done: 'Нить завершена.',
@@ -39,7 +39,7 @@ const THREAD_NOTE: Record<CardStory['threadStatus'], string> = {
 };
 
 /** What the latest thread found out about the post's plot. */
-function Story({ story }: { story: CardStory | null }) {
+export function Story({ story }: { story: CardStory | null }) {
   if (!story) {
     return <p className="story-note">Разбор сюжета, типа шока и противника появится после запуска нити.</p>;
   }
@@ -71,83 +71,97 @@ function Story({ story }: { story: CardStory | null }) {
   );
 }
 
+/** The post's picture with the numbers on it. Without a picture: the hero's photo, then their initials. */
+export function Shot({ card, onClick, label }: { card: FeedCard; onClick: () => void; label: string }) {
+  const [broken, setBroken] = useState(false);
+  const src = card.media?.url ?? card.hero?.imageUrl ?? null;
+  return (
+    <button type="button" className="shot" onClick={onClick} aria-label={label}>
+      {src && !broken ? (
+        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+      ) : (
+        <span className="shot-none" aria-hidden="true">
+          {card.hero ? initials(card.hero.name) : 'без картинки'}
+        </span>
+      )}
+      {card.media?.kind === 'video' && (
+        <span className="shot-play" aria-hidden="true">
+          ▶
+        </span>
+      )}
+    </button>
+  );
+}
+
 interface Props {
   card: FeedCard;
   run: RunState | null;
   onRun: (postId: string) => void;
+  /** Opens the post's window. */
+  onOpen: (postId: string) => void;
+  onThread: (threadId: number) => void;
 }
 
-export function Card({ card, run, onRun }: Props) {
-  const [open, setOpen] = useState(false);
-  const name = card.hero?.name ?? 'Герой не определён';
+export function Card({ card, run, onRun, onOpen, onThread }: Props) {
   const tone = card.category?.tone ?? 'cool';
+  // A stopped thread gave nothing to open: offer a new search instead.
+  const thread = card.story && card.story.threadStatus !== 'failed' ? card.story : null;
 
   return (
-    <article className="card">
-      <header className="card-head">
-        {card.hero?.imageUrl ? (
-          <img className="avatar" src={card.hero.imageUrl} alt="" loading="lazy" />
-        ) : (
-          <span className="avatar avatar-blank" aria-hidden="true">
-            {card.hero ? initials(card.hero.name) : '?'}
-          </span>
-        )}
-        <div className="who">
-          <h2>{name}</h2>
-          {card.category && <span className={`tag tone-${tone}`}>{card.category.name}</span>}
-        </div>
-        <a className="reach" href={card.url} target="_blank" rel="noreferrer" title="Открыть пост в X">
-          <strong>{compactNumber(card.views)}</strong>
-          <span>просмотров</span>
-        </a>
-      </header>
-
-      {card.hero && (card.hero.descriptor || card.hero.hasWiki || card.hero.birthYear !== null) && (
-        <p className="descriptor">
-          {card.hero.descriptor}
-          {card.hero.birthYear !== null && !card.hero.descriptor?.includes(String(card.hero.birthYear)) && (
-            <> (род. {card.hero.birthYear})</>
-          )}
-          {card.hero.hasWiki && <span className="wiki">wiki</span>}
+    <article className="card feed-card">
+      <div className="shot-box">
+        <Shot card={card} onClick={() => onOpen(card.postId)} label={`Открыть пост: ${card.hero?.name ?? '@' + card.author}`} />
+        <p className="shot-views">
+          <strong>{compactNumber(card.views)}</strong> просм.
         </p>
-      )}
-
-      <div className="facts">
         {card.tempoPerHour !== null && (
-          <span className="fact">
+          <p className="shot-tempo">
             темп +{compactNumber(card.tempoPerHour)}/ч
             <Spark values={card.spark} />
-          </span>
+          </p>
         )}
-        {card.continuations > 0 && (
-          <span className="fact fact-ours">
-            продолжений {card.continuations}
-            {card.bestContinuationViews !== null && <> · лучшее {compactNumber(card.bestContinuationViews)}</>}
-          </span>
-        )}
-        {card.repeats > 0 && <span className="fact fact-quiet">повторов {card.repeats}</span>}
       </div>
+
+      <div className="who">
+        <h2>{card.hero?.name ?? 'Герой не определён'}</h2>
+        {card.category && <span className={`tag tone-${tone}`}>{card.category.name}</span>}
+      </div>
+      <p className="post">{card.text}</p>
 
       <p className="byline">
         @{card.author} · {agoLabel(card.postedAt)}
       </p>
-      <p className={open ? 'post is-open' : 'post'}>{card.text}</p>
-
-      <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {open ? 'Свернуть' : 'О чём история'}
-      </button>
-      {open && <Story story={card.story} />}
+      {(card.continuations > 0 || card.repeats > 0) && (
+        <div className="facts">
+          {card.story && card.story.heroes > 0 && <span className="fact">героев: {card.story.heroes}</span>}
+          {card.story && card.story.writing > 0 && <span className="fact fact-warn">пишут: {card.story.writing}</span>}
+          {card.story && card.story.written > 0 && <span className="fact">постов: {card.story.written}</span>}
+          {card.story && card.story.posted > 0 && <span className="fact fact-ours">запостили: {card.story.posted}</span>}
+          {card.continuations > 0 && (
+            <span className="fact fact-ours">
+              нитей {card.continuations}
+              {card.bestContinuationViews !== null && <> · лучшее {compactNumber(card.bestContinuationViews)}</>}
+            </span>
+          )}
+          {card.repeats > 0 && <span className="fact fact-quiet">повторов {card.repeats}</span>}
+        </div>
+      )}
 
       <footer className="card-foot">
-        <span className="foot-label">Новый поиск</span>
-        <button
-          type="button"
-          className="btn btn-wide"
-          disabled={!card.canContinue || run?.kind === 'busy'}
-          onClick={() => onRun(card.postId)}
-        >
-          + Похожий сюжет
-        </button>
+        <div className="post-buttons">
+          <button type="button" className="btn" onClick={() => onOpen(card.postId)}>
+            О чём история
+          </button>
+          {thread ? (
+            <button type="button" className="btn btn-solid" onClick={() => onThread(thread.threadId)}>
+              Открыть нить
+            </button>
+          ) : (
+            <button type="button" className="btn" disabled={!card.canContinue || run?.kind === 'busy'} onClick={() => onRun(card.postId)}>
+              + Похожий сюжет
+            </button>
+          )}
+        </div>
         {card.blockedReason && <p className="run-note is-error">{card.blockedReason}</p>}
         {run && (
           <p className={`run-note is-${run.kind}`} role="status">

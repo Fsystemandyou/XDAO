@@ -1,6 +1,7 @@
+import Fastify from 'fastify';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { Auth, SESSION_COOKIE, clearedCookie, readCookie, sessionCookie, startupProblem } from '../src/auth';
+import { Auth, SESSION_COOKIE, clearedCookie, readCookie, sessionCookie, startupProblem, needsSession } from '../src/auth';
 
 describe('panel login', () => {
   it('is off without a password', () => {
@@ -64,5 +65,22 @@ describe('panel login', () => {
     assert.ok(startupProblem('0.0.0.0', '')?.includes('PANEL_PASSWORD не задан'));
     assert.ok(startupProblem('0.0.0.0', 'short')?.includes('короче'));
     assert.equal(startupProblem('0.0.0.0', 'long-enough-pass'), null);
+  });
+});
+
+describe('what is closed by the password', () => {
+  it('cannot be reached by another spelling of the address', async () => {
+    const app = Fastify();
+    app.addHook('onRequest', async (req, reply) => {
+      if (needsSession(req.routeOptions.url)) return reply.code(401).send();
+    });
+    app.get('/api/threads/:id', async () => 'secret');
+    app.get('/api/session', async () => 'open');
+    app.get('/', async () => 'page');
+    for (const url of ['/api/threads/1', '/%61pi/threads/1', '/api/%74hreads/1', '/api/threads/1?x=/api/session']) {
+      assert.equal((await app.inject({ url })).statusCode, 401, url);
+    }
+    for (const url of ['/api/session', '/']) assert.equal((await app.inject({ url })).statusCode, 200, url);
+    await app.close();
   });
 });

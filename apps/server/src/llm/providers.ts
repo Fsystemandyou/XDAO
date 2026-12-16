@@ -13,18 +13,36 @@ export const llmMode = (): 'subscription' | 'api' => (env('LLM_MODE', 'subscript
 // search_web tool is on by default, so the same command serves the hero search.
 const DEFAULT_GEMINI_CLI = 'agy --input-format stream-json --output-format stream-json';
 // Claude Code started without --model uses the account's default, the largest model, which this
-// work does not need and which spends the subscription's limit fastest. Labels, the plot of a post
-// and short texts go to the small model; the hero search, where real people and real links must
-// be right, to the middle one. Flags as in Claude Code's CLI reference, December 2026.
+// work does not need and which spends the subscription's limit fastest. Labels and short texts go
+// to the small model; the hero search, where real people and real links must be right, to the middle
+// one. So does the plot of the source post: it is one call per thread and the whole search follows
+// from it, and the small model blurred it (a thread about one thing then looked for another). Flags as in Claude Code's CLI reference, December 2026.
 const DEFAULT_CLAUDE_CLI = 'claude -p --output-format json --model haiku --effort medium';
+const DEFAULT_CLAUDE_PLOT_CLI = 'claude -p --output-format json --model sonnet --effort medium';
 // For the hero search the tools must be allowed to use the web.
 const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --model sonnet --effort medium --allowedTools "WebSearch,WebFetch"';
+
+// Looking at frames of a video. The pictures come inside the message, so every built-in tool is
+// switched off (--tools "") and no outside server is connected: the model can only look and answer.
+const DEFAULT_CLAUDE_VISION_CLI =
+  'claude -p --input-format stream-json --output-format stream-json --verbose --model sonnet --effort medium --tools "" --strict-mcp-config';
 
 function promptMode(value: string): CliProvider['promptVia'] {
   return value === 'file' || value === 'stdin' || value === 'stream-json' ? value : 'stdin';
 }
 
-export function cliProviderConfigs(search = false): CliProvider[] {
+/** What a call is for: each job has its own command line. */
+export type LlmJob = 'small' | 'plot' | 'search';
+
+function claudeCommand(job: LlmJob): string {
+  if (job === 'search') return env('CLAUDE_CLI_SEARCH_COMMAND', DEFAULT_CLAUDE_SEARCH_CLI);
+  // Somebody who set a command of their own (another path, other flags) gets it here as well.
+  if (job === 'plot') return env('CLAUDE_CLI_PLOT_COMMAND', env('CLAUDE_CLI_COMMAND', DEFAULT_CLAUDE_PLOT_CLI));
+  return env('CLAUDE_CLI_COMMAND', DEFAULT_CLAUDE_CLI);
+}
+
+export function cliProviderConfigs(job: LlmJob = 'small'): CliProvider[] {
+  const search = job === 'search';
   const timeoutMs = Number(search ? env('LLM_SEARCH_TIMEOUT_SECONDS', '420') : env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000;
   const known: Record<string, CliProvider> = {
     gemini: {
@@ -35,7 +53,7 @@ export function cliProviderConfigs(search = false): CliProvider[] {
     },
     claude: {
       name: 'claude-cli',
-      command: search ? env('CLAUDE_CLI_SEARCH_COMMAND', DEFAULT_CLAUDE_SEARCH_CLI) : env('CLAUDE_CLI_COMMAND', DEFAULT_CLAUDE_CLI),
+      command: claudeCommand(job),
       promptVia: promptMode(env('CLAUDE_CLI_PROMPT', 'stdin')),
       timeoutMs,
     },
@@ -46,6 +64,22 @@ export function cliProviderConfigs(search = false): CliProvider[] {
     .filter((p): p is CliProvider => Boolean(p));
 }
 
-export function cliProviders(search = false): Provider[] {
-  return cliProviderConfigs(search).map((p) => ({ name: p.name, generate: (prompt: string) => runCli(p, prompt) }));
+/**
+ * Who looks at pictures. Only Claude Code for now: how agy takes pictures has not been checked.
+ * Null when LLM_ORDER leaves Claude out: its subscription is then not touched for this either,
+ * and clips are chosen by subtitles alone.
+ */
+export function visionProviderConfig(): CliProvider | null {
+  const allowed = env('LLM_ORDER', 'gemini,claude').split(',').some((key) => key.trim().toLowerCase() === 'claude');
+  if (llmMode() === 'api' || !allowed) return null;
+  return {
+    name: 'claude-cli',
+    command: env('CLAUDE_CLI_VISION_COMMAND', DEFAULT_CLAUDE_VISION_CLI),
+    promptVia: 'claude-message',
+    timeoutMs: Number(env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000,
+  };
+}
+
+export function cliProviders(job: LlmJob = 'small'): Provider[] {
+  return cliProviderConfigs(job).map((p) => ({ name: p.name, generate: (prompt: string) => runCli(p, prompt) }));
 }

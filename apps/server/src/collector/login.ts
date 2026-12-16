@@ -21,7 +21,7 @@ import { checkSession, openPlainWindow, signInDriven } from './signin';
 const RESULT_NOTES: Record<Exclude<SessionState, 'ok'>, string> = {
   logged_out: 'X просит войти: вход не сохранился. Статус аккаунта не менял. Повторите вход.',
   limited: 'X показал проверку или ограничение. Статус аккаунта не менял. Пройдите проверку в обычном браузере и повторите вход позже.',
-  suspended: 'X заблокировал этот аккаунт (на главной странице написано, что он suspended). Для сбора он не используется. Подключите другой аккаунт.',
+  suspended: 'X заблокировал этот аккаунт (на главной странице написано, что он suspended). Для сбора он не используется.',
   unknown: 'Ленту X я не увидел, статус аккаунта не менял. Повторите вход, если нужно.',
 };
 
@@ -73,8 +73,8 @@ async function main(): Promise<void> {
   } else {
     if (state === 'suspended') {
       await pool.query(
-        `update accounts set status = 'limited', note = $2, status_changed_at = now() where id = $1`,
-        [accountId, 'X заблокировал этот аккаунт (suspended). Сбор с него не ведётся; подключите другой аккаунт.'],
+        `update accounts set status = 'suspended', note = $2, status_changed_at = now() where id = $1`,
+        [accountId, 'На главной странице X написано: «Your account is suspended».'],
       );
     }
     console.log(RESULT_NOTES[state]);

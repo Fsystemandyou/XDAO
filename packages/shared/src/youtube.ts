@@ -4,6 +4,7 @@
  * Everything here is text processing, testable without a network.
  */
 import { extractJson } from './json';
+import { normalizeName } from './names';
 
 const ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -128,12 +129,16 @@ export interface VideoCandidate {
   why: string | null;
 }
 
-export function buildVideoSearchPrompt(req: { heroName: string; story: string; counterpart: string | null; max: number }): string {
+/** For a story where there was something to see, the recording of the event itself is the best video. */
+const eventFirst = (action?: string | null) =>
+  action ? `\nBest of all: the recording of the event itself, as it was broadcast or filmed: ${action}. Such a video fits even if nobody in it talks about the event.\n` : '';
+
+export function buildVideoSearchPrompt(req: { heroName: string; story: string; counterpart: string | null; max: number; action?: string | null }): string {
   return `You are a research assistant for an editorial team. Use web search for this task.
 
 Find up to ${req.max} YouTube videos in which ${req.heroName}${req.counterpart ? ` (or the other side of the story: ${req.counterpart})` : ''} personally talks on camera about this story:
 ${req.story}
-
+${eventFirst(req.action)}
 Good: interviews, talk shows, podcasts with video, press conferences, court or hearing footage, documentaries with the person speaking.
 Bad: news voice-overs, commentary channels, compilations with a narrator, slideshows of photos with audio, fan edits, reaction videos (somebody watching and commenting on another video), re-uploads by fan channels, copies with subtitles of another language burned into the picture. Prefer the original upload: the channel of the show, the broadcaster, the publication or the person.
 
@@ -196,6 +201,16 @@ export interface FoundVideo {
   title: string;
   channel: string | null;
   durationS: number | null;
+  views: number | null;
+}
+
+/** The most viewed video that names the person in its title: how big the person is on YouTube. */
+export function bestViews(videos: FoundVideo[], heroName: string): number | null {
+  const wanted = normalizeName(heroName);
+  const last = wanted.split(' ').pop() ?? '';
+  const views = videos.filter((v) => last.length > 2 && ` ${normalizeName(v.title)} `.includes(` ${last} `)).map((v) => v.views ?? 0);
+  const best = Math.max(0, ...views);
+  return best > 0 ? best : null;
 }
 
 /** Asks for search phrases. The story is in Russian and YouTube has to be asked in English. */
@@ -208,12 +223,19 @@ Rules:
 - Every show, host, interviewer, documentary and event that the story names gets a phrase of its own, also one mentioned only in passing. Then one phrase with the subject or the place.
 - Make them different from each other: if one finds nothing, another should.
 - Neutral words only, the way a programme would title the video. Long or explicit phrases return an empty page.
+- If the event itself happened in front of cameras, the first two phrases look for the recording of it: the name, the show or the event, the year.
 
-Return "queries": the list of phrases.`;
+Also describe what a camera would have shown, in "action": one English sentence about the physical action at the heart of the story, with the place and, if known, the clothes and the people around. null when there was nothing to see: somebody said, wrote, signed or learned something, or it happened where no camera could be.
+
+Return "queries" (the list of phrases) and "action".`;
 }
 
 export function videoQueriesSchema(): Record<string, unknown> {
-  return { type: 'object', properties: { queries: { type: 'array', items: { type: 'string' } } }, required: ['queries'] };
+  return {
+    type: 'object',
+    properties: { queries: { type: 'array', items: { type: 'string' } }, action: { type: ['string', 'null'] } },
+    required: ['queries', 'action'],
+  };
 }
 
 /** The phrases from the answer, cleaned, each once, and always a plain "<name> interview" at the end. */
@@ -253,16 +275,16 @@ export function parseYtSearch(output: string): FoundVideo[] {
     const durationS = typeof row.duration === 'number' ? row.duration : null;
     if (durationS !== null && durationS < VIDEO_MIN_S) continue;
     if (row.live_status === 'is_live' || row.live_status === 'is_upcoming') continue;
-    out.push({ youtubeId: row.id, title, channel: short(row.channel ?? row.uploader, 100), durationS });
+    out.push({ youtubeId: row.id, title, channel: short(row.channel ?? row.uploader, 100), durationS, views: typeof row.view_count === 'number' ? row.view_count : null });
   }
   return out;
 }
 
-export function buildVideoPickPrompt(req: { heroName: string; story: string; counterpart: string | null; videos: FoundVideo[]; max: number }): string {
+export function buildVideoPickPrompt(req: { heroName: string; story: string; counterpart: string | null; videos: FoundVideo[]; max: number; action?: string | null }): string {
   const lines = req.videos.map((v) => JSON.stringify({ id: v.youtubeId, title: v.title, channel: v.channel, length: v.durationS === null ? null : clock(v.durationS) }));
   return `Below are YouTube search results. Choose up to ${req.max} videos in which ${req.heroName}${req.counterpart ? ` (or the other side of the story: ${req.counterpart})` : ''} most likely talks on camera about this story:
 ${req.story}
-
+${eventFirst(req.action)}
 Good: interviews, talk shows, podcasts, documentaries, on the channel of the show, the broadcaster, the publication or the person. A news piece is acceptable when it plainly shows the person speaking.
 Bad: reaction videos, commentary channels, compilations, fan re-uploads, copies with subtitles of another language, videos about somebody else, videos on another subject.
 

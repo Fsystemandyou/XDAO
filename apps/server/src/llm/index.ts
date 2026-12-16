@@ -6,26 +6,17 @@
  *   when Gemini's quota runs out. No API keys.
  * LLM_MODE=api: Gemini REST API with GEMINI_API_KEY.
  */
+import { PURPOSE_NAMES } from './purposes';
 import { pool } from '../db';
 import { ProviderChain, type ChainEvent } from './chain';
-import { cliProviders, env, llmMode } from './providers';
+import { QuotaError, runCli } from './cli';
+import { cliProviders, env, llmMode, visionProviderConfig } from './providers';
 import { geminiConfigured, generateJson as geminiApiJson } from './gemini';
 
 export { QuotaError } from './cli';
 export { llmMode } from './providers';
 
 /** Names of the calls as they appear in the dispatcher window. */
-const PURPOSE_NAMES: Record<string, string> = {
-  label_posts: 'разметка постов',
-  plot_analysis: 'разбор сюжета',
-  hero_search: 'поиск героев',
-  video_queries: 'запросы для YouTube',
-  video_pick: 'выбор роликов',
-  clip_moment: 'момент в клипе',
-  x_same_story: 'та же история в X',
-  post_text: 'текст поста',
-};
-
 function logEvent(purpose: string) {
   return (event: ChainEvent) => {
     // One line per call in the window of whoever made it, so a slow or failing tool is visible at once.
@@ -47,12 +38,22 @@ function logEvent(purpose: string) {
 }
 
 // One chain for the whole process, so a provider that ran out of quota stays rested across calls.
-let currentPurpose = 'unknown';
+// Every call says itself what it was for: several run at once.
 const fallbackOnError = env('LLM_FALLBACK_ON_ERROR', '0') === '1';
 const chain = new ProviderChain(
   cliProviders(),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
-  (event) => logEvent(currentPurpose)(event),
+  logEvent('unknown'),
+  Date.now,
+  fallbackOnError,
+);
+
+// The plot of the source post and the posts themselves go to a stronger model, see providers.ts.
+const STRONGER = new Set(['plot_analysis', 'post_text', 'post_check', 'post_edit']);
+const plotChain = new ProviderChain(
+  cliProviders('plot'),
+  Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
+  (event) => logEvent('plot_analysis')(event),
   Date.now,
   fallbackOnError,
 );
@@ -94,13 +95,12 @@ ${NO_TOOLS}
 
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
-  currentPurpose = purpose;
-  return chain.generate(full);
+  return (STRONGER.has(purpose) ? plotChain : chain).generate(full, logEvent(purpose));
 }
 
 // The hero search uses its own command lines (web access allowed) and its own quota bookkeeping.
 const searchChain = new ProviderChain(
-  cliProviders(true),
+  cliProviders('search'),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
   (event) => logEvent('hero_search')(event),
   Date.now,
@@ -108,9 +108,9 @@ const searchChain = new ProviderChain(
 );
 
 /** Like generateJson, but the model is allowed to search the web. Several calls may run at once. */
-export async function generateSearchJson(prompt: string, schema: Record<string, unknown>): Promise<{ text: string; provider: string }> {
+export async function generateSearchJson(prompt: string, schema: Record<string, unknown>, purpose = 'hero_search'): Promise<{ text: string; provider: string }> {
   if (llmMode() === 'api') {
-    return { text: await geminiApiJson(prompt, schema, 'hero_search', true), provider: 'gemini-api' };
+    return { text: await geminiApiJson(prompt, schema, purpose, true), provider: 'gemini-api' };
   }
   const full = `${prompt}
 
@@ -118,5 +118,29 @@ ${WEB_ONLY}
 
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
-  return searchChain.generate(full);
+  return searchChain.generate(full, logEvent(purpose));
+}
+
+const vision = visionProviderConfig();
+
+/** Whether anybody can look at pictures here. */
+export const visionConfigured = () => vision !== null;
+
+/** Like generateJson, but about pictures (JPEG), which travel inside the message. */
+export async function generateVisionJson(prompt: string, images: Buffer[], schema: Record<string, unknown>): Promise<{ text: string; provider: string }> {
+  if (!vision) throw new Error('Смотреть кадры некому: в LLM_ORDER нет claude.');
+  const full = `${prompt}
+
+Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
+${JSON.stringify(schema)}`;
+  const started = Date.now();
+  try {
+    const text = await runCli(vision, full, images);
+    logEvent('clip_look')({ provider: vision.name, status: 'ok', ms: Date.now() - started });
+    return { text, provider: vision.name };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    logEvent('clip_look')({ provider: vision.name, status: err instanceof QuotaError ? 'quota' : 'error', error, ms: Date.now() - started });
+    throw err;
+  }
 }

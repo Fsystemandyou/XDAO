@@ -60,6 +60,11 @@ export const config = {
 
   /** Cut clips are stored here. */
   mediaDir: resolve(repoRoot, process.env.MEDIA_DIR ?? 'media'),
+  /** Daily copies of the database, see backup.ts. */
+  backupDir: resolve(repoRoot, process.env.BACKUP_DIR?.trim() || 'backups'),
+  /** Folder an outside collector drops JSON files of posts into; the dispatcher reads them. */
+  inboxDir: resolve(repoRoot, process.env.INBOX_DIR?.trim() || 'inbox'),
+  pgDumpCommand: process.env.PG_DUMP_COMMAND?.trim() || '',
   ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',
   /** Full path to deno.exe when it is not on PATH: yt-dlp needs a JavaScript runtime for YouTube. */
   ytdlpJsRuntime: process.env.YTDLP_DENO_PATH?.trim() || '',
