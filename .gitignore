@@ -22,3 +22,8 @@ probe-posts.html
 # Входящие файлы постов (данные, не код)
 /inbox/done/
 /inbox/bad/
+
+# Working files of the outside collector
+/parser_state.txt
+/source_idx.txt
+/sources.txt
