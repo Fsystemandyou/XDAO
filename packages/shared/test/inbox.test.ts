@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseInboxFile, postTimeFromId } from '../src/index';
+import { parseInboxFile, postOwnText, postTimeFromId } from '../src/index';
 
 const ID = '2132567935902204172';
 const URL = `https://x.com/hanaraxbt/status/${ID}`;
@@ -72,4 +72,24 @@ describe('parseInboxFile', () => {
     assert.equal(posts.length, 0);
     assert.equal(errors.length, 1);
   });
+});
+
+it('what the page prints around a post is dropped, its own words stay', () => {
+  const body = "A casino's AI said he was a match.\n\nHe wasn't. Doors open at 7:33 PM.";
+  const foot = '5:15 PM · Dec 16, 2026\n·\n109\nViews\n4\nReplying to @Kaivo0x\n\n\nReply';
+  for (const clock of ['', '00:00\n', '00:01 / 02:02\n']) {
+    assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\nFollow\n${body}\n${clock}${foot}`, 'Kaivo0x'), { text: body, cut: false });
+  }
+  assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\n${body}\n${foot}`, 'kaivo0x'), { text: body, cut: false });
+  assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\nFollow\n${foot}`, 'Kaivo0x'), { text: '', cut: false });
+});
+
+it('a copy that stopped halfway is marked as cut', () => {
+  assert.deepEqual(postOwnText('Shotta\n@shottasxbt\nFollow\nShe talks about ', 'shottasxbt'), { text: 'She talks about', cut: true });
+});
+
+it('an ordinary text is left as it came', () => {
+  for (const text of ['Follow\nme', 'Met @Kaivo0x today.\n5:15 PM · Dec 16, 2026\nmore', '  spaces  ']) {
+    assert.deepEqual(postOwnText(text, 'Kaivo0x'), { text, cut: false });
+  }
 });

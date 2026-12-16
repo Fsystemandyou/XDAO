@@ -33,6 +33,25 @@ function pick(item: Record<string, unknown>, ...names: string[]): unknown {
   return undefined;
 }
 
+/** "5:15 PM · Dec 16, 2026" and everything X prints under it, with the player's clock above it if there was one. */
+const FOOTER = /(?:\n\d{1,2}:\d{2}(?:\s*\/\s*\d{1,2}:\d{2})?)?\n\d{1,2}:\d{2}\s[AP]M\s·\s[A-Z][a-z]{2}\s\d{1,2},\s\d{4}(?:\n[\s\S]*)?$/;
+
+/**
+ * A text copied off the page together with what surrounds it: the author's name, "Follow", and at
+ * the end the date, the counters and "Reply". Only the post's own words are kept. Without the date
+ * at the end the copy stopped halfway, so such a text is marked as cut.
+ * A text that does not begin with the author's header is left exactly as it came.
+ */
+export function postOwnText(text: string, handle: string): { text: string; cut: boolean } {
+  const plain = text.replace(/\r\n/g, '\n');
+  const header = new RegExp(`^\\s*(?:[^\\n]*\\n){1,2}@${handle}\\n(?:Follow(?:ing)?\\n)?`, 'i').exec(plain);
+  if (!header) return { text, cut: false };
+  const body = plain.slice(header[0].length);
+  // A post of a picture alone begins with the date at once.
+  const end = FOOTER.exec('\n' + body);
+  return { text: (end ? ('\n' + body).slice(0, end.index) : body).trim(), cut: !end };
+}
+
 function parseOne(item: unknown, index: number): { post?: RawPost; error?: string } {
   const where = `пост ${index + 1}`;
   if (typeof item !== 'object' || item === null || Array.isArray(item)) return { error: `${where}: не объект` };
@@ -42,8 +61,9 @@ function parseOne(item: unknown, index: number): { post?: RawPost; error?: strin
   const parsed = typeof rawUrl === 'string' ? parsePostUrl(rawUrl) : null;
   if (!parsed) return { error: `${where}: нет или не разобрана ссылка на пост (url)` };
 
-  const text = pick(obj, 'text', 'full_text', 'fullText');
-  if (typeof text !== 'string' || text.trim() === '') return { error: `${where} (${parsed.url}): пустой текст (text)` };
+  const rawText = pick(obj, 'text', 'full_text', 'fullText');
+  const { text, cut } = postOwnText(typeof rawText === 'string' ? rawText : '', parsed.handle);
+  if (text.trim() === '') return { error: `${where} (${parsed.url}): пустой текст (text)` };
 
   const views = asNumber(pick(obj, 'views', 'view_count', 'viewCount'));
   if (views === null) return { error: `${where} (${parsed.url}): нет числа просмотров (views)` };
@@ -65,6 +85,7 @@ function parseOne(item: unknown, index: number): { post?: RawPost; error?: strin
       authorHandle: parsed.handle,
       url: parsed.url,
       text,
+      ...(cut ? { textCut: true } : {}),
       postedAt: new Date(postedMs).toISOString(),
       views,
       likes: asNumber(pick(obj, 'likes', 'like_count')),

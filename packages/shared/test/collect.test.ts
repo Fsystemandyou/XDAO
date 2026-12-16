@@ -190,11 +190,13 @@ describe('re-measuring', () => {
 describe('why no new posts come in', () => {
   it('is told when nobody collects, and only then', () => {
     const now = new Date('2026-12-16T08:00:00Z');
-    const said = (active: number, seenAt: string | null, accounts = 2) => collectStalled({ accounts, active, seenAt }, now);
+    const said = (active: number, seenAt: string | null, dataAt: string | null = null) => collectStalled({ active, seenAt, dataAt }, now);
     assert.equal(said(1, '2026-12-16T06:30:00Z'), null);
     assert.match(said(1, '2026-12-16T04:30:00Z')!, /уже 3 ч/);
     assert.match(said(1, null)!, /ещё ни разу/);
-    assert.match(said(0, '2026-12-16T07:59:00Z')!, /нет рабочего аккаунта/);
-    assert.match(said(0, null, 0)!, /не добавлен/);
+    // No account of its own: the files are what counts.
+    assert.equal(said(0, null, '2026-12-16T06:30:00Z'), null);
+    assert.match(said(0, '2026-12-16T07:59:00Z', '2026-12-16T04:30:00Z')!, /уже 3 ч: файлы/);
+    assert.match(said(0, null)!, /inbox не приходят/);
   });
 });

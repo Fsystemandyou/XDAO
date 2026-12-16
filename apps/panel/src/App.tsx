@@ -186,9 +186,6 @@ export function App() {
         {feed?.stalled && (
           <div className="notice notice-error" role="status">
             <span>{feed.stalled}</span>
-            <button type="button" className="btn" onClick={() => go(['accounts'])}>
-              Мои аккаунты
-            </button>
           </div>
         )}
 

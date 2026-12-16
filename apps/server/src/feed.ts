@@ -195,9 +195,10 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
     [niche.id],
   );
 
-  const agents = await db.query<{ accounts: number; active: number; seen_at: Date | null }>(
-    `select count(*)::int as accounts, (count(*) filter (where status = 'active'))::int as active,
-            max(last_seen_at) filter (where status = 'active') as seen_at
+  const agents = await db.query<{ active: number; seen_at: Date | null; data_at: Date | null }>(
+    `select (count(*) filter (where status = 'active'))::int as active,
+            max(last_seen_at) filter (where status = 'active') as seen_at,
+            (select max(m.measured_at) from post_metrics m join x_posts p on p.id = m.post_id where p.niche_id = $1) as data_at
        from accounts where niche_id = $1`,
     [niche.id],
   );
@@ -205,7 +206,7 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
 
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
-    stalled: collectStalled({ accounts: a?.accounts ?? 0, active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null }, new Date()),
+    stalled: collectStalled({ active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null, dataAt: a?.data_at?.toISOString() ?? null }, new Date()),
     total: cards.length,
     readyThreads: ready.rows[0]?.n ?? 0,
     categories: countCategories(cards, categories.rows),

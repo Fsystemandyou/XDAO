@@ -215,11 +215,18 @@ export function accountStatusHint(status: 'active' | 'paused' | 'logged_out' | '
 /** An agent has something to read at least once an hour; twice that without a sign of it is silence. */
 const SILENCE_MS = 2 * 3_600_000;
 
-/** Why no new posts come in, or null while they do. `seenAt`: the last finished task of any working account. */
-export function collectStalled(input: { accounts: number; active: number; seenAt: string | null }, now: Date): string | null {
-  if (input.accounts === 0) return 'Новые посты не собираются: не добавлен ни один аккаунт X.';
-  if (input.active === 0) return 'Новые посты не собираются: нет рабочего аккаунта X.';
-  const silent = input.seenAt ? now.getTime() - Date.parse(input.seenAt) : Infinity;
+/**
+ * Why no new posts come in, or null while they do. `seenAt`: the last finished task of any working account;
+ * `dataAt`: the last view count of any post. Without a working account the posts come as files.
+ */
+export function collectStalled(input: { active: number; seenAt: string | null; dataAt: string | null }, now: Date): string | null {
+  const since = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Infinity);
+  if (input.active === 0) {
+    const quiet = since(input.dataAt);
+    if (quiet < SILENCE_MS) return null;
+    return `Новых данных нет${Number.isFinite(quiet) ? ` уже ${Math.floor(quiet / 3_600_000)} ч` : ''}: файлы с постами в папку inbox не приходят.`;
+  }
+  const silent = since(input.seenAt);
   if (silent < SILENCE_MS) return null;
   const how = Number.isFinite(silent) ? `уже ${Math.floor(silent / 3_600_000)} ч` : 'ещё ни разу';
   return `Новые посты не собираются: агент X не работал ${how}. Проверьте, что открыто его окно (npm run agent).`;
