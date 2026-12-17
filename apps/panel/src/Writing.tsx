@@ -238,9 +238,9 @@ export function PostEditor({ c, onChange }: { c: ThreadCandidate; onChange: () =
       </p>
       <p className="row-meta">{[...text].length} знаков</p>
 
-      {!c.checked && !open && <p className="run-note is-warn">Этот текст не сверяли с фактами и нынешним клипом.</p>}
+      {!c.checked && !open && <p id={c.remarks.length > 0 ? undefined : 'post-check'} className="run-note is-warn">Этот текст не сверяли с фактами и нынешним клипом.</p>}
       {c.remarks.length > 0 ? (
-        <div className="remarks">
+        <div className="remarks" id="post-check">
           <span className="foot-label">Есть замечания: {c.remarks.length}</span>
           <ul>
             {c.remarks.map((r, i) => (
@@ -260,13 +260,11 @@ export function PostEditor({ c, onChange }: { c: ThreadCandidate; onChange: () =
       {problem && <p className="run-note is-error">{problem}</p>}
       <Progress c={c} onChange={onChange} />
 
+      {!open && <span className="foot-label">Текст</span>}
       {!open && (
         <div className="post-actions">
-          <button type="button" className="btn" disabled={blocked} onClick={() => setWish(wish === null ? '' : null)}>
-            Поправить с Claude
-          </button>
           {!c.checked && (
-            <button type="button" className="btn" disabled={blocked} onClick={() => void ask(() => askCheck(c.id))}>
+            <button type="button" className="btn btn-solid" title="Одна проверка, тратит подписку Claude." disabled={blocked} onClick={() => void ask(() => askCheck(c.id))}>
               Сверить факты
             </button>
           )}
@@ -278,11 +276,14 @@ export function PostEditor({ c, onChange }: { c: ThreadCandidate; onChange: () =
           <button type="button" className="btn" disabled={blocked} onClick={() => setDraft(text)}>
             Править вручную
           </button>
-          <button type="button" className="btn" disabled={blocked} title="В выбранном сейчас стиле. Прежний текст можно будет вернуть." onClick={() => void ask(() => askWrite(c.id))}>
+          <button type="button" className="btn" disabled={blocked} onClick={() => setWish(wish === null ? '' : null)}>
+            Поправить с Claude
+          </button>
+          <button type="button" className="quiet-btn" disabled={blocked} title="В выбранном сейчас стиле. Прежний текст можно будет вернуть." onClick={() => void ask(() => askWrite(c.id))}>
             Написать заново
           </button>
           {c.canUndo && (
-            <button type="button" className="btn" disabled={blocked} onClick={() => void ask(() => undoText(c.id))}>
+            <button type="button" className="quiet-btn" disabled={blocked} onClick={() => void ask(() => undoText(c.id))}>
               Вернуть прежний
             </button>
           )}
@@ -441,11 +442,11 @@ export function FindClip({ c, onChange }: { c: ThreadCandidate; onChange: () => 
     <>
       {c.job?.kind === 'clip' && c.job.state === 'error' && <p className="run-note is-error">{c.job.error}</p>}
       {problem && <p className="run-note is-error">{problem}</p>}
-      <button type="button" className="btn" disabled={busy || isOpen(c)} title="Ролики, которые уже смотрели, второй раз не берутся. Поиск занимает несколько минут." onClick={() => void ask(() => askClip(c.id))}>
+      <button type="button" className={c.clip ? 'quiet-btn' : 'btn'} disabled={busy || isOpen(c)} title="Ролики, которые уже смотрели, второй раз не берутся. Поиск занимает несколько минут." onClick={() => void ask(() => askClip(c.id))}>
         {c.clip ? 'Найти другой клип' : 'Найти клип'}
       </button>
       {!own && (
-        <button type="button" className="btn" disabled={busy || isOpen(c)} onClick={() => setOwn({ url: '', file: null, from: '', to: '' })}>
+        <button type="button" className={c.clip ? 'quiet-btn' : 'btn'} disabled={busy || isOpen(c)} onClick={() => setOwn({ url: '', file: null, from: '', to: '' })}>
           Свой ролик
         </button>
       )}

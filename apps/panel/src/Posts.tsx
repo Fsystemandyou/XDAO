@@ -341,20 +341,13 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
           onBack={toList}
           onChange={() => void load()}
           onStep={found.length > 1 && found.some((p) => p.hero.id === current.hero.id) ? step : undefined}
+          marks={<Marks post={current} busy={busy === current.hero.id} onPosted={(posted, url) => mark(current.hero.id, () => setPosted(current.hero.id, posted, url))} />}
+          aside={<HideButton className="quiet-btn" post={current} busy={busy === current.hero.id} onHidden={(hidden) => void mark(current.hero.id, () => setHidden(current.hero.id, hidden))} />}
           extra={
-            <>
-              {/* Without a text there is nothing to publish or put away: such a hero would be in no list at all. */}
-              {current.hero.postText && (
-                <>
-                  <Marks post={current} busy={busy === current.hero.id} onPosted={(posted, url) => mark(current.hero.id, () => setPosted(current.hero.id, posted, url))} />
-                  <HideButton className="btn" post={current} busy={busy === current.hero.id} onHidden={(hidden) => void mark(current.hero.id, () => setHidden(current.hero.id, hidden))} />
-                </>
-              )}
-              <span className="links-label">
-                {current.hero.postedAt ? `запощено ${agoLabel(current.hero.postedAt)}` : current.hero.postText ? 'черновик' : 'текста ещё нет'} · нить {current.threadId}
-                {current.plot && ` · ${current.plot}`}
-              </span>
-            </>
+            <span className="links-label">
+              {current.hero.postedAt ? `запощено ${agoLabel(current.hero.postedAt)}` : current.hero.postText ? 'черновик' : 'текста ещё нет'} · нить {current.threadId}
+              {current.plot && ` · ${current.plot}`}
+            </span>
           }
         />
       )}

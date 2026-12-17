@@ -1185,6 +1185,33 @@ a.btn {
   color: var(--muted);
 }
 
+a.quiet-btn {
+  text-decoration: none;
+}
+
+.quiet-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.post-actions .quiet-btn,
+.clip-actions .quiet-btn {
+  align-self: center;
+  padding: 6px 4px;
+}
+
+.editor > .foot-label {
+  margin-top: 16px;
+}
+
+.found-facts .story-full {
+  margin: 10px 0;
+}
+
+.clip > .foot-label {
+  margin: 10px 0 0;
+}
+
 .quiet-btn:hover:not(:disabled),
 .post-name:hover {
   color: var(--bone);
@@ -1199,6 +1226,57 @@ a.btn {
 
 .post-title {
   margin: 0 0 14px;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 22px;
+}
+
+/* What it takes to publish, in the order it is done. The rest of the page is for changing the text and the clip. */
+.publish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 22px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.publish > .btn {
+  min-width: 132px;
+}
+
+.publish-warn {
+  padding: 9px 11px;
+  cursor: pointer;
+}
+
+.publish-aside {
+  display: flex;
+  gap: 18px;
+  margin-left: auto;
+}
+
+@media (max-width: 620px) {
+  .publish {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .publish > .btn {
+    min-width: 0;
+    padding-inline: 6px;
+  }
+  .publish > .posted-form,
+  .publish > .run-note,
+  .publish-warn,
+  .publish-aside {
+    grid-column: 1 / -1;
+  }
+  .publish-aside {
+    justify-content: space-between;
+    margin: 4px 0 0;
+  }
 }
 
 .post-detail {

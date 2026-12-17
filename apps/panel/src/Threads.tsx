@@ -115,8 +115,25 @@ function ClipNote({ c }: { c: ThreadCandidate }) {
 /** The player must not show the old file after the clip was cut anew, so the address changes with the file. */
 export const clipUrl = (c: ThreadCandidate) => `/api/clips/${c.clip!.file.clipId}/file?v=${c.clip!.startS}-${c.clip!.endS}-${c.clip!.file.bytes ?? 0}`;
 
-/** Everything about one hero: the post on the left, the clip and what it rests on at the right. Arrows go to the neighbours. */
-export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: ThreadCandidate; back: string; onBack: () => void; onChange: () => void; extra?: ReactNode; onStep?: (by: 1 | -1) => void }) {
+interface DetailProps {
+  c: ThreadCandidate;
+  back: string;
+  onBack: () => void;
+  onChange: () => void;
+  /** Where the hero comes from, in a few words. */
+  extra?: ReactNode;
+  /** What else is done with the finished post: the last buttons of the row under the name. */
+  marks?: ReactNode;
+  /** Set where the post can be put away. */
+  aside?: ReactNode;
+  onStep?: (by: 1 | -1) => void;
+}
+
+/**
+ * Everything about one hero. Under the name: what it takes to publish, in the order it is done. Below: the text with
+ * its own buttons on the left, the clip with its own on the right. Arrows go to the neighbours.
+ */
+export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, onStep }: DetailProps) {
   useEffect(() => {
     if (!onStep) return;
     const key = (e: KeyboardEvent) => {
@@ -148,17 +165,28 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
       </div>
       <h2 className="post-title">{c.name}</h2>
       <Elsewhere c={c} />
+      {c.postText && (
+        <div className="publish">
+          <CopyButton text={c.postText} />
+          <DownloadClip c={c} />
+          {!c.postedAt && <ComposeLink text={c.postText} />}
+          {marks}
+          {/* The remarks stand below the text, and the text can be copied from here: they must be seen first. */}
+          {(c.remarks.length > 0 || !c.checked) && (
+            <button type="button" className="fact fact-warn publish-warn" onClick={() => document.getElementById('post-check')?.scrollIntoView({ block: 'center' })}>
+              {c.remarks.length > 0 ? `есть замечания: ${c.remarks.length}` : 'не сверено с фактами'} ↓
+            </button>
+          )}
+          <div className="publish-aside">
+            <DownloadAll c={c} />
+            {aside}
+          </div>
+        </div>
+      )}
       <div className="post-detail">
         <div>
           {c.postText ? (
-            <>
-              <PostEditor c={c} onChange={onChange} />
-              <div className="post-buttons">
-                <CopyButton text={c.postText} />
-                {!c.postedAt && <ComposeLink text={c.postText} />}
-                <Download c={c} />
-              </div>
-            </>
+            <PostEditor c={c} onChange={onChange} />
           ) : (
             <>
               <StylePicker />
@@ -166,8 +194,9 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
             </>
           )}
           {c.hasFacts && <Facts key={`${c.id}-${c.hasFacts}`} id={c.id} />}
-          <div className="card-part">
-            <span className="foot-label">История</span>
+          {/* With the text written the story is only for looking things up. */}
+          <details className="card-part found-facts" open={!c.postText}>
+            <summary>История героя и источники</summary>
             <p className="story-note story-full">{c.story}</p>
             <ul className="sources">
               {c.sources.map((s) => (
@@ -178,7 +207,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
         </div>
         <div>
           <Clip c={c} onChange={onChange} />
@@ -229,7 +258,7 @@ export function CopyButton({ text }: { text: string }) {
   return (
     <>
       <button type="button" className="btn btn-solid" onClick={() => copy(text)}>
-        {copied === 'yes' ? 'Скопировано' : 'Копировать пост'}
+        {copied === 'yes' ? 'Скопировано' : 'Скопировать'}
       </button>
       {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Выделите текст и скопируйте вручную.</p>}
     </>
@@ -291,6 +320,7 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
       </p>
       {clip.showsAction === true && <p className="row-meta">Событие в кадре{clip.seenNote ? `: ${clip.seenNote}` : '.'}</p>}
       {clip.showsAction === false && <p className="run-note">{clip.seenNote ?? 'Само событие в ролике не показано, о нём только говорят.'}</p>}
+      <span className="foot-label">Клип</span>
       <div className="clip-actions">
         {clip.file.state === 'ready' && <Trim c={c} player={() => player.current} onChange={onChange} />}
         {clip.file.state === 'ready' && <StyleClip key={clip.file.clipId} c={c} player={() => player.current} onChange={onChange} />}
@@ -396,9 +426,8 @@ export function useCopy() {
   return { copied, copy };
 }
 
-export function Download({ c }: { c: ThreadCandidate }) {
-  const hasVideo = c.clip?.file.state === 'ready';
-  if (!hasVideo && !c.postText) return null;
+function DownloadClip({ c }: { c: ThreadCandidate }) {
+  if (c.clip?.file.state !== 'ready') return null;
   if (isDemo) {
     return (
       <button type="button" className="btn" disabled title="В демо-режиме файлов нет">
@@ -407,16 +436,18 @@ export function Download({ c }: { c: ThreadCandidate }) {
     );
   }
   return (
-    <>
-      {hasVideo && (
-        <a className="btn" href={`${clipUrl(c)}&download=1`} download>
-          Скачать клип
-        </a>
-      )}
-      <a className="btn" href={`/api/candidates/${c.id}/package`} download title="Архив: клип, текст и заметка с источниками">
-        Всё архивом
-      </a>
-    </>
+    <a className="btn" href={`${clipUrl(c)}&download=1`} download>
+      Скачать клип
+    </a>
+  );
+}
+
+function DownloadAll({ c }: { c: ThreadCandidate }) {
+  if (isDemo) return null;
+  return (
+    <a className="quiet-btn" href={`/api/candidates/${c.id}/package`} download title="Архив: клип, текст и заметка с источниками">
+      Скачать архивом
+    </a>
   );
 }
 
