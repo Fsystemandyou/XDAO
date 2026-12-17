@@ -57,6 +57,10 @@ export interface FeedCard {
   /** The post's picture or the still of its video; null when it has none or was not read yet. */
   media: PostMedia | null;
   views: number;
+  /** When these views were read; null for a post that was never measured. */
+  measuredAt: string | null;
+  /** When the post was first seen above the niche's threshold. */
+  hitAt: string | null;
   /** Views gained per hour, null until there are two measurements. */
   tempoPerHour: number | null;
   /** View counts over time, oldest first. Drawn as a sparkline. */
@@ -102,12 +106,23 @@ export interface FreshResponse {
   cards: FreshCard[];
 }
 
+/** What waits for the operator beyond the feed itself. */
+export interface TodoCounts {
+  /** Written, with a clip file, not posted and not put away. */
+  ready: number;
+  /** Written, but without a clip. */
+  noClip: number;
+  /** Heroes with a clip and no text yet. */
+  toWrite: number;
+}
+
 export interface FeedResponse {
   niche: NicheInfo;
   total: number;
   readyThreads: number;
   /** Why no new posts come in, in words for the operator; null while the agents work. */
   stalled: string | null;
+  todo: TodoCounts;
   categories: CategoryCount[];
   cards: FeedCard[];
 }
@@ -315,6 +330,10 @@ export interface Analytics {
   minViews: number;
   /** Posts of the feed window by category. */
   categories: { name: string; posts: number; hits: number; hitViews: number }[];
+  /** Who brings the hits, over 30 days. Only posts whose views are known are counted. */
+  authors: { handle: string; posts: number; hits: number; bestViews: number }[];
+  /** The last files of the outside collector, newest first. */
+  files: { receivedAt: string; broken: string | null; posts: number; created: number | null; measured: number | null; skipped: number; noPicture: number; textCut: number }[];
   /** Heroes the niche posted about most in the last 30 days. */
   heroes: { name: string; posts: number; /** Null: the views of these posts were never measured. */ bestViews: number | null; fame: number | null }[];
   /** Threads of the last 30 days. */

@@ -17,8 +17,19 @@ export function hoursAgo(iso: string, now: Date = new Date()): number {
   return Math.max(0, Math.floor((now.getTime() - t) / 3_600_000));
 }
 
+/** "27 ч", and after three days "4 д": hours stop saying anything. */
+export const ageLabel = (hours: number): string => (hours >= 72 ? `${Math.floor(hours / 24)} д` : `${hours} ч`);
+
 /** "27 ч назад", "меньше часа назад". */
 export function agoLabel(iso: string, now: Date = new Date()): string {
   const h = hoursAgo(iso, now);
   return h < 1 ? 'меньше часа назад' : `${h} ч назад`;
+}
+
+/** The form of a Russian noun that goes after the number: 1 пост, 2 поста, 5 постов. */
+export function countWord(n: number, [one, few, many]: [string, string, string]): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 14) return many;
+  const last = n % 10;
+  return last === 1 ? one : last >= 2 && last <= 4 ? few : many;
 }

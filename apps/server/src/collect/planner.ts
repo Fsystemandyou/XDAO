@@ -1,6 +1,6 @@
 import { chunk, dueRemeasures, dueSources, type MeasuredPost, type SourceInfo, type SourceKind } from '@xdao/shared';
 import { pool } from '../db';
-import { enqueueRemeasure, enqueueSourceRead } from './tasks';
+import { enqueueRemeasure, enqueueSourceRead, hasAgents } from './tasks';
 
 const REMEASURE_BATCH = 20;
 /** Upper bound on waiting re-measure tasks, so they never crowd out source reads. */
@@ -15,6 +15,7 @@ export interface PlanResult {
 export async function planNiche(niche: { id: number; windowHours: number; minViews: number }): Promise<PlanResult> {
   const now = new Date();
   const result: PlanResult = { sourceReads: 0, remeasureTasks: 0 };
+  if (!(await hasAgents(niche.id))) return result;
 
   const sources = await pool.query<{
     id: number;

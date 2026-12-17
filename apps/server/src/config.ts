@@ -64,6 +64,8 @@ export const config = {
   backupDir: resolve(repoRoot, process.env.BACKUP_DIR?.trim() || 'backups'),
   /** Folder an outside collector drops JSON files of posts into; the dispatcher reads them. */
   inboxDir: resolve(repoRoot, process.env.INBOX_DIR?.trim() || 'inbox'),
+  /** Public service that gives a post by its link, see collect/bylink.ts. "off" = do not ask. */
+  postReadUrl: process.env.POST_READ_URL?.trim() === 'off' ? '' : (process.env.POST_READ_URL?.trim() || 'https://api.fxtwitter.com').replace(/\/+$/, ''),
   pgDumpCommand: process.env.PG_DUMP_COMMAND?.trim() || '',
   ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',
   /** Full path to deno.exe when it is not on PATH: yt-dlp needs a JavaScript runtime for YouTube. */

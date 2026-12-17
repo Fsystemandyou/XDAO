@@ -117,6 +117,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
             </dl>
             <p className="byline">
               {new Date(card.postedAt).toLocaleString('ru-RU')} · {agoLabel(card.postedAt)}
+              {card.measuredAt && <> · просмотры на {new Date(card.measuredAt).toLocaleString('ru-RU')}</>}
             </p>
           </div>
 

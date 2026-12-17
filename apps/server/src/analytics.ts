@@ -21,6 +21,24 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     [niche.id, niche.windowHours, niche.minViews],
   );
 
+  // A hit is counted by the feed's own rule: the threshold was passed while the post was inside the window.
+  const authors = await pool.query<{ handle: string; posts: number; hits: number; best_views: string }>(
+    `select x.handle, count(*)::int as posts, count(*) filter (where x.hit)::int as hits, max(x.best) as best_views
+       from (select p.author_handle as handle, max(m.views) as best,
+                    bool_or(m.views >= $3::bigint and m.measured_at <= p.posted_at + make_interval(hours => $2::int)) as hit
+               from x_posts p join post_metrics m on m.post_id = p.id
+              where p.niche_id = $1 and p.origin = 'feed' and p.posted_at >= now() - interval '30 days'
+              group by p.id) x
+      group by x.handle
+      order by hits desc, count(*) filter (where x.hit)::float / count(*) desc, best_views desc
+      limit 40`,
+    [niche.id, niche.windowHours, niche.minViews],
+  );
+
+  const files = await pool.query<{ received_at: Date; broken: string | null; posts: number; created: number | null; measured: number | null; skipped: number; no_picture: number; text_cut: number }>(
+    `select received_at, broken, posts, created, measured, skipped, no_picture, text_cut from inbox_files order by received_at desc, id desc limit 20`,
+  );
+
   const heroes = await pool.query<{ name: string; posts: number; best_views: string | null; fame_score: number | null }>(
     `with latest as (
        select distinct on (post_id) post_id, views from post_metrics order by post_id, measured_at desc
@@ -91,6 +109,17 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     windowHours: niche.windowHours,
     minViews: niche.minViews,
     categories: categories.rows.map((r) => ({ name: r.name, posts: r.posts, hits: r.hits, hitViews: Number(r.hit_views) })),
+    authors: authors.rows.map((r) => ({ handle: r.handle, posts: r.posts, hits: r.hits, bestViews: Number(r.best_views) })),
+    files: files.rows.map((r) => ({
+      receivedAt: r.received_at.toISOString(),
+      broken: r.broken,
+      posts: r.posts,
+      created: r.created,
+      measured: r.measured,
+      skipped: r.skipped,
+      noPicture: r.no_picture,
+      textCut: r.text_cut,
+    })),
     heroes: heroes.rows.map((r) => ({ name: r.name, posts: r.posts, bestViews: r.best_views === null ? null : Number(r.best_views), fame: r.fame_score })),
     threads: threads.rows,
     candidates: { ...totals, reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) },

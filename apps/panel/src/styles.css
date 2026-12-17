@@ -1809,3 +1809,89 @@ video.hero-video {
     padding-inline: 4px;
   }
 }
+
+/* ---------- what to do ---------- */
+
+.todo {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.todo .foot-label {
+  margin: 0 0 8px;
+}
+
+.todo .story-note {
+  margin: 0;
+}
+
+.todo-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-item {
+  padding: 7px 10px;
+  font: 13px var(--sans);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  cursor: pointer;
+}
+
+.todo-item:hover {
+  color: var(--bone);
+  border-color: var(--bone);
+}
+
+.todo-item b {
+  margin-right: 4px;
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--bone);
+}
+
+.todo-item.is-hot {
+  border-color: rgba(98, 214, 160, 0.45);
+  background: rgba(98, 214, 160, 0.07);
+}
+
+.todo-item.is-hot b {
+  color: var(--ours);
+}
+
+.filters-gap {
+  width: 10px;
+}
+
+.measured.is-stale {
+  color: var(--warm);
+}
+
+.card-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.all-clips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.all-clips .story-note {
+  margin: 0;
+}
+
+/* A wide table scrolls inside its own block, not with the whole page. */
+.block {
+  overflow-x: auto;
+}

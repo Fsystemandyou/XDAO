@@ -93,6 +93,22 @@ export async function askClip(candidateId: number): Promise<Problem> {
   return rowCount ? 'Клип для этого героя как раз ищется.' : enqueue(candidateId, { kind: 'clip' });
 }
 
+/** A clip for every hero of the thread nobody has looked for yet. The thread itself looks only for its best known heroes. */
+export async function askAllClips(threadId: number): Promise<Problem> {
+  const { rows } = await pool.query<{ status: string }>('select status from threads where id = $1', [threadId]);
+  if (!rows[0]) return 'Нить не найдена.';
+  if (!['done', 'partial'].includes(rows[0].status)) return 'Нить ещё работает: дождитесь конца, часть клипов она найдёт сама.';
+  const { rowCount } = await pool.query(
+    `insert into post_jobs (candidate_id, kind)
+     select c.id, 'clip' from candidates c
+      where c.thread_id = $1 and c.status = 'accepted' and c.clip_state = 'pending'
+      order by c.fame_score desc nulls last, c.id
+     on conflict (candidate_id) where state in ('queued', 'running') do nothing`,
+    [threadId],
+  );
+  return rowCount ? null : 'Искать нечего: клипы уже искали или ищут для всех героев.';
+}
+
 export async function askTrim(clipId: number, startS: number, endS: number): Promise<Problem> {
   const problem = trimProblem(startS, endS);
   if (problem) return problem;

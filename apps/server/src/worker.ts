@@ -14,14 +14,15 @@ import { pool } from './db';
 import { sweepLeftovers } from './leftovers';
 import { logToFile } from './logfile';
 import { writeReportFile } from './report';
-import { llmConfigured, llmDescription } from './llm';
+import { llmConfigured, llmDescription, recallQuotas } from './llm';
 import { runClips, runQueuedThreads, runSearchingThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
+import { readByLinks } from './collect/bylink';
 import { sweepInbox } from './collect/inbox';
 import { retellHits } from './collect/reteller';
 import { planNiche } from './collect/planner';
-import { requeueStaleTasks } from './collect/tasks';
+import { requeueStaleTasks, retireUnclaimed } from './collect/tasks';
 import { judgeMentions, planXChecks } from './collect/xcheck';
 import { retryClipFiles } from './clips/cutter';
 import { runPostJobs } from './threads/writer';
@@ -92,6 +93,8 @@ async function statusLine(): Promise<string> {
 async function tick(): Promise<void> {
   const stale = await requeueStaleTasks();
   if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
+  const retired = await retireUnclaimed();
+  if (retired > 0) log(`снял заданий сбора, которые некому выполнять: ${retired}`);
 
   const niches = await pool.query<{ id: number; slug: string; window_hours: number; min_views: string }>(
     'select id, slug, window_hours, min_views from niches order by id',
@@ -178,6 +181,17 @@ async function inboxPass(): Promise<{ wait: boolean }> {
   return { wait: false };
 }
 
+/** Залёты and posts close to it, read again by their links. */
+async function linksPass(): Promise<{ wait: boolean }> {
+  const r = await readByLinks(() => stopping);
+  if (r.read > 0 || r.gone > 0) {
+    log(`по ссылкам: перечитано ${r.read}, замеров ${r.measured}, дополнено текстов ${r.texts}, картинок ${r.pictures}` + (r.gone ? `, недоступно ${r.gone}` : ''));
+  }
+  if (r.trouble) log(`по ссылкам: сервис чтения не ответил как надо (${r.trouble}), попробую через полчаса`);
+  if (r.texts > 0) newPosts = true;
+  return { wait: true };
+}
+
 /** Takes queued threads and searches for their heroes. Clips are looked for beside it, see runClips. */
 async function threadsPass(): Promise<{ wait: boolean }> {
   const threads = await runQueuedThreads();
@@ -244,6 +258,7 @@ async function main(): Promise<void> {
 
   log(llmConfigured() ? `запущен, ИИ включён (${llmDescription()})` : `запущен, ИИ выключен (${llmDescription()})`);
   await pickUpUnfinished();
+  await recallQuotas().catch((err: unknown) => log(`лимиты ИИ не прочитаны: ${err instanceof Error ? err.message : String(err)}`));
   const stop = () => {
     stopping = true;
   };
@@ -252,7 +267,7 @@ async function main(): Promise<void> {
 
   // What the operator waits for goes beside the ticks, not in turn with them: reading sources and
   // labelling can take minutes, and so can a thread.
-  const beside = [loop('входящие', INBOX_MS, inboxPass)];
+  const beside = [loop('входящие', INBOX_MS, inboxPass), loop('по ссылкам', TICK_MS, linksPass)];
   if (llmConfigured()) beside.push(runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log));
 
   let ticks = 0;

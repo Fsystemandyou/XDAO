@@ -262,6 +262,7 @@ let demoStyle: StyleSettings = { style: 'C', long: true, ownStyle: '' };
 const ask = async (path: string, body: unknown = {}): Promise<string | null> => (isDemo ? DEMO_REFUSAL : act(path, body));
 
 export const takeHero = (candidateId: number) => ask(`/api/candidates/${candidateId}/take`);
+export const askAllClips = (threadId: number) => ask(`/api/threads/${threadId}/clips`);
 export const askClip = (candidateId: number) => ask(`/api/candidates/${candidateId}/clip`);
 export const askCheck = (candidateId: number) => ask(`/api/candidates/${candidateId}/check`);
 export const askWrite = (candidateId: number) => ask(`/api/candidates/${candidateId}/write`);
@@ -330,6 +331,11 @@ const demoAnalytics: Analytics = {
     { name: 'тру-крайм', posts: 88, hits: 1, hitViews: 970_000 },
     { name: 'без категории', posts: 37, hits: 0, hitViews: 0 },
   ],
+  authors: [
+    { handle: 'demo_setleaks', posts: 21, hits: 5, bestViews: 2_610_000 },
+    { handle: 'demo_tvnotes', posts: 18, hits: 1, bestViews: 970_000 },
+  ],
+  files: [{ receivedAt: ago(0.2 * HOUR), broken: null, posts: 35, created: 7, measured: 31, skipped: 0, noPicture: 4, textCut: 2 }],
   heroes: [
     { name: 'Sable Quint', posts: 4, bestViews: 2_040_000, fame: 71 },
     { name: 'Orrin Vale', posts: 3, bestViews: 2_610_000, fame: 78 },

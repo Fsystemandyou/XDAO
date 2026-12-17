@@ -64,6 +64,12 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
                where m.post_id = $1
                  and m.measured_at >  coalesce($6::timestamptz, now()) - interval '5 minutes'
                  and m.measured_at <  coalesce($6::timestamptz, now()) + interval '5 minutes')
+            -- A feed rounds ("4.8M"): a count a little under an earlier exact one is not a fall in views.
+            and not exists (
+              select 1 from post_metrics m
+               where m.post_id = $1
+                 and m.measured_at < coalesce($6::timestamptz, now())
+                 and m.views > $2::bigint and m.views * 0.95 <= $2::bigint)
          on conflict (post_id, measured_at) do nothing`,
         [post.id, post.views, post.likes, post.reposts, post.replies, post.measuredAt ?? null],
       );

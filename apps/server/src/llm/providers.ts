@@ -81,5 +81,5 @@ export function visionProviderConfig(): CliProvider | null {
 }
 
 export function cliProviders(job: LlmJob = 'small'): Provider[] {
-  return cliProviderConfigs(job).map((p) => ({ name: p.name, generate: (prompt: string) => runCli(p, prompt) }));
+  return cliProviderConfigs(job).map((p) => ({ name: p.name, quotaKey: p.command, generate: (prompt: string) => runCli(p, prompt) }));
 }

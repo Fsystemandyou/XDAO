@@ -40,12 +40,15 @@ function logEvent(purpose: string) {
 // One chain for the whole process, so a provider that ran out of quota stays rested across calls.
 // Every call says itself what it was for: several run at once.
 const fallbackOnError = env('LLM_FALLBACK_ON_ERROR', '0') === '1';
+// The three chains call the same tool, so what one of them learns about its quota holds for all.
+const resting = new Map<string, number>();
 const chain = new ProviderChain(
   cliProviders(),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
   logEvent('unknown'),
   Date.now,
   fallbackOnError,
+  resting,
 );
 
 // The plot of the source post and the posts themselves go to a stronger model, see providers.ts.
@@ -56,6 +59,7 @@ const plotChain = new ProviderChain(
   (event) => logEvent('plot_analysis')(event),
   Date.now,
   fallbackOnError,
+  resting,
 );
 
 export function llmConfigured(): boolean {
@@ -105,6 +109,7 @@ const searchChain = new ProviderChain(
   (event) => logEvent('hero_search')(event),
   Date.now,
   fallbackOnError,
+  resting,
 );
 
 /** Like generateJson, but the model is allowed to search the web. Several calls may run at once. */
@@ -119,6 +124,17 @@ ${WEB_ONLY}
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
   return searchChain.generate(full, logEvent(purpose));
+}
+
+/** A restart does not bring a quota back: the last refusals are read from the log of calls. */
+export async function recallQuotas(): Promise<void> {
+  const { rows } = await pool.query<{ provider: string; error: string | null; created_at: Date }>(
+    `select distinct on (provider) provider, error, created_at from llm_calls
+      where status = 'quota' and created_at > now() - interval '6 hours'
+        and not exists (select 1 from llm_calls later where later.provider = llm_calls.provider and later.status = 'ok' and later.created_at > llm_calls.created_at)
+      order by provider, created_at desc`,
+  );
+  for (const r of rows) for (const c of [chain, plotChain, searchChain]) c.recall(r.provider, r.error ?? '', r.created_at.getTime());
 }
 
 const vision = visionProviderConfig();

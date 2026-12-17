@@ -1,19 +1,30 @@
-import { parsePostUrls, type FeedResponse, type FreshResponse } from '@xdao/shared';
+import { groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
 import { Accounts } from './Accounts';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
+import { useKept } from './kept';
 import { PostWindow } from './PostWindow';
 import { Posts } from './Posts';
 import { go, idOf, useRoute, type Route } from './route';
 import { Threads } from './Threads';
+import { Todo } from './Todo';
 
 type View = 'hits' | 'new' | 'ready';
 
 /** The feed changes on the server by itself: new hits, new measurements. */
 const FEED_REFRESH_MS = 10_000;
+
+const ORDERS: { id: FeedOrder; label: string }[] = [
+  { id: 'views', label: 'по просмотрам' },
+  { id: 'tempo', label: 'по темпу' },
+  { id: 'new', label: 'свежие' },
+];
+
+/** Before the first "seen" the hits of the last half a day count as new. */
+const FIRST_LOOK_MS = 12 * 3_600_000;
 
 type Section = 'today' | 'posts' | 'accounts' | 'analytics';
 
@@ -48,6 +59,14 @@ export function App() {
   const [freshError, setFreshError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [orderKept, setOrder] = useKept('order', 'views');
+  const order = ORDERS.find((o) => o.id === orderKept)?.id ?? 'views';
+  const [seenKept, setSeen] = useKept('seen', '');
+  const [firstLook] = useState(() => Date.now() - FIRST_LOOK_MS);
+  const seenUntil = Number(seenKept) || firstLook;
+  const [only, setOnly] = useState<'all' | 'fresh' | 'no-thread'>('all');
+  const [onlySoon, setOnlySoon] = useState(false);
   const [links, setLinks] = useState('');
   const [linksState, setLinksState] = useState<RunState | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
@@ -95,16 +114,46 @@ export function App() {
     };
   }, [session, load]);
 
-  const cards = useMemo(() => {
-    if (!feed) return [];
-    return category ? feed.cards.filter((c) => c.category?.slug === category) : feed.cards;
-  }, [feed, category]);
+  const isNew = useCallback((c: { hitAt: string | null }) => c.hitAt !== null && Date.parse(c.hitAt) > seenUntil, [seenUntil]);
+  const groups = useMemo(() => {
+    const picked = (feed?.cards ?? []).filter(
+      (c) =>
+        (!category || c.category?.slug === category) &&
+        (only !== 'fresh' || isNew(c)) &&
+        (only !== 'no-thread' || c.continuations === 0) &&
+        matchesQuery(c, query),
+    );
+    return groupByHero(orderCards(picked, order));
+  }, [feed, category, only, isNew, query, order]);
+  // The window leafs through the posts in the order they stand on the screen.
+  const cards = useMemo(() => groups.flatMap((g) => [g.card, ...g.more]), [groups]);
+
+  const received = useMemo(() => {
+    const now = new Date();
+    return (fresh?.cards ?? []).map((card) => ({ card, soon: fresh && card.canContinue ? hoursToHit(card, fresh.niche, now) : null }));
+  }, [fresh]);
+  const soonCount = received.filter((r) => r.soon !== null).length;
+  const shownFresh = received.filter((r) => (!onlySoon || r.soon !== null) && matchesQuery(r.card, query));
+
+  /** Opens the hits with one filter and nothing else hiding them. */
+  const showHits = (filter: 'fresh' | 'no-thread') => {
+    setCategory(null);
+    setQuery('');
+    setOnly(filter);
+    go([]);
+  };
+  // The time of the last hit seen, not of the click: a file may bring an older measurement later.
+  const markSeen = () => {
+    const times = (feed?.cards ?? []).map((c) => (c.hitAt ? Date.parse(c.hitAt) : 0));
+    setSeen(String(Math.max(seenUntil, ...times)));
+    setOnly('all');
+  };
 
   const openThread = (id: number) => go(['threads', id]);
   // The window opens over the tab it was opened from, and closing it returns there.
   const postPlace = view === 'new' ? 'new' : 'hit';
   const closePost = useCallback(() => go(postPlace === 'new' ? ['new'] : [], { replace: true, stay: true }), [postPlace]);
-  const leaf = view === 'new' ? { cards: fresh?.cards, all: fresh?.cards } : { cards, all: feed?.cards };
+  const leaf = view === 'new' ? { cards: shownFresh.map((r) => r.card), all: fresh?.cards } : { cards, all: feed?.cards };
 
   const runFromPost = async (postId: string) => {
     setRuns((r) => ({ ...r, [postId]: { kind: 'busy', text: 'Ставлю в очередь…' } }));
@@ -212,6 +261,18 @@ export function App() {
 
         {feed && (
           <>
+            {view !== 'ready' && (
+              <Todo
+                feed={feed}
+                fresh={feed.cards.filter(isNew).length}
+                withoutThread={feed.cards.filter((c) => c.continuations === 0).length}
+                onFresh={() => showHits('fresh')}
+                onSeen={markSeen}
+                onWithoutThread={() => showHits('no-thread')}
+                onPosts={() => go(['posts'])}
+                onThreads={() => go(['threads'])}
+              />
+            )}
             <div className="views" role="tablist" aria-label="Что показать">
               <button
                 type="button"
@@ -240,6 +301,9 @@ export function App() {
               >
                 нити <b>{feed.readyThreads}</b>
               </button>
+              {view !== 'ready' && (
+                <input className="find" type="search" value={query} placeholder="Найти по герою, автору или тексту" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
+              )}
             </div>
 
             {view === 'new' && (
@@ -259,12 +323,23 @@ export function App() {
                     {fresh.total > fresh.cards.length && ` Показаны последние ${fresh.cards.length} из ${fresh.total}.`}
                   </p>
                 )}
-                {fresh && fresh.cards.length > 0 && (
+                {soonCount > 0 && (
+                  <div className="filters">
+                    <button type="button" className={onlySoon ? 'chip tone-warm is-on' : 'chip tone-warm'} aria-pressed={onlySoon} onClick={() => setOnlySoon(!onlySoon)}>
+                      скоро залетят <b>{soonCount}</b>
+                    </button>
+                  </div>
+                )}
+                {fresh && fresh.cards.length > 0 && shownFresh.length === 0 && (
+                  <p className="empty">{query.trim() ? 'По этим словам ничего не нашлось.' : 'Сейчас ни один пост не идёт к порогу.'}</p>
+                )}
+                {shownFresh.length > 0 && (
                   <div className="grid">
-                    {fresh.cards.map((card) => (
+                    {shownFresh.map(({ card, soon }) => (
                       <Card
                         key={card.postId}
                         card={card}
+                        soon={soon}
                         run={runs[card.postId] ?? null}
                         onRun={runFromPost}
                         onOpen={(id) => go(['new', id], { stay: true })}
@@ -305,6 +380,21 @@ export function App() {
                   ))}
                 </div>
 
+                <div className="filters" aria-label="Порядок и отбор">
+                  {ORDERS.map((o) => (
+                    <button key={o.id} type="button" className={order === o.id ? 'chip is-on' : 'chip'} aria-pressed={order === o.id} onClick={() => setOrder(o.id)}>
+                      {o.label}
+                    </button>
+                  ))}
+                  <span className="filters-gap" aria-hidden="true" />
+                  <button type="button" className={only === 'no-thread' ? 'chip is-on' : 'chip'} aria-pressed={only === 'no-thread'} onClick={() => setOnly(only === 'no-thread' ? 'all' : 'no-thread')}>
+                    без нити
+                  </button>
+                  <button type="button" className={only === 'fresh' ? 'chip is-on' : 'chip'} aria-pressed={only === 'fresh'} onClick={() => setOnly(only === 'fresh' ? 'all' : 'fresh')}>
+                    новые залёты
+                  </button>
+                </div>
+
                 <section className="links" aria-label="Нить по своим ссылкам">
                   <textarea
                     value={links}
@@ -335,12 +425,14 @@ export function App() {
                   </div>
                 </section>
 
-                {cards.length > 0 ? (
+                {groups.length > 0 ? (
                   <div className="grid">
-                    {cards.map((card) => (
+                    {groups.map(({ card, more }) => (
                       <Card
                         key={card.postId}
                         card={card}
+                        more={more}
+                        isNew={isNew(card) || more.some(isNew)}
                         run={runs[card.postId] ?? null}
                         onRun={runFromPost}
                         onOpen={(id) => go(['hit', id], { stay: true })}
@@ -350,7 +442,7 @@ export function App() {
                   </div>
                 ) : (
                   <p className="empty">
-                    В этой категории залётов нет. Выберите другую или вставьте ссылку на пост выше.
+                    {query.trim() || only !== 'all' ? 'С таким отбором залётов нет. Снимите фильтр или измените слова поиска.' : 'В этой категории залётов нет. Выберите другую или вставьте ссылку на пост выше.'}
                   </p>
                 )}
               </>

@@ -1,4 +1,4 @@
-import { agoLabel, compactNumber, hoursAgo, initials, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
+import { ageLabel, agoLabel, compactNumber, hoursAgo, initials, isStale, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
 import { useState } from 'react';
 
 /** A hit, or a post from the "новые" tab, which may have no view count and says when it came in. */
@@ -110,12 +110,19 @@ interface Props {
   /** Opens the post's window. */
   onOpen: (postId: string) => void;
   onThread: (threadId: number) => void;
+  /** Other posts about the same hero, shown in this card. */
+  more?: AnyCard[];
+  /** Crossed the threshold since the operator last looked. */
+  isNew?: boolean;
+  /** Hours to the threshold at the present pace. */
+  soon?: number | null;
 }
 
-export function Card({ card, run, onRun, onOpen, onThread }: Props) {
+export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = false, soon = null }: Props) {
   const tone = card.category?.tone ?? 'cool';
   // A stopped thread gave nothing to open: offer a new search instead.
   const thread = card.story && card.story.threadStatus !== 'failed' ? card.story : null;
+  const stale = isStale(card.measuredAt, new Date());
 
   return (
     <article className="card feed-card">
@@ -140,9 +147,25 @@ export function Card({ card, run, onRun, onOpen, onThread }: Props) {
 
       <p className="byline">
         @{card.author} · {agoLabel(card.postedAt)}
+        {card.measuredAt && (
+          <span className={stale ? 'measured is-stale' : 'measured'} title={stale ? 'Просмотры давно не обновлялись, сейчас их может быть больше.' : undefined}>
+            {' '}
+            · замер {hoursAgo(card.measuredAt) < 1 ? 'свежий' : `${ageLabel(hoursAgo(card.measuredAt))} назад`}
+          </span>
+        )}
       </p>
+      {isNew && (
+        <div className="facts">
+          <span className="fact fact-ours">новый залёт</span>
+        </div>
+      )}
       {'state' in card && (
         <div className="facts">
+          {soon !== null && (
+            <span className="fact fact-warn" title="Расчёт по темпу: если он сохранится, пост наберёт порог за это время.">
+              скоро залетит: ~{soon} ч
+            </span>
+          )}
           {hoursAgo(card.receivedAt) < 1 && <span className="fact fact-ours">только что пришёл</span>}
           <span className={card.state === 'hit' ? 'fact fact-warn' : 'fact fact-quiet'}>{STATE_NOTE[card.state]}</span>
           {hoursAgo(card.receivedAt) >= 1 && <span className="fact fact-quiet">пришёл {agoLabel(card.receivedAt)}</span>}
@@ -161,6 +184,17 @@ export function Card({ card, run, onRun, onOpen, onThread }: Props) {
             </span>
           )}
           {card.repeats > 0 && <span className="fact fact-quiet">повторов {card.repeats}</span>}
+        </div>
+      )}
+
+      {more.length > 0 && (
+        <div className="card-more">
+          <span className="foot-label">Ещё о герое: {more.length}</span>
+          {more.map((m) => (
+            <button key={m.postId} type="button" className="link-btn" onClick={() => onOpen(m.postId)}>
+              {m.views === null ? '—' : compactNumber(m.views)} · @{m.author} · {agoLabel(m.postedAt)}
+            </button>
+          ))}
         </div>
       )}
 

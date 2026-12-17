@@ -221,7 +221,7 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
 
   const cards: FeedCard[] = [];
   for (const row of posts.rows) {
-    const card = buildCard(toFeedRow(row), snapshots.get(row.id) ?? []);
+    const card = buildCard(toFeedRow(row), snapshots.get(row.id) ?? [], niche.minViews);
     if (card) cards.push(card);
   }
 
@@ -234,10 +234,24 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
     [niche.id],
   );
 
+  const todo = await db.query<{ ready: number; no_clip: number; to_write: number }>(
+    `select (count(*) filter (where c.post_text is not null and k.ready))::int as ready,
+            (count(*) filter (where c.post_text is not null and not k.ready))::int as no_clip,
+            (count(*) filter (where c.post_text is null and k.ready))::int as to_write
+       from candidates c
+       join threads t on t.id = c.thread_id
+       cross join lateral (select exists (
+         select 1 from clips x where x.candidate_id = c.id and x.verdict = 'ok' and x.file_state = 'ready') as ready) k
+      where t.niche_id = $1 and c.status = 'accepted' and c.posted_at is null and c.hidden_at is null`,
+    [niche.id],
+  );
+
   const agents = await db.query<{ active: number; seen_at: Date | null; data_at: Date | null }>(
     `select (count(*) filter (where status = 'active'))::int as active,
             max(last_seen_at) filter (where status = 'active') as seen_at,
-            (select max(m.measured_at) from post_metrics m join x_posts p on p.id = m.post_id where p.niche_id = $1) as data_at
+            -- The collector's last file: counts read by link go on without it and would hide that it has stopped.
+            coalesce((select max(received_at) from inbox_files where posts > 0),
+                     (select max(m.measured_at) from post_metrics m join x_posts p on p.id = m.post_id where p.niche_id = $1)) as data_at
        from accounts where niche_id = $1`,
     [niche.id],
   );
@@ -246,6 +260,7 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
     stalled: collectStalled({ active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null, dataAt: a?.data_at?.toISOString() ?? null }, new Date()),
+    todo: { ready: todo.rows[0]?.ready ?? 0, noClip: todo.rows[0]?.no_clip ?? 0, toWrite: todo.rows[0]?.to_write ?? 0 },
     total: cards.length,
     readyThreads: ready.rows[0]?.n ?? 0,
     categories: countCategories(cards, categories.rows),

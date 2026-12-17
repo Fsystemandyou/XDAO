@@ -8,12 +8,18 @@ import {
   buildFreshCard,
   compactNumber,
   countCategories,
+  countWord,
   demoFeed,
   demoFresh,
   demoRow,
   demoSnapshots,
+  groupByHero,
+  hoursToHit,
   initials,
+  isStale,
+  matchesQuery,
   normalizeName,
+  orderCards,
   parsePostUrl,
   parsePostUrls,
   sameName,
@@ -159,6 +165,11 @@ describe('post links', () => {
 });
 
 describe('format', () => {
+  it('puts a noun after a number', () => {
+    const word = (n: number) => countWord(n, ['пост', 'поста', 'постов']);
+    assert.deepEqual([1, 2, 5, 11, 12, 21, 22, 25, 111].map(word), ['пост', 'поста', 'постов', 'постов', 'постов', 'пост', 'поста', 'постов', 'постов']);
+  });
+
   it('shortens numbers the way the cards show them', () => {
     assert.equal(compactNumber(2_610_000), '2.6M');
     assert.equal(compactNumber(2_040_000), '2.0M');
@@ -197,6 +208,63 @@ describe('fresh posts', () => {
   it('shows the last received first', () => {
     const times = demoFresh(NOW).cards.map((c) => Date.parse(c.receivedAt));
     assert.deepEqual(times, [...times].sort((a, b) => b - a));
+  });
+});
+
+describe('choosing among the cards', () => {
+  const niche = { minViews: 100_000, windowHours: 72 };
+  const post = (views: number | null, tempo: number | null, age = 10, measured = 0) => ({ views, tempoPerHour: tempo, measuredAt: at(measured), postedAt: at(age + measured) });
+
+  it('tells in how many hours a post becomes a hit', () => {
+    assert.equal(hoursToHit(post(60_000, 10_000), niche, NOW), 4);
+    assert.equal(hoursToHit(post(99_900, 10_000), niche, NOW), 1);
+    // Measured once: 40 thousand in ten hours, 60 more take 15: not soon. In five hours it is.
+    assert.equal(hoursToHit(post(40_000, null), niche, NOW), null);
+    assert.equal(hoursToHit(post(40_000, null, 5), niche, NOW), 8);
+  });
+
+  it('does not guess where there is nothing to go by', () => {
+    assert.equal(hoursToHit(post(100_000, 10_000), niche, NOW), null); // already a hit
+    assert.equal(hoursToHit(post(90_000, 0), niche, NOW), null); // stands still
+    assert.equal(hoursToHit(post(null, null), niche, NOW), null);
+    assert.equal(hoursToHit(post(300, null, 0.1), niche, NOW), null); // minutes old
+    assert.equal(hoursToHit(post(60_000, 10_000, 70), niche, NOW), null); // too old by then
+    assert.equal(hoursToHit(post(60_000, 10_000, 10, 7), niche, NOW), null); // the count is old
+  });
+
+  it('marks old measurements', () => {
+    assert.equal(isStale(at(5.9), NOW), false);
+    assert.equal(isStale(at(6), NOW), true);
+    assert.equal(isStale(null, NOW), false);
+  });
+
+  it('orders by views, pace or age', () => {
+    const a = { id: 'a', views: 5, tempoPerHour: null, measuredAt: at(0), postedAt: at(1) };
+    const b = { id: 'b', views: 9, tempoPerHour: 1, measuredAt: at(0), postedAt: at(3) };
+    const c = { id: 'c', views: null, tempoPerHour: 7, measuredAt: at(0), postedAt: at(2) };
+    const ids = (order: 'views' | 'tempo' | 'new') => orderCards([a, b, c], order, NOW).map((x) => x.id).join('');
+    assert.deepEqual([ids('views'), ids('tempo'), ids('new')], ['bac', 'cba', 'acb']);
+    // A fast pace of yesterday does not stand above a slow one of now.
+    assert.deepEqual(orderCards([{ ...c, measuredAt: at(20) }, b], 'tempo', NOW).map((x) => x.id), ['b', 'c']);
+  });
+
+  it('finds by every word, in the name, the author and the text', () => {
+    const card = demoFeed(NOW).cards.find((x) => x.hero)!;
+    assert.equal(matchesQuery(card, ''), true);
+    assert.equal(matchesQuery(card, `${card.hero!.name.toUpperCase()}  @${card.author}`), true);
+    assert.equal(matchesQuery(card, `${card.hero!.name} nosuchword`), false);
+  });
+
+  it('puts posts about one hero together and leaves unknown heroes apart', () => {
+    const hero = (id: number | null) => ({ hero: id === null ? null : { ...demoFeed(NOW).cards.find((x) => x.hero)!.hero!, id } });
+    const groups = groupByHero([hero(1), hero(null), hero(2), hero(1), hero(null)]);
+    assert.deepEqual(groups.map((g) => [g.card.hero?.id ?? null, g.more.length]), [[1, 1], [null, 0], [2, 0], [null, 0]]);
+  });
+
+  it('remembers when a post crossed the threshold', () => {
+    const card = buildCard(demoRow(DEMO_POSTS[0]!, 0, NOW), [{ at: at(1), views: 150 }, { at: at(3), views: 90 }, { at: at(2), views: 120 }], 100);
+    assert.equal(card?.hitAt, at(2));
+    assert.equal(card?.measuredAt, at(1));
   });
 });
 

@@ -16,6 +16,16 @@ const full = {
   media_url: 'https://pbs.twimg.com/media/pic.jpg',
 };
 
+describe('label of a fan account', () => {
+  it('is not taken for the words of the post', () => {
+    const page = (label: string) => `flame\n@laflame_xq\nFollow\n${label}Yaya REVEALS something.\n5:15 PM · Dec 16, 2026\n10 Views`;
+    assert.deepEqual(postOwnText(page('Fan account\n'), 'laflame_xq'), { text: 'Yaya REVEALS something.', cut: false });
+    assert.deepEqual(postOwnText(page(''), 'laflame_xq'), { text: 'Yaya REVEALS something.', cut: false });
+    // The author's own words are left alone.
+    assert.equal(postOwnText('Fan account\nof the year', 'laflame_xq').text, 'Fan account\nof the year');
+  });
+});
+
 describe('parseInboxFile', () => {
   it('reads a full post from an array and derives author, id and posted time from the link', () => {
     const { posts, errors } = parseInboxFile([full]);
@@ -77,7 +87,7 @@ describe('parseInboxFile', () => {
 it('what the page prints around a post is dropped, its own words stay', () => {
   const body = "A casino's AI said he was a match.\n\nHe wasn't. Doors open at 7:33 PM.";
   const foot = '5:15 PM · Dec 16, 2026\n·\n109\nViews\n4\nReplying to @Kaivo0x\n\n\nReply';
-  for (const clock of ['', '00:00\n', '00:01 / 02:02\n']) {
+  for (const clock of ['', '00:00\n', '00:01 / 02:02\n', 'Last edited\n', '6:03\nLast edited\n']) {
     assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\nFollow\n${body}\n${clock}${foot}`, 'Kaivo0x'), { text: body, cut: false });
   }
   assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\n${body}\n${foot}`, 'kaivo0x'), { text: body, cut: false });

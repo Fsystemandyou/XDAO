@@ -12,6 +12,26 @@ export interface ClaimedTask {
   search: { candidateId: number; query: string } | null;
 }
 
+/** Whether anybody is there to do the work. Posts that come as files need no agents, and tasks for nobody only pile up. */
+export async function hasAgents(nicheId: number): Promise<boolean> {
+  const { rowCount } = await pool.query(`select 1 from accounts where niche_id = $1 and status = 'active' limit 1`, [nicheId]);
+  return Boolean(rowCount);
+}
+
+/** How long a task may wait for an agent when there is none. */
+const UNCLAIMED_HOURS = 6;
+
+/** Closes tasks nobody will take. Once an account works again, the planner sets them anew. Returns how many. */
+export async function retireUnclaimed(): Promise<number> {
+  const res = await pool.query(
+    `update collect_tasks t set status = 'failed', error = 'Снято: нет работающего аккаунта.', finished_at = t.created_at
+      where t.status = 'queued' and t.created_at < now() - make_interval(hours => $1::int)
+        and not exists (select 1 from accounts a where a.niche_id = t.niche_id and a.status = 'active')`,
+    [UNCLAIMED_HOURS],
+  );
+  return res.rowCount ?? 0;
+}
+
 /** Queues a read of one source unless one is already queued or running. Returns true if a task was created. */
 export async function enqueueSourceRead(sourceId: number): Promise<boolean> {
   const inserted = await pool.query(

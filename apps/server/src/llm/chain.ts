@@ -12,6 +12,8 @@ import { QuotaError } from './cli';
 
 export interface Provider {
   name: string;
+  /** Tools with the same key share one quota; the name when not given. */
+  quotaKey?: string;
   generate: (prompt: string) => Promise<string>;
 }
 
@@ -34,8 +36,10 @@ export function resetIn(message: string): number | null {
 /** Even a quota that comes back in a week is asked about a few times a day: the owner may have bought more. */
 const LONGEST_REST_MS = 6 * 3_600_000;
 
+/** How long a provider is left alone after it said that its quota is used up. */
+export const restFor = (message: string, cooldownMs: number): number => Math.max(Math.min(LONGEST_REST_MS, resetIn(message) ?? cooldownMs), cooldownMs);
+
 export class ProviderChain {
-  private readonly restingUntil = new Map<string, number>();
 
   constructor(
     private readonly providers: Provider[],
@@ -43,7 +47,18 @@ export class ProviderChain {
     private readonly onEvent: (event: ChainEvent) => void = () => undefined,
     private readonly now: () => number = Date.now,
     private readonly fallbackOnError = false,
+    /** Until when each quota rests. Chains that call the same tool are given the same map. */
+    private readonly restingUntil = new Map<string, number>(),
   ) {}
+
+  /** What was learned about a quota earlier, by a process that has been restarted since. */
+  recall(name: string, message: string, at: number): void {
+    for (const p of this.providers) {
+      if (p.name !== name) continue;
+      const key = p.quotaKey ?? p.name;
+      this.restingUntil.set(key, Math.max(this.restingUntil.get(key) ?? 0, at + restFor(message, this.cooldownMs)));
+    }
+  }
 
   get configured(): boolean {
     return this.providers.length > 0;
@@ -59,7 +74,8 @@ export class ProviderChain {
     let lastQuota: QuotaError | null = null;
     let lastFailure: Error | null = null;
     for (const provider of this.providers) {
-      if ((this.restingUntil.get(provider.name) ?? 0) > this.now()) continue;
+      const key = provider.quotaKey ?? provider.name;
+      if ((this.restingUntil.get(key) ?? 0) > this.now()) continue;
       const started = this.now();
       try {
         const text = await provider.generate(prompt);
@@ -68,8 +84,7 @@ export class ProviderChain {
       } catch (err) {
         const ms = this.now() - started;
         if (err instanceof QuotaError) {
-          const rest = Math.min(LONGEST_REST_MS, resetIn(err.message) ?? this.cooldownMs);
-          this.restingUntil.set(provider.name, this.now() + Math.max(rest, this.cooldownMs));
+          this.restingUntil.set(key, this.now() + restFor(err.message, this.cooldownMs));
           onEvent({ provider: provider.name, status: 'quota', error: err.message, ms });
           lastQuota = err;
           continue; // the next provider takes over

@@ -42,6 +42,24 @@ describe('order of the AI tools', () => {
     assert.equal(asked(), 2);
   });
 
+  it('shares the rest between chains that call the same tool, and remembers it after a restart', async () => {
+    const resting = new Map<string, number>();
+    const asked: string[] = [];
+    const gemini = { name: 'gemini', quotaKey: 'agy', generate: async (): Promise<string> => { asked.push('gemini'); throw new QuotaError('Resets in 149h'); } };
+    const make = (map: Map<string, number>, now: () => number) => new ProviderChain([gemini, ok('claude')], 60_000, () => undefined, now, false, map);
+    await make(resting, () => 0).generate('q');
+    await make(resting, () => 1000).generate('q');
+    assert.equal(asked.length, 1);
+    const later = make(new Map(), () => 5 * 3_600_000);
+    later.recall('gemini', 'Resets in 149h', 0);
+    await later.generate('q');
+    assert.equal(asked.length, 1);
+    const muchLater = make(new Map(), () => 7 * 3_600_000);
+    muchLater.recall('gemini', 'Resets in 149h', 0);
+    await muchLater.generate('q');
+    assert.equal(asked.length, 2);
+  });
+
   it("does not spend the second tool on the first one's faults", async () => {
     const events: ChainEvent[] = [];
     const chain = new ProviderChain([failing('gemini', new Error('нет ответа за 180 с.')), ok('claude')], 60_000, (e) => events.push(e));

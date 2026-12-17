@@ -283,6 +283,8 @@ async function runJob(job: JobRow): Promise<void> {
 /** Takes requests as they come, at most two at once, until told to stop. */
 export async function runPostJobs(stopping: () => boolean): Promise<void> {
   const running = new Map<number, Promise<void>>();
+  // A clip takes minutes, and a whole thread of them may be asked for: one place is always left for the rest.
+  const clips = new Set<number>();
   while (!stopping()) {
     try {
       // "Running" in the database and not here: dropped halfway, by a dispatcher that was closed or
@@ -291,13 +293,18 @@ export async function runPostJobs(stopping: () => boolean): Promise<void> {
       while (running.size < AT_ONCE) {
         const { rows } = await pool.query<JobRow>(
           `update post_jobs set state = 'running', started_at = now()
-            where id = (select id from post_jobs where state = 'queued' order by id limit 1 for update skip locked)
+            where id = (select id from post_jobs where state = 'queued' and (kind <> 'clip' or $1) order by id limit 1 for update skip locked)
             returning id, candidate_id, kind, style, long, instruction, clip_id, start_s, end_s, clip_style`,
+          [clips.size < AT_ONCE - 1],
         );
         const job = rows[0];
         if (!job) break;
         const id = Number(job.id);
-        running.set(id, runJob(job).catch((err) => console.error('[посты]', err)).finally(() => running.delete(id)));
+        if (job.kind === 'clip') clips.add(id);
+        running.set(id, runJob(job).catch((err) => console.error('[посты]', err)).finally(() => {
+          running.delete(id);
+          clips.delete(id);
+        }));
       }
     } catch (err) {
       console.error(`[посты] очередь: ${err instanceof Error ? err.message : String(err)}`);

@@ -48,6 +48,17 @@ describe('inbox folder', () => {
     assert.equal((await files('taken')).length, 0);
   });
 
+  it('writes down what each file held', async () => {
+    const rows: string[] = [];
+    const journal = async (f: { posts: number; created: number | null; noPicture: number; broken: string | null }) => {
+      rows.push([f.posts, f.created, f.noPicture, f.broken !== null].join());
+    };
+    await writeFile(join(dir, 'a.json'), batch(A));
+    await writeFile(join(dir, 'b.json'), '[{');
+    await sweepFolder(dir, async () => ({ created: 1, measured: 1 }), -1000, journal);
+    assert.deepEqual(rows.sort(), ['0,,0,true', '1,1,1,false']);
+  });
+
   it('puts a broken file aside with a note', async () => {
     await writeFile(join(dir, 'feed.json'), '[{');
     await sweepFolder(dir, async () => assert.fail('must not be stored'), -1000);

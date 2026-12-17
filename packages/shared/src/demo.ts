@@ -184,13 +184,14 @@ export function demoFresh(now: Date = new Date()): FreshResponse {
 
 /** The feed exactly as the API would return it, built from the demo posts. */
 export function demoFeed(now: Date = new Date()): FeedResponse {
-  const cards = DEMO_POSTS.map((post, i) => buildCard(demoRow(post, i, now), demoSnapshots(post, now))).filter(
+  const cards = DEMO_POSTS.map((post, i) => buildCard(demoRow(post, i, now), demoSnapshots(post, now), DEMO_NICHE.minViews)).filter(
     (card) => card !== null,
   );
   return {
     niche: DEMO_NICHE,
     total: cards.length,
     stalled: null,
+    todo: { ready: 1, noClip: 1, toWrite: 0 },
     readyThreads: DEMO_POSTS.filter((p) => p.bestContinuation).length,
     categories: countCategories(cards, DEMO_CATEGORIES),
     cards: sortByViews(cards),

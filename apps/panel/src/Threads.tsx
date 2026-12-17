@@ -1,8 +1,8 @@
-import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, embedUrl, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, countWord, embedUrl, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
 import { isDemo } from './api';
 import { StyleClip } from './ClipStyler';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { fetchThread, fetchThreads } from './api';
+import { askAllClips, fetchThread, fetchThreads } from './api';
 import { go } from './route';
 import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useRefresh, WriteBox } from './Writing';
 
@@ -378,6 +378,36 @@ export function Download({ c }: { c: ThreadCandidate }) {
   );
 }
 
+/** Asks for the clips the thread left out, in one go. It spends the subscription, so the number and the time are said beforehand. */
+function AllClips({ thread, onChange }: { thread: ThreadDetail; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const left = thread.candidates.filter((c) => c.status === 'accepted' && c.clipState === 'pending' && !c.clipWaiting);
+  const asked = left.filter((c) => isOpen(c) && c.job?.kind === 'clip').length;
+  const n = left.length - asked;
+  if (RUNNING.has(thread.status) || left.length === 0) return null;
+  const ask = async () => {
+    setBusy(true);
+    setProblem(await askAllClips(thread.id).catch(() => 'Сервер панели не отвечает.'));
+    setBusy(false);
+    onChange();
+  };
+  return (
+    <div className="all-clips">
+      {n > 0 && (
+        <button type="button" className="btn" disabled={busy} onClick={() => void ask()}>
+          Найти клипы всем: {n}
+        </button>
+      )}
+      <span className="story-note">
+        {asked > 0 && `Ищутся клипы: ${asked}. `}
+        {n > 0 && `У ${n} ${countWord(n, ['героя', 'героев', 'героев'])} клип ещё не искали. Ищутся по одному, по несколько минут на каждого, и тратят подписку Claude.`}
+      </span>
+      {problem && <p className="run-note is-error">{problem}</p>}
+    </div>
+  );
+}
+
 function Detail({ id, hero }: { id: number; hero: number | null }) {
   const [thread, setThread] = useState<ThreadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -461,6 +491,7 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
       {accepted.length > 0 ? (
         <>
           <StylePicker />
+          <AllClips thread={thread} onChange={load} />
           <div className="grid">
             {accepted.map((c) => (
               <Hero key={c.id} c={c} onChange={load} onOpenPost={() => openHero(c.id)} onRead={() => openHero(c.id)} />

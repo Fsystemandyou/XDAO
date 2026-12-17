@@ -33,18 +33,19 @@ function pick(item: Record<string, unknown>, ...names: string[]): unknown {
   return undefined;
 }
 
-/** "5:15 PM · Dec 16, 2026" and everything X prints under it, with the player's clock above it if there was one. */
-const FOOTER = /(?:\n\d{1,2}:\d{2}(?:\s*\/\s*\d{1,2}:\d{2})?)?\n\d{1,2}:\d{2}\s[AP]M\s·\s[A-Z][a-z]{2}\s\d{1,2},\s\d{4}(?:\n[\s\S]*)?$/;
+/** "5:15 PM · Dec 16, 2026" and everything X prints under it, with the player's clock and "Last edited" above it if they were there. */
+const FOOTER = /(?:\n\d{1,2}:\d{2}(?:\s*\/\s*\d{1,2}:\d{2})?)?(?:\nLast edited)?\n\d{1,2}:\d{2}\s[AP]M\s·\s[A-Z][a-z]{2}\s\d{1,2},\s\d{4}(?:\n[\s\S]*)?$/;
 
 /**
- * A text copied off the page together with what surrounds it: the author's name, "Follow", and at
+ * A text copied off the page together with what surrounds it: the author's name, "Follow", X's label
+ * of a fan or parody account, and at
  * the end the date, the counters and "Reply". Only the post's own words are kept. Without the date
  * at the end the copy stopped halfway, so such a text is marked as cut.
  * A text that does not begin with the author's header is left exactly as it came.
  */
 export function postOwnText(text: string, handle: string): { text: string; cut: boolean } {
   const plain = text.replace(/\r\n/g, '\n');
-  const header = new RegExp(`^\\s*(?:[^\\n]*\\n){1,2}@${handle}\\n(?:Follow(?:ing)?\\n)?`, 'i').exec(plain);
+  const header = new RegExp(`^\\s*(?:[^\\n]*\\n){1,2}@${handle}\\n(?:Follow(?:ing)?\\n)?(?:(?:Fan|Parody|Commentary) account\\n)?`, 'i').exec(plain);
   if (!header) return { text, cut: false };
   const body = plain.slice(header[0].length);
   // A post of a picture alone begins with the date at once.

@@ -81,6 +81,11 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden }: ItemProps) {
         <button type="button" className="btn btn-solid" disabled={!hero.postText} onClick={() => hero.postText && copy(hero.postText)}>
           {copied === 'yes' ? 'Скопировано' : 'Скопировать'}
         </button>
+        {!isDemo && file?.state === 'ready' && (
+          <a className="btn" href={`${clipUrl(hero)}&download=1`} download>
+            Скачать клип
+          </a>
+        )}
         <button type="button" className="btn" onClick={onOpen}>
           Открыть
         </button>

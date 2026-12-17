@@ -22,7 +22,7 @@ import { byteRange } from './range';
 import { createThreads } from './threads';
 import { listDrafts, setHidden, setPosted } from './threads/drafts';
 import { buildPackage, clipFile, clipFileName } from './threads/package';
-import { askCheck, askClip, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
+import { askCheck, askAllClips, askClip, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
 import { listThreads, loadThread } from './threads/results';
 
 const unsafe = startupProblem(config.host, config.panelPassword);
@@ -354,6 +354,12 @@ app.get('/api/candidates/:id/package', async (req, reply) => {
     .header('content-disposition', `attachment; filename="${pack.name}"`)
     .header('content-length', pack.zip.length)
     .send(pack.zip);
+});
+
+app.post('/api/threads/:id/clips', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
+  return answered(reply, await askAllClips(params.data.id));
 });
 
 app.get('/api/threads/:id', async (req, reply) => {

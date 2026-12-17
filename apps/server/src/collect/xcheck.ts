@@ -8,12 +8,13 @@ import { buildSameStoryPrompt, buildXQuery, parseSameStory, pickMentions, sameSt
 import { config } from '../config';
 import { pool, withTransaction } from '../db';
 import { generateJson, QuotaError } from '../llm';
-import { enqueueSearch } from './tasks';
+import { enqueueSearch, hasAgents } from './tasks';
 
 /** Searches waiting at once, so they never crowd out reading the sources. */
 const MAX_QUEUED_SEARCHES = 5;
 
 export async function planXChecks(nicheId: number, now = new Date()): Promise<number> {
+  if (!(await hasAgents(nicheId))) return 0;
   const waiting = await pool.query<{ n: number }>(
     `select count(*)::int as n from collect_tasks where niche_id = $1 and kind = 'search' and status = 'queued'`,
     [nicheId],

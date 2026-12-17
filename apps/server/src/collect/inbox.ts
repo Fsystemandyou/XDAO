@@ -23,8 +23,12 @@ export interface InboxSweep {
 /** A file still being written is left for the next sweep. */
 const SETTLE_MS = 3000;
 
+let lastStamp = 0;
+
+/** The time goes first in the name and never repeats: two files taken within one millisecond would overwrite each other. */
 function stamp(name: string): string {
-  return `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}`;
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return `${new Date(lastStamp).toISOString().replace(/[:.]/g, '-')}-${name}`;
 }
 
 async function defaultNicheId(): Promise<number | null> {
@@ -35,6 +39,22 @@ async function defaultNicheId(): Promise<number | null> {
 /** What becomes of the posts of one file: the database in the dispatcher, a plain function in tests. */
 type Store = (posts: RawPost[]) => Promise<{ created: number; measured: number }>;
 
+/** One file as the journal keeps it. */
+export interface InboxFile {
+  name: string;
+  broken: string | null;
+  posts: number;
+  created: number | null;
+  measured: number | null;
+  skipped: number;
+  noPicture: number;
+  textCut: number;
+}
+
+export function describeFile(name: string, posts: RawPost[], skipped: number): InboxFile {
+  return { name, broken: null, posts: posts.length, created: null, measured: null, skipped, noPicture: posts.filter((p) => !p.media).length, textCut: posts.filter((p) => p.textCut).length };
+}
+
 const jsonIn = async (dir: string) => (await readdir(dir)).filter((n) => n.toLowerCase().endsWith('.json')).sort();
 
 /**
@@ -42,7 +62,7 @@ const jsonIn = async (dir: string) => (await readdir(dir)).filter((n) => n.toLow
  * first moved away and only then read: a batch written meanwhile becomes a file of its own instead
  * of being carried off unread with the previous one.
  */
-export async function sweepFolder(dir: string, store: Store, settleMs = SETTLE_MS): Promise<InboxSweep> {
+export async function sweepFolder(dir: string, store: Store, settleMs = SETTLE_MS, journal: (file: InboxFile) => Promise<void> = async () => undefined): Promise<InboxSweep> {
   const takenDir = join(dir, 'taken');
   const doneDir = join(dir, 'done');
   const badDir = join(dir, 'bad');
@@ -77,15 +97,18 @@ export async function sweepFolder(dir: string, store: Store, settleMs = SETTLE_M
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      await writeFile(join(badDir, `${name}.error.txt`), `Файл не разобран как JSON: ${err instanceof Error ? err.message : String(err)}`).catch(() => undefined);
+      const reason = `Файл не разобран как JSON: ${err instanceof Error ? err.message : String(err)}`;
+      await writeFile(join(badDir, `${name}.error.txt`), reason).catch(() => undefined);
       await rename(path, join(badDir, name));
+      await journal({ ...describeFile(name, [], 0), broken: reason });
       result.files++;
       continue;
     }
 
     const { posts, errors } = parseInboxFile(raw);
+    let stored: Awaited<ReturnType<Store>>;
     try {
-      const stored = await store(posts);
+      stored = await store(posts);
       result.created += stored.created;
       result.measured += stored.measured;
     } catch (err) {
@@ -97,6 +120,7 @@ export async function sweepFolder(dir: string, store: Store, settleMs = SETTLE_M
     result.files++;
     if (errors.length) await writeFile(join(doneDir, `${name}.skipped.txt`), errors.join('\n')).catch(() => undefined);
     await rename(path, join(doneDir, name));
+    await journal({ ...describeFile(name, posts, errors.length), ...stored });
   }
   if (trouble && result.files === 0) throw trouble;
   return result;
@@ -107,5 +131,21 @@ export async function sweepInbox(): Promise<InboxSweep> {
     const nicheId = await defaultNicheId();
     if (nicheId === null) throw new Error(`ниши ${config.defaultNiche} нет в базе`);
     return ingestPosts(nicheId, null, posts);
-  });
+  }, SETTLE_MS, saveToJournal);
+}
+
+/** The journal is for the operator's eyes: trouble with it must not stop the intake. */
+async function saveToJournal(f: InboxFile): Promise<void> {
+  await pool
+    .query(`insert into inbox_files (name, broken, posts, created, measured, skipped, no_picture, text_cut) values ($1, $2, $3, $4, $5, $6, $7, $8)`, [
+      f.name,
+      f.broken?.slice(0, 300) ?? null,
+      f.posts,
+      f.created,
+      f.measured,
+      f.skipped,
+      f.noPicture,
+      f.textCut,
+    ])
+    .catch((err: unknown) => console.error(`[входящие] журнал не записан: ${err instanceof Error ? err.message : String(err)}`));
 }
