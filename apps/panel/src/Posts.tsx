@@ -171,9 +171,6 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
         <p className="post-video is-none">{hero.clip ? 'файл клипа не готов' : 'без клипа'}</p>
       )}
       <p className={hero.postText ? 'post post-lines' : 'post'}>{hero.postText ?? hero.story}</p>
-      <button type="button" className="quiet-btn post-more" onClick={onOpen}>
-        {hero.postText ? 'Весь текст и правка →' : 'Подробнее о герое →'}
-      </button>
       <div className="facts">
         <Warning post={post} />
         {hero.remarks.length > 0 && <span className="fact fact-warn">есть замечания: {hero.remarks.length}</span>}
@@ -199,6 +196,10 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
         )}
         {hero.postText && !hero.postedAt && <ComposeLink text={hero.postText} />}
         {hero.postText && <Marks post={post} busy={busy} onPosted={onPosted} />}
+        {/* Full width when the buttons above stand in pairs, otherwise beside the last of them. */}
+        <button type="button" className={Boolean(hero.postText) === (file?.state === 'ready') ? 'btn is-wide' : 'btn'} onClick={onOpen}>
+          Открыть
+        </button>
       </div>
       {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Откройте пост и выделите текст вручную.</p>}
     </article>

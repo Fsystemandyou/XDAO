@@ -1203,11 +1203,6 @@ a.quiet-btn {
   text-underline-offset: 3px;
 }
 
-.post-more {
-  align-self: flex-start;
-  color: var(--bone);
-}
-
 .post-title {
   margin: 0 0 14px;
   font-family: var(--display);
