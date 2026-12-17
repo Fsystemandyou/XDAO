@@ -1,45 +1,36 @@
 import type { MouseEvent } from 'react';
 
+/*
+ * The panel is often watched through a remote desktop on a server without a video card: there every moving picture is
+ * drawn by the processor and sent over the network. So only small parts move, and briefly; large ones change at once.
+ */
+
 const isOff = () => document.documentElement.dataset.motion === 'off';
 
 /** What answers a press with a diamond running out from under the finger. */
 const PRESSED = '.btn, .chip, .todo-item, .card, .row.is-link';
 /** Parts with a press of their own: the card around them stays still. */
 const OWN_PRESS = 'a, button, input, textarea, select, label, summary, video, form, iframe';
+/** On a card or a row the diamond stays this small, px. */
+const CARD_REACH = 34;
 
 function burst(el: HTMLElement, x: number, y: number) {
   el.style.setProperty('--px', `${x}px`);
   el.style.setProperty('--py', `${y}px`);
-  // The diamond is 20 px wide; it must reach the farthest corner, and its sides are nearer than its points.
-  const reach = Math.hypot(Math.max(x, el.offsetWidth - x), Math.max(y, el.offsetHeight - y));
-  const strong = el.matches('.card, .row') ? 0.2 : 0.4;
+  // The diamond is 20 px wide; on a button it must reach the farthest corner, and its sides are nearer than its points.
+  const large = el.matches('.card, .row');
+  const reach = large ? CARD_REACH : Math.hypot(Math.max(x, el.offsetWidth - x), Math.max(y, el.offsetHeight - y)) * 1.45;
   el.animate(
     [
-      { transform: 'scale(0)', opacity: strong },
-      { transform: `scale(${(reach * 1.45) / 10})`, opacity: 0 },
+      { transform: 'scale(0)', opacity: 0.4 },
+      { transform: `scale(${reach / 10})`, opacity: 0 },
     ],
-    { duration: 560, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)', pseudoElement: '::after' },
+    { duration: 260, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)', pseudoElement: '::after' },
   );
 }
 
-/** Light under the pointer and the press. One pair of listeners for the whole page, so the parts need not know of it. */
+/** The press. One pair of listeners for the whole page, so the parts need not know of it. */
 export function startMotion(): void {
-  let frame = 0;
-  document.addEventListener(
-    'pointermove',
-    (e) => {
-      if (frame || isOff() || !(e.target instanceof Element)) return;
-      const card = e.target.closest<HTMLElement>('.card');
-      if (!card) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const box = card.getBoundingClientRect();
-        card.style.setProperty('--mx', `${e.clientX - box.left}px`);
-        card.style.setProperty('--my', `${e.clientY - box.top}px`);
-      });
-    },
-    { passive: true },
-  );
   document.addEventListener('pointerdown', (e) => {
     if (isOff() || e.button !== 0 || !(e.target instanceof Element)) return;
     const el = e.target.closest<HTMLElement>(PRESSED);

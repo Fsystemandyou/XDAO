@@ -8,6 +8,7 @@ import { go } from './route';
 import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
 import { opensCard } from './motion';
+import { CardClip } from './CardClip';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -54,7 +55,7 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
     <article className="card hero-card" onClick={opensCard(onRead)}>
       <div className="shot-box">
         {ready ? (
-          <video className="hero-video" src={clipUrl(c)} controls preload="metadata" />
+          <CardClip className="hero-video" src={clipUrl(c)} />
         ) : c.imageUrl ? (
           <img className="hero-video" src={c.imageUrl.replace('?width=160', '?width=640')} alt="" loading="lazy" />
         ) : (

@@ -219,8 +219,7 @@ export function App() {
 
   return (
     <div className="shell">
-      {/* Turns by a quarter with every section. */}
-      <div className="shell-back" style={{ transform: `rotate(${SECTIONS.findIndex((s) => s.id === section) * 90}deg)` }} aria-hidden="true">
+      <div className="shell-back" aria-hidden="true">
         <Mark />
       </div>
       <header className="topbar">

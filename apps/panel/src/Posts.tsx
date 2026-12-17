@@ -7,6 +7,7 @@ import { go } from './route';
 import { isOpen, StylePicker, useAsk, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
 import { opensCard } from './motion';
+import { CardClip } from './CardClip';
 
 /** The lists of the section in the order of work; each has its own address, #/posts/<id>. */
 const VIEWS = [
@@ -165,7 +166,7 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
       )}
       {!isDemo && file?.state === 'ready' ? (
         // The fragment makes the browser show a frame from inside the clip instead of a black box.
-        <video className="post-video" src={`${clipUrl(hero)}#t=0.5`} controls preload="metadata" />
+        <CardClip className="post-video" src={`${clipUrl(hero)}#t=0.5`} />
       ) : (
         <p className="post-video is-none">{hero.clip ? 'файл клипа не готов' : 'без клипа'}</p>
       )}

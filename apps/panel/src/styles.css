@@ -16,8 +16,8 @@
   --cut: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
   --diamond: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 
-  --display: 'Unbounded', 'Segoe UI', system-ui, sans-serif;
-  --sans: 'Golos Text', 'Segoe UI', system-ui, sans-serif;
+  --display: 'Unbounded Variable', 'Unbounded', 'Segoe UI', system-ui, sans-serif;
+  --sans: 'Golos Text Variable', 'Golos Text', 'Segoe UI', system-ui, sans-serif;
 
   color-scheme: dark;
 }
@@ -362,7 +362,6 @@ h1 {
 
 .card {
   --edge: var(--line);
-  --c: 18px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -370,9 +369,7 @@ h1 {
   gap: 10px;
   padding: 16px;
   border: 1px solid var(--edge);
-  /* The upper right corner is cut like a blade of the logo; the gradient draws the edge of the cut. */
-  background: linear-gradient(225deg, transparent calc(var(--c) * 0.7), var(--edge) calc(var(--c) * 0.707) calc(var(--c) * 0.707 + 1.1px), var(--panel) calc(var(--c) * 0.707 + 1.2px)) border-box;
-  clip-path: polygon(0 0, calc(100% - var(--c)) 0, 100% var(--c), 100% 100%, 0 100%);
+  background: var(--panel);
 }
 
 
@@ -1700,7 +1697,7 @@ video.hero-video {
 
 .progress-bar .is-now {
   background: var(--warm);
-  animation: working 1.4s ease-in-out infinite;
+  animation: working 1.4s steps(2) infinite;
 }
 
 @keyframes working {
@@ -2217,12 +2214,6 @@ a.fact:hover {
 
 /* ---------- motion ---------- */
 
-@property --c {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 18px;
-}
-
 :root {
   --swift: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
@@ -2231,16 +2222,22 @@ a.fact:hover {
   isolation: isolate;
 }
 
-/* The mark behind every page, larger than the screen. */
+/* The mark behind every page. It scrolls with the page: standing still, it would make the whole screen be redrawn. */
 .shell-back {
-  position: fixed;
+  position: absolute;
   z-index: -1;
-  right: -24vmin;
-  bottom: -30vmin;
-  width: 120vmin;
-  height: 120vmin;
+  inset: 64px 0 auto;
+  height: 900px;
+  overflow: hidden;
   color: #090909;
-  transition: transform 0.9s cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.shell-back > * {
+  position: absolute;
+  top: 0;
+  right: -220px;
+  width: 1080px;
+  height: 1080px;
 }
 
 .motion-switch {
@@ -2255,7 +2252,7 @@ a.fact:hover {
 }
 
 .brand-mark {
-  transition: transform 0.6s cubic-bezier(0.6, 0, 0.2, 1);
+  transition: transform 0.3s var(--swift);
 }
 
 .brand:hover .brand-mark {
@@ -2274,73 +2271,28 @@ a.fact:hover {
   height: 2px;
   background: var(--bone);
   transform: scaleX(0);
-  transition: transform 0.35s var(--swift);
+  transition: transform 0.18s var(--swift);
 }
 
 .section.is-current::after {
   transform: scaleX(1);
 }
 
-/* Cards come in one after another, once: a refresh of the list does not move them. */
-.grid > .card,
-.todo-item,
-.row.is-link {
-  animation: rise 0.5s var(--swift) backwards;
-}
-
-.grid > :nth-child(2),
-.todo-item:nth-child(2) {
-  animation-delay: 40ms;
-}
-
-.grid > :nth-child(3),
-.todo-item:nth-child(3) {
-  animation-delay: 80ms;
-}
-
-.grid > :nth-child(4),
-.todo-item:nth-child(4) {
-  animation-delay: 120ms;
-}
-
-.grid > :nth-child(5),
-.todo-item:nth-child(5) {
-  animation-delay: 160ms;
-}
-
-.grid > :nth-child(6),
-.todo-item:nth-child(6) {
-  animation-delay: 200ms;
-}
-
-.grid > :nth-child(n + 7) {
-  animation-delay: 240ms;
-}
-
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(18px);
-  }
-}
-
 .card {
   cursor: pointer;
-  transition:
-    transform 0.35s var(--swift),
-    border-color 0.25s,
-    --c 0.35s var(--swift);
 }
 
-/* Light that follows the pointer. */
+/* The cut corner, like a blade of the logo. It only covers the corner: cutting the card itself costs a redraw of it all. */
 .card::before {
   content: '';
   position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.1), transparent 70%);
-  opacity: 0;
-  transition: opacity 0.3s;
+  top: -1px;
+  right: -1px;
+  width: 18px;
+  height: 18px;
+  background: linear-gradient(45deg, transparent 48%, var(--edge) 48% 53%, var(--ink) 53%);
+  transform-origin: 100% 0;
+  transition: transform 0.16s var(--swift);
   pointer-events: none;
 }
 
@@ -2348,11 +2300,8 @@ a.fact:hover {
 .chip,
 .todo-item {
   transition:
-    color 0.2s,
-    border-color 0.2s,
-    background-position 0.4s var(--swift),
-    clip-path 0.3s var(--swift),
-    transform 0.2s var(--swift);
+    background-position 0.18s var(--swift),
+    transform 0.12s var(--swift);
 }
 
 /* A white blade passes over the button and stays while the pointer is on it. */
@@ -2397,28 +2346,14 @@ a.fact:hover {
   transform: scale(0.95);
 }
 
-.shot img,
-img.hero-video {
-  transition:
-    transform 0.7s var(--swift),
-    filter 0.5s;
-}
-
-.hero-card .shot-box {
-  overflow: hidden;
-}
-
 .shot-play {
-  transition: transform 0.35s var(--swift);
+  transition: transform 0.16s var(--swift);
 }
 
 .row.is-link {
   position: relative;
   overflow: clip;
   cursor: pointer;
-  transition:
-    background-color 0.2s,
-    padding 0.3s var(--swift);
 }
 
 .row.is-link::before {
@@ -2428,18 +2363,16 @@ img.hero-video {
   width: 3px;
   background: var(--bone);
   transform: scaleY(0);
-  transition: transform 0.3s var(--swift);
+  transition: transform 0.16s var(--swift);
 }
 
 /* Only where there is a real pointer: on a phone "hover" sticks after a touch. */
 @media (hover: hover) {
   .card:hover {
     --edge: #8a8a8a;
-    --c: 32px;
-    transform: translateY(-5px);
   }
   .card:hover::before {
-    opacity: 1;
+    transform: scale(1.7);
   }
   .card:hover .shot-play {
     transform: translate(-50%, -50%) scale(1.22);
@@ -2453,7 +2386,6 @@ img.hero-video {
   .card:focus-within .shot img,
   .card:hover img.hero-video {
     filter: none;
-    transform: scale(1.06);
   }
   .btn:not(.btn-solid):hover:not(:disabled),
   .todo-item:not(.is-hot):hover {
@@ -2484,37 +2416,14 @@ img.hero-video {
   }
 }
 
-/* The card gives way when pressed on its own ground or on its picture. */
+/* A press on the card's own ground or on its picture. */
 .card:active:not(:has(.btn:active, .quiet-btn:active, .link-btn:active, video:active, input:active)) {
-  transform: translateY(-1px) scale(0.985);
-  transition-duration: 0.12s;
-}
-
-.window[open] {
-  animation: window-in 0.4s var(--swift);
-}
-
-.window[open]::backdrop {
-  animation: fade-in 0.3s;
-}
-
-@keyframes window-in {
-  from {
-    opacity: 0;
-    transform: translateY(24px) scale(0.97);
-  }
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
+  --edge: var(--bone);
 }
 
 html[data-motion='off'] *,
 html[data-motion='off'] *::before,
-html[data-motion='off'] *::after,
-html[data-motion='off'] .window::backdrop {
+html[data-motion='off'] *::after {
   animation: none !important;
   transition: none !important;
 }
