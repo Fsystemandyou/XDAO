@@ -27,6 +27,82 @@ function sourceLabel(kind: SourceKind, value: string): string {
   return kind === 'account' ? `@${value}` : value;
 }
 
+const when = (at: string) => new Date(at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/** What works behind the panel and would otherwise fail in silence. */
+function State({ state }: { state: CollectOverview['state'] }) {
+  const DAY_MS = 24 * 3_600_000;
+  // A copy is made every six hours.
+  const late = (at: string | null) => at === null || Date.now() - Date.parse(at) > 0.5 * DAY_MS;
+  const rows = [
+    { name: 'Диспетчер', ok: state.dispatcher !== false, text: state.dispatcher === null ? 'состояние неизвестно' : state.dispatcher ? 'работает' : 'не работает: посты не принимаются, нити не идут' },
+    {
+      name: 'ИИ',
+      ok: state.ai.failedSince < 3,
+      text: `${state.ai.answeredAt ? `отвечал ${agoLabel(state.ai.answeredAt)}` : 'ещё не отвечал'}${state.ai.failedSince >= 3 ? `, с тех пор неудач: ${state.ai.failedSince}` : ''}`,
+    },
+    ...(state.clipsWaiting > 0 ? [{ name: 'Клипы', ok: false, text: `ещё не скачалось ${state.clipsWaiting}, панель пробует дальше сама` }] : []),
+    { name: 'Копия базы на сервере', ok: !late(state.backupAt), text: state.backupAt ? agoLabel(state.backupAt) : 'ещё не делалась' },
+    { name: 'Копия в закрытом GitHub', ok: state.offsiteOn && !late(state.offsiteAt), text: !state.offsiteOn ? 'выключена' : state.offsiteAt ? agoLabel(state.offsiteAt) : 'ещё не отправлялась' },
+  ];
+  return (
+    <section className="block">
+      <h2 className="block-title">Состояние</h2>
+      <div className="facts">
+        {rows.map((r) => (
+          <span key={r.name} className={r.ok ? 'fact fact-ours' : 'fact fact-alert'}>
+            {r.name}: {r.text}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The files with posts: whether they come, and what is in them. */
+function Intake({ intake }: { intake: CollectOverview['intake'] }) {
+  const { files, fresh48h, old48h } = intake;
+  const last = files[0];
+  return (
+    <section className="block">
+      <h2 className="block-title">Файлы с постами</h2>
+      <p className="block-note">
+        {last ? `Последний файл пришёл ${agoLabel(last.receivedAt)}.` : 'Файлов ещё не было.'}
+        {fresh48h > 0 && ` За двое суток новых постов: ${fresh48h}${old48h > 0 ? `, из них ${old48h} уже были старше срока и залётом стать не могли` : ''}.`}
+      </p>
+      {files.length > 0 && (
+        <table className="table">
+          <thead>
+            <tr>
+              {['Пришёл', 'Постов', 'Новых', 'Замеров', 'Без картинки', 'Обрезан текст'].map((h, i) => (
+                <th key={h} scope="col" className={i > 0 ? 'num' : undefined}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {files.map((f) => (
+              <tr key={f.receivedAt}>
+                <th scope="row">{when(f.receivedAt)}</th>
+                {f.broken ? (
+                  <td colSpan={5}>не прочитан: {f.broken}</td>
+                ) : (
+                  [f.posts, f.created ?? '—', f.measured ?? '—', f.noPicture, f.textCut].map((n, i) => (
+                    <td key={i} className="num">
+                      {n}
+                    </td>
+                  ))
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export function Accounts() {
   const [data, setData] = useState<CollectOverview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -76,12 +152,10 @@ export function Accounts() {
   return (
     <main className="page">
       <div className="title-row">
-        <h1>Мои аккаунты</h1>
+        <h1>Сбор</h1>
         {data && (
           <p className="title-count">
-            постов за сутки: <b>{data.postsLast24h}</b> · в очереди: <b>{data.queue.queued}</b> · выполняется:{' '}
-            <b>{data.queue.running}</b> · готово за сутки: <b>{data.queue.done24h}</b> · не удалось:{' '}
-            <b>{data.queue.failed24h}</b>
+            новых постов за сутки: <b>{data.postsLast24h}</b>
           </p>
         )}
       </div>
@@ -105,6 +179,11 @@ export function Accounts() {
 
       {data && (
         <>
+          <State state={data.state} />
+          <Intake intake={data.intake} />
+          {/* Folded while posts come as files: the panel's own agents are then not used. */}
+          <details className="folded" open={data.accounts.some((a) => a.status === 'active') || undefined}>
+          <summary>Аккаунты-сборщики и источники панели (сейчас посты приходят файлами)</summary>
           <section className="block" aria-labelledby="accounts-title">
             <h2 id="accounts-title" className="block-title">
               Аккаунты-сборщики
@@ -227,6 +306,7 @@ export function Accounts() {
               </button>
             </form>
           </section>
+          </details>
         </>
       )}
 

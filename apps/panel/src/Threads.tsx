@@ -1,10 +1,11 @@
-import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, countWord, embedUrl, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, countWord, embedUrl, isOwnFile, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
 import { isDemo } from './api';
 import { StyleClip } from './ClipStyler';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { askAllClips, fetchThread, fetchThreads } from './api';
+import { askAllClips, fetchThread, fetchThreads, stopThread } from './api';
+import { composeOnX, searchOnX } from './links';
 import { go } from './route';
-import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useRefresh, WriteBox } from './Writing';
+import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useRefresh, WriteBox } from './Writing';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -74,6 +75,7 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
           {c.hasWiki && <span className="wiki">wiki</span>}
         </p>
       )}
+      <Elsewhere c={c} />
       <p className="post">{c.story}</p>
       <button type="button" className="link-btn" onClick={onRead}>
         Читать полностью
@@ -82,6 +84,23 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
       {c.clip && <ClipNote c={c} />}
       <WriteBox c={c} onChange={onChange} onOpenPost={onOpenPost} />
     </article>
+  );
+}
+
+/** The same person is a hero of another thread: what is done there need not be paid for twice. */
+function Elsewhere({ c }: { c: ThreadCandidate }) {
+  if (c.elsewhere.length === 0) return null;
+  return (
+    <p className="run-note is-warn">
+      Уже есть:{' '}
+      {c.elsewhere.map((o, i) => (
+        <span key={o.id}>
+          {i > 0 && ', '}
+          <a href={`#/threads/${o.threadId}/${o.id}`}>нить {o.threadId}</a>
+          {o.posted ? ' (запощен)' : o.text ? ' (есть текст)' : o.clip ? ' (есть клип)' : ''}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -127,6 +146,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
         {extra}
       </div>
       <h2 className="post-title">{c.name}</h2>
+      <Elsewhere c={c} />
       <div className="post-detail">
         <div>
           {c.postText ? (
@@ -134,6 +154,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
               <PostEditor c={c} onChange={onChange} />
               <div className="post-buttons">
                 <CopyButton text={c.postText} />
+                {!c.postedAt && <ComposeLink text={c.postText} />}
                 <Download c={c} />
               </div>
             </>
@@ -193,6 +214,15 @@ export function HeroDetail({ c, back, onBack, onChange, extra, onStep }: { c: Th
   );
 }
 
+/** Opens X with the text in place; the operator attaches the clip and publishes. */
+export function ComposeLink({ text }: { text: string }) {
+  return (
+    <a className="btn" href={composeOnX(text)} target="_blank" rel="noreferrer" title="Откроется окно нового поста в X с этим текстом. Клип приложите сами.">
+      Открыть в X
+    </a>
+  );
+}
+
 export function CopyButton({ text }: { text: string }) {
   const { copied, copy } = useCopy();
   return (
@@ -234,7 +264,7 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
       {!isDemo && clip.file.state === 'ready' && (
         <video ref={player} src={clipUrl(c)} controls preload="metadata" />
       )}
-      {!isDemo && clip.file.state !== 'ready' && (
+      {!isDemo && clip.file.state !== 'ready' && !isOwnFile(clip.youtubeId) && (
         <iframe
           src={embedUrl(clip.youtubeId, clip.startS, clip.endS)}
           title={`Клип: ${c.name}`}
@@ -244,9 +274,13 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
         />
       )}
       <p className="story-note">
-        <a href={watchUrl(clip.youtubeId, clip.startS)} target="_blank" rel="noreferrer">
-          {clip.title ?? 'Открыть на YouTube'}
-        </a>
+        {isOwnFile(clip.youtubeId) ? (
+          'Ваш файл'
+        ) : (
+          <a href={watchUrl(clip.youtubeId, clip.startS)} target="_blank" rel="noreferrer">
+            {clip.title ?? 'Открыть на YouTube'}
+          </a>
+        )}
         {clip.channel && ` · ${clip.channel}`}
       </p>
       <p className="row-meta">
@@ -275,7 +309,7 @@ function ClipFile({ c }: { c: ThreadCandidate }) {
   const file = c.clip?.file;
   if (!file || file.state === 'none') return <p className="story-note">Файл ещё не вырезан, пока доступен только просмотр на YouTube.</p>;
   if (file.state === 'error') {
-    return <p className="run-note is-error">Вырезать файл не удалось. {file.note} Попытка повторится сама.</p>;
+    return <p className="run-note is-error">Вырезать файл не удалось. {file.note} {file.retrying ? 'Попытка повторится сама.' : 'Больше панель не пробует: найдите другой клип или дайте свой ролик.'}</p>;
   }
   return (
     <>
@@ -287,7 +321,7 @@ function ClipFile({ c }: { c: ThreadCandidate }) {
         {file.style && ' · оформлен'}
       </p>
       <p className="story-note">
-        Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} Кто говорит, определено по субтитрам, посмотрите клип перед постом.
+        Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} {isOwnFile(c.clip?.youtubeId ?? '') ? 'Что в нём говорят, панель не знает: сверка фактов идёт без слов клипа.' : 'Кто говорит, определено по субтитрам, посмотрите клип перед постом.'}
       </p>
     </>
   );
@@ -320,7 +354,14 @@ export function XCheck({ c }: { c: ThreadCandidate }) {
 
   return (
     <div className="xcheck">
-      {state === 'waiting' && <p className="story-note">Ещё не проверяли: поиск ждёт свободного агента.</p>}
+      {state === 'waiting' && (
+        <p className="story-note">
+          Сама панель в X не ищет.{' '}
+          <a href={searchOnX(c.name)} target="_blank" rel="noreferrer">
+            Поискать «{c.name}» в X за месяц ↗
+          </a>
+        </p>
+      )}
       {state === 'clear' && <p className="run-note is-ok">Эту историю в X не нашли.{when}</p>}
       {state === 'unsorted' && (
         <p className="run-note is-warn">Героя упоминают в X, но про эту ли историю, ещё не разобрано.{when}</p>
@@ -408,6 +449,36 @@ function AllClips({ thread, onChange }: { thread: ThreadDetail; onChange: () => 
   );
 }
 
+/** What a running thread is doing and how long it has been at it; a wrong plot is stopped here. */
+/** Clips are still looked for a day after the thread's end: the server does it by itself. */
+function YouTubeRests({ thread }: { thread: ThreadDetail }) {
+  const waits = thread.candidates.some((c) => c.status === 'accepted' && c.clipState === 'pending');
+  const goesOn = RUNNING.has(thread.status) || (thread.error === null && thread.finishedAt !== null && Date.now() - Date.parse(thread.finishedAt) < 24 * 3_600_000);
+  if (!thread.youtubeRestUntil || !waits || !goesOn) return null;
+  return (
+    <p className="story-note note-row">
+      YouTube сейчас не отдаёт ролики серверу. Панель попробует снова в {new Date(thread.youtubeRestUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}. Текст можно писать и без клипа, а клип дать своим файлом: «Свой ролик».
+    </p>
+  );
+}
+
+function Running({ thread, onChange }: { thread: ThreadDetail; onChange: () => void }) {
+  const { busy, problem, ask } = useAsk(onChange);
+  if (!RUNNING.has(thread.status)) return null;
+  const minutes = thread.startedAt ? Math.floor((Date.now() - Date.parse(thread.startedAt)) / 60_000) : null;
+  return (
+    <div className="all-clips" role="status">
+      <button type="button" className="btn" disabled={busy} title="Найденные герои останутся." onClick={() => void ask(() => stopThread(thread.id))}>
+        Остановить нить
+      </button>
+      <span className="story-note">
+        {minutes === null ? 'Ждёт очереди: читается пост или заняты другие нити, ищут не больше трёх сразу.' : `Идёт ${minutes} мин. Раунд поиска занимает около трёх минут, клипы ещё несколько, весь срок 40 минут.`}
+      </span>
+      {problem && <p className="run-note is-error">{problem}</p>}
+    </div>
+  );
+}
+
 function Detail({ id, hero }: { id: number; hero: number | null }) {
   const [thread, setThread] = useState<ThreadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -422,14 +493,15 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
   }, [id]);
   useEffect(load, [load]);
   // A running thread changes by itself, a post being written changes by the second.
-  useRefresh(load, thread?.candidates.some(isOpen) ?? false);
+  useRefresh(load, thread?.candidates.some(isOpen) ?? false, thread !== null && !RUNNING.has(thread.status) ? 60_000 : 5_000);
   const openHero = (heroId: number) => go(['threads', id, heroId]);
 
   if (error && !thread) return <p className="empty">Нить не загрузилась. {error}</p>;
   if (!thread) return <p className="empty">Загружаю нить…</p>;
 
   const accepted = thread.candidates.filter((c) => c.status === 'accepted');
-  const others = thread.candidates.filter((c) => c.status !== 'accepted');
+  const undecided = thread.candidates.filter((c) => c.status === 'manual');
+  const others = [...undecided, ...thread.candidates.filter((c) => c.status === 'rejected')];
   const at = accepted.findIndex((c) => c.id === hero);
   if (at >= 0) {
     return (
@@ -459,9 +531,12 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
         <span className={`state state-thread-${thread.status}`}>{STATUS[thread.status]}</span>
         <span className="links-label">
           нить {thread.id} · раунд {thread.round} из 3 · годных героев {accepted.length}
+          {thread.spentUsd !== null && <span title="В пересчёте на цены API: поиск, клипы и тексты этой нити. Деньги по подписке не списываются, тратится её лимит."> · подписка ≈ ${thread.spentUsd.toFixed(2).replace('.', ',')}</span>}
         </span>
       </div>
       {thread.error && <p className="run-note is-error">{thread.error}</p>}
+      <Running thread={thread} onChange={load} />
+      <YouTubeRests thread={thread} />
 
       {thread.plot && (
         <dl className="story thread-plot">
@@ -485,6 +560,12 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
               <dd>{thread.plot.mustHave.join('; ')}</dd>
             </>
           )}
+          {thread.searched.some((s) => s !== thread.plot!.plot) && (
+            <>
+              <dt>Искали</dt>
+              <dd>{thread.searched.filter((s, i, all) => s !== all[i - 1]).map((s, i) => `${i + 1}: ${s}`).join(' → ')}</dd>
+            </>
+          )}
         </dl>
       )}
 
@@ -505,8 +586,11 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
       )}
 
       {others.length > 0 && (
-        <details className="rejected">
-          <summary>Не прошли отсев: {others.length}</summary>
+        <details className="rejected" open={undecided.length > 0 && accepted.length === 0 && !RUNNING.has(thread.status) ? true : undefined}>
+          <summary>
+            {undecided.length > 0 && <b>Решать вам: {undecided.length}. </b>}
+            Не прошли отсев: {others.length - undecided.length}
+          </summary>
           <div className="rows">
             {others.map((c) => (
               <div key={c.id} className="row">

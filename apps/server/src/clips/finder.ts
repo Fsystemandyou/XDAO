@@ -19,6 +19,7 @@ import {
   buildVideoQueriesPrompt,
   buildVideoSearchPrompt,
   clipVerdict,
+  clock,
   LOOK_AROUND_S,
   momentSchema,
   notShownNote,
@@ -28,6 +29,7 @@ import {
   parseVideoQueries,
   parseVisibleAction,
   transcriptText,
+  trimProblem,
   videoPickSchema,
   videoQueriesSchema,
   videoSearchSchema,
@@ -39,8 +41,9 @@ import {
 } from '@xdao/shared';
 import { pool } from '../db';
 import { generateJson, generateSearchJson, QuotaError, visionConfigured } from '../llm';
-import { prepareClipFile } from './cutter';
+import { ownLength, prepareClipFile } from './cutter';
 import { lookForAction, type LookResult } from './look';
+import { refusedHere, youtube, YouTubeRests } from './gate';
 import { searchYouTube, subtitles, videoInfo } from './youtube';
 
 const VIDEOS_TO_FIND = 4;
@@ -96,6 +99,7 @@ async function fromYouTube(target: ClipTarget, seen: Set<string>, search: Search
       }
       answered++;
     } catch (err) {
+      if (err instanceof YouTubeRests) throw err;
       trouble = err;
     }
   }
@@ -116,25 +120,64 @@ async function fromWebSearch(target: ClipTarget, action: string | null): Promise
   return parseVideoCandidates(search.text, VIDEOS_TO_FIND);
 }
 
-async function findClip(target: ClipTarget): Promise<Outcome> {
-  // On a second attempt the videos already looked at are not looked at again.
-  const tried = await pool.query<{ youtube_id: string }>('select youtube_id from clips where candidate_id = $1', [target.candidateId]);
-  const seen = new Set(tried.rows.map((r) => r.youtube_id));
+/** Looks through the videos, then takes what is in reserve. A rest of YouTube must not throw away a moment already found: its file comes later. */
+async function chooseFrom(target: ClipTarget, videos: VideoCandidate[], seen: Set<string>, search: Search): Promise<Outcome> {
+  try {
+    if ((await checkVideos(target, videos, seen, search)) === 'found') return 'found';
+  } catch (err) {
+    if (err instanceof YouTubeRests && (await fromReserve(target, search)) === 'found') return 'found';
+    throw err;
+  }
+  return fromReserve(target, search);
+}
 
-  const search: Search = { ok: 0, trouble: null, action: null, reserve: [] };
+/** Videos picked for a hero before YouTube's rest broke the search off: the next attempt opens them at once instead of spending requests on the same search. */
+const picked = new Map<number, { at: number; videos: VideoCandidate[]; action: string | null }>();
+const PICKED_MS = 24 * 3600_000;
+
+async function findClip(target: ClipTarget): Promise<Outcome> {
+  try {
+    const outcome = await searchClip(target);
+    picked.delete(target.candidateId);
+    return outcome;
+  } catch (err) {
+    if (!(err instanceof YouTubeRests)) picked.delete(target.candidateId);
+    throw err;
+  }
+}
+
+async function searchClip(target: ClipTarget): Promise<Outcome> {
+  // Before the first question to a model: without YouTube its answer would be thrown away.
+  if (youtube.resting()) throw new YouTubeRests();
+  // On a second attempt the videos already looked at are not looked at again.
+  // One that YouTube refused to give was not looked at.
+  const tried = await pool.query<{ youtube_id: string; reason: string | null }>('select youtube_id, reason from clips where candidate_id = $1', [target.candidateId]);
+  const seen = new Set(tried.rows.filter((r) => !refusedHere(r.reason ?? '')).map((r) => r.youtube_id));
+
+  const search: Search = { ok: 0, trouble: null, refused: 0, action: null, reserve: [] };
   let direct: VideoCandidate[] = [];
   try {
-    direct = await fromYouTube(target, seen, search);
+    const before = picked.get(target.candidateId);
+    if (before && Date.now() - before.at < PICKED_MS) {
+      direct = before.videos;
+      search.action = before.action;
+    } else {
+      direct = await fromYouTube(target, seen, search);
+      if (direct.length > 0) picked.set(target.candidateId, { at: Date.now(), videos: direct, action: search.action });
+    }
   } catch (err) {
-    if (err instanceof QuotaError) throw err;
+    if (err instanceof QuotaError || err instanceof YouTubeRests) throw err;
     // The web search below can still find something.
     console.error(`[клипы] ${target.heroName}: поиск по YouTube не удался: ${err instanceof Error ? err.message : String(err)}`);
   }
   // A video in reserve ends the search too: the web search costs far more than it usually adds.
-  if ((await checkVideos(target, direct, seen, search)) === 'found' || (await fromReserve(target, search)) === 'found') return 'found';
-  if ((await checkVideos(target, await fromWebSearch(target, search.action), seen, search)) === 'found' || (await fromReserve(target, search)) === 'found') return 'found';
+  if ((await chooseFrom(target, direct, seen, search)) === 'found') return 'found';
+  // Nothing was given to this server: a search of the web would bring links to the same closed door, and it costs the most.
+  if (youtube.resting() || (search.ok === 0 && search.refused > 0)) throw new YouTubeRests();
+  if ((await chooseFrom(target, await fromWebSearch(target, search.action), seen, search)) === 'found') return 'found';
   // Not one video could be read: YouTube refuses us, which is not the same as "there is no clip".
   if (search.ok === 0 && search.trouble) throw new Error(search.trouble);
+  if (search.refused > 0) throw new Error('Среди открывшихся роликов подходящего нет, а часть роликов YouTube сейчас не отдал.');
   return 'none';
 }
 
@@ -155,6 +198,8 @@ interface Search {
   ok: number;
   /** What the last video that did not open said. */
   trouble: string | null;
+  /** Videos YouTube refused to give to this server: they may be the right ones. */
+  refused: number;
 }
 
 /** Saves the stretch and cuts it. 'none' means the picture or the sound is unfit. */
@@ -215,6 +260,7 @@ async function look(target: ClipTarget, search: Search, action: string, youtubeI
     return result;
   } catch (err) {
     console.error(`[клипы] ${target.heroName}, ${youtubeId}: кадры не посмотрел: ${err instanceof Error ? err.message : String(err)}`);
+    if (err instanceof YouTubeRests) throw err;
     if (err instanceof QuotaError) search.action = null;
     return null;
   }
@@ -236,18 +282,23 @@ async function checkVideos(target: ClipTarget, candidates: VideoCandidate[], see
 
     let segments: Segment[] = [];
     let unread: string | null = null;
+    let refused = false;
     try {
       segments = await subtitles(video.youtubeId);
       search.ok++;
     } catch (err) {
+      if (err instanceof YouTubeRests) throw err;
       // One video that is blocked or closed must not end the search: the others may be fine.
       const message = err instanceof Error ? err.message : String(err);
       search.trouble = message;
+      refused = refusedHere(message);
+      if (refused) search.refused++;
       unread = `Ролик не открылся. ${message}`.slice(0, 300);
       console.error(`[клипы] ${target.heroName}, ${video.youtubeId}: ${message}`);
       // What is seen needs no subtitles: the frames may still show the event.
       if (!search.action) {
-        await reject(unread);
+        // A video YouTube did not give us this time may open the next time: it is not written down as tried.
+        if (!refused) await reject(unread);
         continue;
       }
     }
@@ -266,6 +317,7 @@ async function checkVideos(target: ClipTarget, candidates: VideoCandidate[], see
     if (segments.length === 0) {
       const watched = looked !== null && looked.state !== 'too-long';
       if (unread && watched) search.ok++;
+      if (refused && !watched) continue;
       await reject(unread && !watched ? unread : looked?.state === 'not-seen' ? 'События в кадре нет, английских субтитров тоже.' : 'У ролика нет английских субтитров.');
       continue;
     }
@@ -324,11 +376,29 @@ async function checkVideos(target: ClipTarget, candidates: VideoCandidate[], see
   return 'none';
 }
 
+/** Marks the hero as being looked after. False: somebody else is at it. A mark an hour old was left behind when the database went away. */
+async function begin(candidateId: number): Promise<boolean> {
+  return Boolean((await pool.query('update candidates set clip_started_at = now() where id = $1 and (clip_started_at is null or clip_started_at < now() - interval \'1 hour\')', [candidateId])).rowCount);
+}
+const end = (candidateId: number) => pool.query('update candidates set clip_started_at = null where id = $1', [candidateId]);
+
+/** A dispatcher that was closed halfway leaves its marks behind. Called once, when a new one starts. */
+export const forgetUnfinished = () => pool.query('update candidates set clip_started_at = null where clip_started_at is not null');
+
 /**
  * Looks for a clip for one accepted hero and records the result on the candidate.
  * Returns false when the model quota is used up: the caller should try again later.
  */
 export async function processClip(target: ClipTarget): Promise<boolean> {
+  if (!(await begin(target.candidateId))) return true;
+  try {
+    return await lookUp(target);
+  } finally {
+    await end(target.candidateId);
+  }
+}
+
+async function lookUp(target: ClipTarget): Promise<boolean> {
   await pool.query('update candidates set clip_attempts = clip_attempts + 1 where id = $1', [target.candidateId]);
   try {
     const outcome = await findClip(target);
@@ -338,7 +408,7 @@ export async function processClip(target: ClipTarget): Promise<boolean> {
     );
     return true;
   } catch (err) {
-    if (err instanceof QuotaError) {
+    if (err instanceof QuotaError || err instanceof YouTubeRests) {
       await pool.query('update candidates set clip_attempts = greatest(clip_attempts - 1, 0) where id = $1', [target.candidateId]);
       return false;
     }
@@ -359,16 +429,76 @@ export async function processClip(target: ClipTarget): Promise<boolean> {
  * The operator wants another clip, or a clip for a hero the thread did not look one up for.
  * Videos already tried are passed over. Null on success; otherwise the reason, and the old clip stays.
  */
-export async function findAnotherClip(target: ClipTarget): Promise<string | null> {
+export const findAnotherClip = (target: ClipTarget) => replaceClip(target, () => findClip(target), 'Подходящего ролика не нашлось.');
+
+/**
+ * A clip from the video the operator named. With the edges given it is simply cut; without them the moment
+ * is looked for in that one video, the way it is done for a video found by the panel.
+ */
+export function clipFromLink(target: ClipTarget, youtubeId: string, edges: { startS: number; endS: number } | null): Promise<string | null> {
+  return replaceClip(
+    target,
+    async () => {
+      const info = await videoInfo(youtubeId);
+      if (!info) throw new Error('Ролик по ссылке не открылся: он удалён, закрыт или его нельзя показывать на других сайтах.');
+      if (edges) {
+        const taken = await take(target, youtubeId, info, edges, { speaker: 'unknown', quote: null, reason: 'Ролик и отрезок выбраны вами.', showsAction: null, seenNote: null });
+        if (taken === 'found') return taken;
+        // The operator has named the place: what is wrong with it must be said, not "nothing found".
+        const { rows } = await pool.query<{ reason: string | null }>('select reason from clips where candidate_id = $1 and youtube_id = $2 order by id desc limit 1', [target.candidateId, youtubeId]);
+        throw new Error(rows[0]?.reason ?? 'Этот отрезок не подошёл.');
+      }
+      const search: Search = { ok: 0, trouble: null, refused: 0, action: null, reserve: [] };
+      const outcome = await checkVideos(target, [{ youtubeId, title: info.title, why: null }], new Set(), search);
+      if (outcome === 'none' && search.trouble) throw new Error(search.trouble);
+      return outcome;
+    },
+    'В этом ролике нужный момент не нашёлся. Укажите начало и конец сами.',
+  );
+}
+
+/** A clip from the operator's own file. Without the edges the whole file is taken. */
+export function clipFromFile(target: ClipTarget, id: string, edges: { startS: number; endS: number } | null): Promise<string | null> {
+  return replaceClip(
+    target,
+    async () => {
+      const length = await ownLength(id);
+      if (length === null) throw new Error('Этот файл не открылся как видео. Подойдут mp4, mov, mkv, webm и avi.');
+      const stretch = edges ?? { startS: 0, endS: Math.max(1, Math.round(length)) };
+      if (stretch.startS >= length) throw new Error(`В файле всего ${clock(length)}: начало отрезка дальше его конца.`);
+      const wrong = trimProblem(stretch.startS, stretch.endS);
+      if (wrong) throw new Error(edges ? wrong : `${wrong} В файле ${clock(length)}: укажите начало и конец отрезка.`);
+      await take(target, id, { title: null, channel: null }, stretch, { speaker: 'unknown', quote: null, reason: 'Файл дан вами.', showsAction: null, seenNote: null });
+      const { rows } = await pool.query<{ id: number; file_state: string; file_note: string | null; reason: string | null }>('select id, file_state, file_note, reason from clips where candidate_id = $1 and youtube_id = $2 order by id desc limit 1', [target.candidateId, id]);
+      const made = rows[0]!;
+      if (made.file_state === 'ready') return 'found';
+      const why = made.file_note ?? made.reason ?? 'Файл не подошёл.';
+      await pool.query(`update clips set verdict = 'rejected', file_state = 'none', reason = $2 where id = $1`, [made.id, why]);
+      throw new Error(why);
+    },
+    'Файл не подошёл.',
+  );
+}
+
+async function replaceClip(target: ClipTarget, find: () => Promise<Outcome>, nothing: string): Promise<string | null> {
+  if (!(await begin(target.candidateId))) return 'Клип для этого героя как раз ищется.';
+  try {
+    return await swapClip(target, find, nothing);
+  } finally {
+    await end(target.candidateId);
+  }
+}
+
+async function swapClip(target: ClipTarget, find: () => Promise<Outcome>, nothing: string): Promise<string | null> {
   const ok = async () => (await pool.query<{ id: number; file_state: string }>(`select id, file_state from clips where candidate_id = $1 and verdict = 'ok' order by id`, [target.candidateId])).rows;
   const before = (await ok()).map((r) => r.id);
   const refuse = (id: number, reason: string) => pool.query(`update clips set verdict = 'rejected', reason = $2 where id = $1`, [id, reason]);
 
-  const outcome = await findClip(target);
+  const outcome = await find();
   const fresh = (await ok()).filter((r) => !before.includes(r.id)).pop();
   if (outcome === 'none' || !fresh) {
     if (before.length === 0) await pool.query(`update candidates set clip_state = 'none', clip_note = 'Подходящего ролика не нашлось.' where id = $1`, [target.candidateId]);
-    return before.length > 0 ? 'Другого подходящего ролика не нашлось, прежний клип остался на месте.' : 'Подходящего ролика не нашлось.';
+    return before.length > 0 ? `${nothing} Прежний клип остался на месте.` : nothing;
   }
   if (fresh.file_state !== 'ready' && before.length > 0) {
     await refuse(fresh.id, 'Файл не скачался, оставлен прежний клип.');

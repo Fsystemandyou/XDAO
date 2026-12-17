@@ -30,6 +30,10 @@ export function watchUrl(id: string, startS?: number): string {
   return `https://www.youtube.com/watch?v=${id}${startS && startS > 0 ? `&t=${Math.floor(startS)}s` : ''}`;
 }
 
+/** Stands in the place of a YouTube id for a video the operator gave from his own computer. */
+export const OWN_FILE = 'file:';
+export const isOwnFile = (id: string) => id.startsWith(OWN_FILE);
+
 /** Address of the embedded player that plays only the chosen stretch. */
 export function embedUrl(id: string, startS: number, endS: number): string {
   return `https://www.youtube.com/embed/${id}?start=${Math.max(0, Math.floor(startS))}&end=${Math.ceil(endS)}&rel=0`;

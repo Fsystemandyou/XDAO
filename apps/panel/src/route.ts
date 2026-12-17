@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
  *   #/new              posts received  #/new/<post>            one of them
  *   #/threads          the threads       #/threads/14/46         hero 46 of thread 14
  *   #/posts            the posts         #/posts/46              the post about hero 46
+ *   #/posts/check        one of its lists, see VIEWS in Posts.tsx
  *   #/accounts, #/analytics
  */
 export type Route = string[];

@@ -23,7 +23,7 @@ import { generateSearchJson, QuotaError } from '../llm';
 import { searchByLeads } from './leads';
 
 const PER_AGENT = 6;
-/** With fewer heroes than this before the last round, the search agents are sent out after all: they cost ten times more, but find the rare ones. */
+/** With fewer heroes than this after the last round, the search agents are sent out after all: they cost ten times more, but find the rare ones. */
 const TOO_FEW = 3;
 
 export interface ThreadContext {
@@ -47,13 +47,13 @@ export interface RoundResult {
 }
 
 /** The panel's own search; when it cannot serve, one agent per period searches the web, all at the same time. */
-async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[], agents: boolean): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean }> {
+async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[], agents: boolean): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean; byAgents: boolean }> {
   const periods = searchPeriods(new Date(), ctx.minStoryYear);
   try {
     const own = agents ? null : await searchByLeads({ plot, periods, mode: ctx.mode, heroName: ctx.heroName, exclude, recent });
-    if (own) return { candidates: own, quotaHit: false };
+    if (own) return { candidates: own, quotaHit: false, byAgents: false };
   } catch (err) {
-    if (err instanceof QuotaError) return { candidates: [], quotaHit: true };
+    if (err instanceof QuotaError) return { candidates: [], quotaHit: true, byAgents: false };
     console.error(`[thread ${ctx.id}] свой поиск не удался, ищет ИИ: ${err instanceof Error ? err.message : String(err)}`);
   }
   const answers = await Promise.allSettled(
@@ -76,7 +76,7 @@ async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[
     else console.error(`[thread ${ctx.id}] поисковый агент: ${answer.reason instanceof Error ? answer.reason.message : String(answer.reason)}`);
   }
   const merged = ctx.mode === 'same_hero' ? lists.flat() : (mergeCandidates(lists) as (FoundCandidate & { period: string })[]);
-  return { candidates: merged, quotaHit: lists.length === 0 && quota > 0 };
+  return { candidates: merged, quotaHit: lists.length === 0 && quota > 0, byAgents: true };
 }
 
 /** How many names of recent heroes the search agents are told. The best known: those are the ones an agent would bring. */
@@ -101,8 +101,21 @@ export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
 
   const foundBefore = Array.from({ length: ctx.round - 1 }, (_, i) => known.rows.filter((r) => r.round === i + 1).length);
   const plot = plotForRound(ctx.plot, foundBefore);
-  const agents = ctx.round >= THREAD_MAX_ROUNDS && known.rows.filter((r) => r.ok).length < TOO_FEW;
-  const { candidates, quotaHit } = await searchRound(ctx, plot, exclude, await recentHeroes(ctx), agents);
+  const recent = await recentHeroes(ctx);
+  const before = known.rows.filter((r) => r.ok).length;
+  // Our own search has just been through this very pattern and found next to nobody: it would read the same pages again.
+  const last = ctx.round >= THREAD_MAX_ROUNDS;
+  const usedUp = last && before < TOO_FEW && foundBefore.at(-1)! < TOO_FEW && plotForRound(ctx.plot, foundBefore.slice(0, -1)).plot === plot.plot;
+  const searched = usedUp ? [] : [plot.plot];
+  let { candidates, quotaHit, byAgents } = usedUp ? { candidates: [], quotaHit: false, byAgents: false } : await searchRound(ctx, plot, exclude, recent, false);
+  if (last && !byAgents && !quotaHit && before + candidates.length < TOO_FEW) {
+    // The agents read other pages than we do: they take the pattern of the round before, not the vaguest one.
+    const closer = plotForRound(ctx.plot, foundBefore.slice(0, -1));
+    const more = await searchRound(ctx, closer, [...exclude, ...candidates.map((c) => c.name)], recent, true);
+    candidates = [...candidates, ...more.candidates];
+    quotaHit = more.quotaHit && candidates.length === 0;
+    searched.push(closer.plot);
+  }
   let accepted = 0;
 
   const identities = await whoIsWho(candidates);
@@ -116,7 +129,8 @@ export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
     }
   }
   if (!quotaHit) {
-    console.log(`${new Date().toISOString()} [нить ${ctx.id}] раунд ${ctx.round}, искали «${plot.plot}» (ширина ${plot.level + 1}, проверок ${plot.mustHave.length}): найдено героев ${candidates.length}, годных ${accepted}`);
+    await pool.query('update threads set searched = searched || $2::text[] where id = $1', [ctx.id, searched]);
+    console.log(`${new Date().toISOString()} [нить ${ctx.id}] раунд ${ctx.round}, искали «${searched.join('», «')}» (ширина ${plot.level + 1}, проверок ${plot.mustHave.length}): найдено героев ${candidates.length}, годных ${accepted}`);
   }
   return { found: candidates.length, accepted, quotaHit };
 }
@@ -134,6 +148,7 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
     const verdict = screenCandidate(
       {
         yearPublic: candidate.yearPublic,
+        story: candidate.story,
         birthYear: hero.birthYear,
         involvesMinor: candidate.involvesMinor,
         sourceCount: candidate.sources.length,
@@ -148,7 +163,8 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
       // Wikidata did not answer: neither the age nor the fame is known. That is not "little known".
       status = 'manual';
       reason = 'facts_unknown';
-    } else if (status === 'accepted' && hero.fame < ctx.minFame) {
+    } else if (status !== 'rejected' && hero.checked && hero.fame < ctx.minFame) {
+      // Also before a question to the operator about the year: an unknown person would not be taken anyway.
       status = 'rejected';
       reason = 'low_fame';
     }
@@ -223,7 +239,7 @@ export async function settleUnknown(): Promise<{ accepted: number; rejected: num
       // The thread had given up with nobody found: it has a hero now, so it goes on to the clips.
       await pool.query(
         `update threads set status = 'clipping', search_outcome = 'partial', error = null, finished_at = null, deadline_at = now() + interval '20 minutes'
-          where status = 'failed' and id = (select thread_id from candidates where id = $1)`,
+          where status = 'failed' and stopped_at is null and id = (select thread_id from candidates where id = $1)`,
         [c.id],
       );
     }

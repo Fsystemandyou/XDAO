@@ -1,3 +1,4 @@
+import { SENT_MARK } from '../offsite';
 import {
   validateSource,
   type AccountInfo,
@@ -7,7 +8,13 @@ import {
   type SourceKind,
   type SourceRow,
 } from '@xdao/shared';
+import { readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isCopy } from '../backup';
+import { config } from '../config';
 import { pool } from '../db';
+import { dispatcherWorks } from '../feed';
+import { loadFiles } from './inbox';
 
 function taskTarget(kind: AccountTask['kind'], sourceKind: SourceKind | null, value: string | null, posts: number, query: string | null): string {
   if (kind === 'remeasure') return `перемер постов: ${posts}`;
@@ -16,6 +23,13 @@ function taskTarget(kind: AccountTask['kind'], sourceKind: SourceKind | null, va
   if (sourceKind === 'list') return `список ${value}`;
   if (sourceKind === 'search') return `поиск: ${value}`;
   return 'источник удалён';
+}
+
+/** When the newest copy of the database was made here, and when it was last sent away. */
+async function copies(): Promise<{ backupAt: string | null; offsiteAt: string | null }> {
+  const at = (file: string) => stat(join(config.backupDir, file)).then((s) => s.mtime.toISOString(), () => null);
+  const newest = (await readdir(config.backupDir).catch(() => [] as string[])).filter(isCopy).sort().at(-1);
+  return { backupAt: newest ? await at(newest) : null, offsiteAt: config.backupGitUrl ? await at(SENT_MARK) : null };
 }
 
 export async function loadOverview(nicheId: number): Promise<CollectOverview> {
@@ -79,7 +93,28 @@ export async function loadOverview(nicheId: number): Promise<CollectOverview> {
     [nicheId],
   );
 
+  const age = await pool.query<{ fresh: number; old: number }>(
+    `select count(*)::int as fresh,
+            count(*) filter (where p.posted_at < p.first_seen_at - make_interval(hours => n.window_hours))::int as old
+       from x_posts p join niches n on n.id = p.niche_id
+      where p.niche_id = $1 and p.origin = 'feed' and p.text <> '' and p.first_seen_at > now() - interval '48 hours'`,
+    [nicheId],
+  );
+
+  const waiting = await pool.query<{ n: number }>(
+    `select count(*)::int as n from clips k join candidates c on c.id = k.candidate_id join threads t on t.id = c.thread_id
+      where t.niche_id = $1 and k.verdict = 'ok' and k.file_state = 'error' and k.file_attempts < 3 and k.created_at > now() - interval '2 days'`,
+    [nicheId],
+  );
+  // With one tool out of quota the next one answers: only a row of failures with no answer after it is trouble.
+  const ai = await pool.query<{ answered_at: Date | null; failed: number }>(
+    `with last as (select max(created_at) as at from llm_calls where status = 'ok')
+     select last.at as answered_at, (select count(*)::int from llm_calls where status <> 'ok' and created_at > coalesce(last.at, '-infinity')) as failed from last`,
+  );
+
   return {
+    intake: { files: await loadFiles(8), fresh48h: age.rows[0]?.fresh ?? 0, old48h: age.rows[0]?.old ?? 0 },
+    state: { dispatcher: await dispatcherWorks(pool).catch(() => null), ...(await copies()), offsiteOn: config.backupGitUrl !== '', clipsWaiting: waiting.rows[0]?.n ?? 0, ai: { answeredAt: ai.rows[0]?.answered_at?.toISOString() ?? null, failedSince: ai.rows[0]?.failed ?? 0 } },
     accounts: accounts.rows.map(
       (r): AccountInfo => ({
         id: r.id,

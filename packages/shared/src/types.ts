@@ -186,12 +186,43 @@ export interface SourceRow {
   lastPlannedAt: string | null;
 }
 
-/** Everything the "Мои аккаунты" tab shows. */
+/** Everything the "Сбор" tab shows. */
 export interface CollectOverview {
   accounts: AccountInfo[];
   sources: SourceRow[];
   queue: { queued: number; running: number; done24h: number; failed24h: number };
   postsLast24h: number;
+  intake: {
+    /** The last files of the outside collector, newest first. */
+    files: IntakeFile[];
+    /** New posts of the last two days, and how many of them were already too old to become a hit. */
+    fresh48h: number;
+    old48h: number;
+  };
+  state: {
+    /** Null: the server could not find out. */
+    dispatcher: boolean | null;
+    /** The newest copy of the database on this machine. */
+    backupAt: string | null;
+    /** The newest copy sent to the private repository; null when that is switched off or nothing was sent yet. */
+    offsiteAt: string | null;
+    offsiteOn: boolean;
+    /** Clips found but not downloaded yet: YouTube turned the server away or a tool failed. */
+    clipsWaiting: number;
+    /** When a model last answered, and how many calls have failed since. */
+    ai: { answeredAt: string | null; failedSince: number };
+  };
+}
+
+export interface IntakeFile {
+  receivedAt: string;
+  broken: string | null;
+  posts: number;
+  created: number | null;
+  measured: number | null;
+  skipped: number;
+  noPicture: number;
+  textCut: number;
 }
 
 /** One candidate hero of a thread with the filters' verdict. */
@@ -236,6 +267,8 @@ export interface ThreadCandidate {
       clipId: number;
       state: 'none' | 'ready' | 'error';
       note: string | null;
+      /** With 'error': the panel will try again by itself. */
+      retrying: boolean;
       bytes: number | null;
       durationS: number | null;
       width: number | null;
@@ -270,6 +303,8 @@ export interface ThreadCandidate {
   figures: { youtubeMax: number | null; xBest21d: number | null; wikiPerDay: number | null };
   /** The niche's posts about the hero in the last 30 days, biggest first. */
   monthPosts: { url: string; author: string; views: number | null }[];
+  /** The same person among the heroes of other threads: the work may be done already. Newest first. */
+  elsewhere: { id: number; threadId: number; clip: boolean; text: boolean; posted: boolean }[];
   /** When the team marked the post as published on X; null for a draft. */
   postedAt: string | null;
 }
@@ -283,6 +318,8 @@ export interface PostDraft {
   createdAt: string;
   /** The post its thread was started from, as it does now. */
   topic: PostTopic | null;
+  /** The published post, when the team gave its link. No views until it is read for the first time. */
+  own: OwnPost | null;
   hero: ThreadCandidate;
 }
 
@@ -294,8 +331,18 @@ export interface PostTopic {
   measuredAt: string;
 }
 
+export interface OwnPost {
+  url: string;
+  author: string;
+  views: number | null;
+  tempoPerHour: number | null;
+  measuredAt: string | null;
+}
+
 export interface PostsResponse {
   posts: PostDraft[];
+  /** Heroes of finished searches who have a clip and no text yet, the best known first. */
+  toWrite: PostDraft[];
   /** The niche's threshold, the measure of whether a topic still grows. */
   minViews: number;
 }
@@ -312,6 +359,12 @@ export interface ThreadDetail {
   deadlineAt: string | null;
   finishedAt: string | null;
   plot: { plot: string; shockType: string | null; antagonist: string | null; heroRole: string | null; mustHave: string[] } | null;
+  /** What each round looked for, in order: the exact plot or a wider version. Empty for old threads. */
+  searched: string[];
+  /** What its questions to Claude would cost at API prices. Null for threads from before this was written down. */
+  spentUsd: number | null;
+  /** YouTube turned this server away: no clips are looked for until then. */
+  youtubeRestUntil: string | null;
   candidates: ThreadCandidate[];
 }
 
@@ -351,7 +404,9 @@ export interface Analytics {
   /** Who brings the hits, over 30 days. Only posts whose views are known are counted. */
   authors: { handle: string; posts: number; hits: number; bestViews: number }[];
   /** The last files of the outside collector, newest first. */
-  files: { receivedAt: string; broken: string | null; posts: number; created: number | null; measured: number | null; skipped: number; noPicture: number; textCut: number }[];
+  files: IntakeFile[];
+  /** What the team has published and given the link of, the latest first. */
+  own: { name: string; plot: string | null; postedAt: string; url: string; views: number | null }[];
   /** Heroes the niche posted about most in the last 30 days. */
   heroes: { name: string; posts: number; /** Null: the views of these posts were never measured. */ bestViews: number | null; fame: number | null }[];
   /** Threads of the last 30 days. */
@@ -360,6 +415,8 @@ export interface Analytics {
   clips: { found: number; none: number; error: number; pending: number };
   /** Model calls of the last 7 days. */
   llm: { provider: string; ok: number; quota: number; error: number }[];
+  /** What the calls of the last 7 days took, dearest first. At API prices; calls without a price are not counted. */
+  spend: { todayUsd: number; weekUsd: number; since: string | null; purposes: { name: string; calls: number; tokens: number; costUsd: number }[] };
   /** Collection by day, last 7 days, newest first. */
   days: { day: string; posts: number; measurements: number }[];
 }

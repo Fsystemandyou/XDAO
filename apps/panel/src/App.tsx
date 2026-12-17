@@ -1,4 +1,4 @@
-import { groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshResponse } from '@xdao/shared';
+import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshResponse } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
@@ -7,8 +7,9 @@ import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
 import { useKept } from './kept';
 import { PostWindow } from './PostWindow';
-import { Posts } from './Posts';
+import { Posts, postsViewOf } from './Posts';
 import { go, idOf, useRoute, type Route } from './route';
+import { Rules } from './Rules';
 import { Threads } from './Threads';
 import { Todo } from './Todo';
 
@@ -31,7 +32,7 @@ type Section = 'today' | 'posts' | 'accounts' | 'analytics';
 const SECTIONS: { label: string; id: Section }[] = [
   { label: 'Сегодня', id: 'today' },
   { label: 'Посты', id: 'posts' },
-  { label: 'Мои аккаунты', id: 'accounts' },
+  { label: 'Сбор', id: 'accounts' },
   { label: 'Аналитика', id: 'analytics' },
 ];
 
@@ -149,6 +150,12 @@ export function App() {
     setOnly('all');
   };
 
+  // The number of new hits stands in the browser's tab, so that it is seen without opening the panel.
+  const freshHits = (feed?.cards ?? []).filter(isNew).length;
+  useEffect(() => {
+    document.title = `${freshHits > 0 ? `(${freshHits}) ` : ''}X DAO · ${SECTIONS.find((s) => s.id === section)!.label}`;
+  }, [freshHits, section]);
+
   const openThread = (id: number) => go(['threads', id]);
   // The window opens over the tab it was opened from, and closing it returns there.
   const postPlace = view === 'new' ? 'new' : 'hit';
@@ -230,7 +237,7 @@ export function App() {
         )}
       </header>
 
-      {section === 'posts' && <Posts open={idOf(route[1])} />}
+      {section === 'posts' && <Posts open={idOf(route[1])} view={postsViewOf(route[1])} />}
       {section === 'accounts' && <Accounts />}
       {section === 'analytics' && <AnalyticsView />}
 
@@ -239,9 +246,10 @@ export function App() {
           <h1>Продолжить нить</h1>
           {feed && (
             <p className="title-count">
-              залёты за {feed.niche.windowHours} ч: <b>{feed.total}</b>
+              от {compactNumber(feed.niche.minViews)} просмотров за {feed.niche.windowHours} ч: <b>{feed.total}</b>
             </p>
           )}
+          {feed && view !== 'ready' && !isDemo && <Rules niche={feed.niche} onChange={load} />}
         </div>
 
         {loadError && (
@@ -264,13 +272,12 @@ export function App() {
             {view !== 'ready' && (
               <Todo
                 feed={feed}
-                fresh={feed.cards.filter(isNew).length}
+                fresh={freshHits}
                 withoutThread={feed.cards.filter((c) => c.continuations === 0).length}
                 onFresh={() => showHits('fresh')}
                 onSeen={markSeen}
                 onWithoutThread={() => showHits('no-thread')}
-                onPosts={() => go(['posts'])}
-                onThreads={() => go(['threads'])}
+                onPosts={(list) => go(list === 'today' ? ['posts'] : ['posts', list])}
               />
             )}
             <div className="views" role="tablist" aria-label="Что показать">
@@ -395,7 +402,8 @@ export function App() {
                   </button>
                 </div>
 
-                <section className="links" aria-label="Нить по своим ссылкам">
+                <details className="links" open={links !== '' || linksState !== null || undefined}>
+                  <summary>Нить по своей ссылке</summary>
                   <textarea
                     value={links}
                     onChange={(e) => {
@@ -408,7 +416,6 @@ export function App() {
                     spellCheck={false}
                   />
                   <div className="links-row">
-                    <span className="links-label">Нить по ссылкам:</span>
                     <button
                       type="button"
                       className="btn btn-solid"
@@ -423,7 +430,7 @@ export function App() {
                       </span>
                     )}
                   </div>
-                </section>
+                </details>
 
                 {groups.length > 0 ? (
                   <div className="grid">

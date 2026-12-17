@@ -1,6 +1,6 @@
-import { clock, isClipJob, JOB_STEPS, OWN_STYLE_MAX, POST_LONG_CHARS, POST_STYLES, trimProblem, underline, type Dossier, type PostStyle, type RemarkKind, type StyleSettings, type ThreadCandidate } from '@xdao/shared';
+import { clock, isClipJob, isOwnFile, JOB_STEPS, OWN_STYLE_MAX, POST_LONG_CHARS, POST_STYLES, trimProblem, underline, type Dossier, type PostStyle, type RemarkKind, type StyleSettings, type ThreadCandidate } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { askCheck, askClip, askEdit, askTrim, askWrite, cancelJob, fetchFacts, fetchStyle, saveStyle, saveText, takeHero, undoText } from './api';
+import { askCheck, askClip, askEdit, askTrim, askWrite, cancelJob, fetchFacts, fetchStyle, saveStyle, saveText, sendClipFile, takeHero, undoText } from './api';
 
 export const FAILED = 'Сервер панели не отвечает, ничего не изменилось. Попробуйте ещё раз.';
 
@@ -138,7 +138,8 @@ export function Progress({ c, onChange }: { c: ThreadCandidate; onChange: () => 
           </button>
         )}
       </div>
-      {waiting && now - Date.parse(c.job.startedAt) > 60_000 && <p className="story-note">Ждёт дольше обычного. Одновременно идут две работы; если других нет, проверьте, что окно диспетчера (npm run worker) открыто.</p>}
+      {waiting && c.job.error && <p className="story-note">{c.job.error}</p>}
+      {waiting && !c.job.error && now - Date.parse(c.job.startedAt) > 60_000 && <p className="story-note">Ждёт дольше обычного. Одновременно идут две работы; если других нет, проверьте, что окно диспетчера (npm run worker) открыто.</p>}
       <div className="progress-bar" aria-hidden="true">
         {steps.map((s, i) => (
           <i key={s} className={waiting || i > c.job!.step ? '' : i < c.job!.step ? 'is-done' : 'is-now'} />
@@ -155,8 +156,8 @@ export function TakeHero({ c, onChange }: { c: ThreadCandidate; onChange: () => 
   if (c.rejectReason === 'minor') return null;
   return (
     <div className="post-actions">
-      <button type="button" className="btn" disabled={busy} title="Герой перейдёт к годным. Клип для него можно будет найти кнопкой." onClick={() => void ask(() => takeHero(c.id))}>
-        Взять всё равно
+      <button type="button" className="btn" disabled={busy} title="Герой перейдёт к годным." onClick={() => void ask(() => takeHero(c.id))}>
+        {c.status === 'manual' ? 'Взять' : 'Взять всё равно'}
       </button>
       {problem && <span className="run-note is-error">{problem}</span>}
     </div>
@@ -412,18 +413,30 @@ export function Trim({ c, player, onChange }: { c: ThreadCandidate; player: () =
           Отмена
         </button>
       </div>
-      <p className={wrong ? 'run-note is-error' : 'story-note'}>{wrong ?? 'Можно взять и шире: начало и конец считаются по всему ролику на YouTube.'}</p>
+      <p className={wrong ? 'run-note is-error' : 'story-note'}>{wrong ?? `Можно взять и шире: начало и конец считаются по всему ${isOwnFile(clip.youtubeId) ? 'вашему файлу' : 'ролику на YouTube'}.`}</p>
       {problem && <p className="run-note is-error">{problem}</p>}
       {!problem && !busy && c.job?.kind === 'trim' && c.job.state === 'error' && <p className="run-note is-error">{c.job.error}</p>}
     </div>
   );
 }
 
-/** Asks for another clip, or for the first one when the thread did not look for it. */
+/** The moment a YouTube link points at: "t=75", "t=1m15s". */
+function startInLink(url: string): string | null {
+  const t = /[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)?s?(?:&|$)/.exec(url.trim());
+  const s = t ? Number(t[1] ?? 0) * 3600 + Number(t[2] ?? 0) * 60 + Number(t[3] ?? 0) : 0;
+  return s > 0 ? clock(s) : null;
+}
+
+/** Asks for another clip, or for the first one when the thread did not look for it. The operator may name the video. */
 export function FindClip({ c, onChange }: { c: ThreadCandidate; onChange: () => void }) {
   const { busy, problem, ask } = useAsk(onChange);
+  const [own, setOwn] = useState<{ url: string; file: File | null; from: string; to: string } | null>(null);
   if (c.clipWaiting) return null;
   if (isOpen(c) && c.job?.kind === 'clip') return <Progress c={c} onChange={onChange} />;
+  const blank = !own?.to.trim();
+  const from = blank ? null : seconds(own!.from || '0');
+  const to = blank ? null : seconds(own!.to);
+  const wrong = blank ? null : from === null || to === null ? 'Время пишется так: 1:15' : trimProblem(from, to);
   return (
     <>
       {c.job?.kind === 'clip' && c.job.state === 'error' && <p className="run-note is-error">{c.job.error}</p>}
@@ -431,17 +444,68 @@ export function FindClip({ c, onChange }: { c: ThreadCandidate; onChange: () => 
       <button type="button" className="btn" disabled={busy || isOpen(c)} title="Ролики, которые уже смотрели, второй раз не берутся. Поиск занимает несколько минут." onClick={() => void ask(() => askClip(c.id))}>
         {c.clip ? 'Найти другой клип' : 'Найти клип'}
       </button>
+      {!own && (
+        <button type="button" className="btn" disabled={busy || isOpen(c)} onClick={() => setOwn({ url: '', file: null, from: '', to: '' })}>
+          Свой ролик
+        </button>
+      )}
+      {own && (
+        <form
+          className="posted-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const { file } = own;
+            void ask(() => (file ? sendClipFile(c.id, file, from !== null && to !== null ? { startS: from, endS: to } : null) : askClip(c.id, { url: own.url.trim(), startS: from, endS: to }))).then((ok) => ok && setOwn(null));
+          }}
+        >
+          {own.file ? (
+            <button type="button" className="chip" disabled={busy} title="Убрать файл" onClick={() => setOwn({ ...own, file: null })}>
+              {own.file.name.length > 28 ? `${own.file.name.slice(0, 25)}…` : own.file.name} ×
+            </button>
+          ) : (
+          <input
+            autoFocus
+            value={own.url}
+            placeholder="Ссылка на ролик YouTube"
+            aria-label="Ссылка на ролик YouTube"
+            spellCheck={false}
+            onChange={(e) => setOwn({ ...own, url: e.target.value, from: startInLink(e.target.value) ?? own.from })}
+          />
+          )}
+          {!own.file && (
+            <label className="btn file-btn">
+              Файл с компьютера
+              <input type="file" accept="video/*,.mkv" onChange={(e) => setOwn({ ...own, file: e.target.files?.[0] ?? null })} />
+            </label>
+          )}
+          <input className="short" value={own.from} placeholder="с 1:15" aria-label="Начало" onChange={(e) => setOwn({ ...own, from: e.target.value })} />
+          <input className="short" value={own.to} placeholder="по 2:05" aria-label="Конец" onChange={(e) => setOwn({ ...own, to: e.target.value })} />
+          <button type="submit" className="btn btn-solid" disabled={busy || (!own.file && !own.url.trim()) || wrong !== null}>
+            {busy && own.file ? 'Загружаю…' : 'Взять'}
+          </button>
+          <button type="button" className="btn" onClick={() => setOwn(null)}>
+            Отмена
+          </button>
+          <p className={wrong ? 'run-note is-error' : 'story-note'}>{wrong ?? (blank ? (own.file ? 'Без времени возьмётся весь файл, если он не длиннее 140 секунд.' : 'Без времени панель сама поищет нужный момент в этом ролике.') : `Вырежется ${to! - from!} с.`)}</p>
+        </form>
+      )}
     </>
   );
 }
 
-/** Reloads every 15 seconds, and every 2 while something is being done. */
-export function useRefresh(load: () => void, hurry: boolean) {
+/** Reloads now and then, and every 2 seconds while something is being done. Not while nobody is looking. */
+export function useRefresh(load: () => void, hurry: boolean, calmMs = 15_000) {
   const latest = useRef(load);
   latest.current = load;
-  const tick = useCallback(() => latest.current(), []);
+  const tick = useCallback(() => {
+    if (!document.hidden) latest.current();
+  }, []);
   useEffect(() => {
-    const timer = setInterval(tick, hurry ? 2_000 : 15_000);
-    return () => clearInterval(timer);
-  }, [tick, hurry]);
+    const timer = setInterval(tick, hurry ? 2_000 : calmMs);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [tick, hurry, calmMs]);
 }

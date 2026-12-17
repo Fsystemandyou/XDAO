@@ -83,7 +83,11 @@ describe('clip file', () => {
   });
 
   it('encodes without carrying the source tags', () => {
+    const part = encodeArgs('in.mov', 'out.mp4', { startS: 5, endS: 25 });
+    assert.ok(part.indexOf('-ss') < part.indexOf('-i') && part[part.indexOf('-ss') + 1] === '5' && part[part.indexOf('-t') + 1] === '20');
+    assert.ok(part.includes('-format_whitelist'));
     const args = encodeArgs('in.mkv', 'out.mp4');
+    assert.ok(!args.includes('-ss'));
     assert.equal(args[args.indexOf('-map_metadata') + 1], '-1');
     assert.equal(args[args.indexOf('-map_chapters') + 1], '-1');
     assert.equal(args.at(-1), 'out.mp4');

@@ -7,11 +7,13 @@
  * Everything printed here also goes to logs/worker.log, and once a minute the state of
  * threads, heroes and model calls is written to logs/report.txt.
  */
-import { backupDaily, isCopy } from './backup';
+import { backupWhenDue, isCopy } from './backup';
 import type { PoolClient } from 'pg';
 import { config } from './config';
 import { pool } from './db';
+import { DISPATCHER_LOCK } from './feed';
 import { sweepLeftovers } from './leftovers';
+import { sweepOwn } from './clips/own';
 import { logToFile } from './logfile';
 import { sendCopies } from './offsite';
 import { writeReportFile } from './report';
@@ -19,13 +21,14 @@ import { llmConfigured, llmDescription, recallQuotas } from './llm';
 import { runClips, runQueuedThreads, runSearchingThreads } from './threads/runner';
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
-import { readByLinks } from './collect/bylink';
+import { readByLinks, readForThreads } from './collect/bylink';
 import { sweepInbox } from './collect/inbox';
 import { retellHits } from './collect/reteller';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks, retireUnclaimed } from './collect/tasks';
 import { judgeMentions, planXChecks } from './collect/xcheck';
 import { retryClipFiles } from './clips/cutter';
+import { forgetUnfinished } from './clips/finder';
 import { runPostJobs } from './threads/writer';
 import { measureYouTube } from './enrich/youtube';
 import { settleUnknown } from './threads/search';
@@ -34,8 +37,6 @@ import { enrichPendingHeroes } from './enrich/wikidata';
 const TICK_MS = 60_000;
 /** How often the inbox folder is looked into. */
 const INBOX_MS = 2000;
-/** Arbitrary constant: the advisory lock that marks "a dispatcher is running". */
-const DISPATCHER_LOCK = 7411001;
 
 logToFile(config.logsDir, 'worker');
 
@@ -135,11 +136,8 @@ async function tick(): Promise<void> {
     }
   }
 
-  const files = await retryClipFiles();
-  if (files.ready > 0 || files.failed > 0) log(`файлы клипов: готово ${files.ready}, не получилось ${files.failed}`);
-
   try {
-    const copy = await backupDaily();
+    const copy = await backupWhenDue();
     if (copy) log(`копия базы: ${copy.name}, ${(copy.bytes / 1_048_576).toFixed(1)} МБ`);
   } catch (err) {
     log(`копия базы не сделана, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
@@ -152,14 +150,20 @@ async function tick(): Promise<void> {
     log(`копии базы не отправлены, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const measured = await measureYouTube();
-  if (measured > 0) log(`герои: просмотры на YouTube посмотрены у ${measured}`);
-
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
   const heroes = await enrichPendingHeroes();
   const settled = await settleUnknown();
   if (settled.accepted + settled.rejected > 0) log(`нити: проверены герои, по которым молчала Wikidata: годных ${settled.accepted}, отсеяно ${settled.rejected}`);
   if (heroes.checked > 0) log(`герои: проверено в Wikidata ${heroes.checked}, найдено ${heroes.linked}`);
+}
+
+/** Whatever waits for YouTube. Apart from the rest: its slow line must not hold up the labelling of new posts. */
+async function youtubePass(): Promise<{ wait: boolean }> {
+  const files = await retryClipFiles();
+  if (files.ready > 0 || files.failed > 0) log(`файлы клипов: готово ${files.ready}, не получилось ${files.failed}`);
+  const measured = await measureYouTube();
+  if (measured > 0) log(`герои: просмотры на YouTube посмотрены у ${measured}`);
+  return { wait: true };
 }
 
 /** Works until told to stop; after trouble or a used-up quota it waits a minute instead of knocking every few seconds. */
@@ -200,6 +204,16 @@ async function linksPass(): Promise<{ wait: boolean }> {
   return { wait: true };
 }
 
+/** A thread asked for by a link starts as soon as its post is read, without waiting for a file or an agent. */
+async function wantedPass(): Promise<{ wait: boolean }> {
+  const read = await readForThreads();
+  if (read > 0) {
+    log(`по ссылкам: прочитано постов для новых нитей: ${read}`);
+    newPosts = true;
+  }
+  return { wait: false };
+}
+
 /** Takes queued threads and searches for their heroes. Clips are looked for beside it, see runClips. */
 async function threadsPass(): Promise<{ wait: boolean }> {
   const threads = await runQueuedThreads();
@@ -218,6 +232,7 @@ async function threadsPass(): Promise<{ wait: boolean }> {
  */
 async function pickUpUnfinished(): Promise<void> {
   const swept = await sweepLeftovers();
+  await sweepOwn();
   if (swept) log(`убрал временные папки прерванных работ: ${swept}`);
   // Marked as failed, the file is made by the ordinary retry.
   const clips = await pool.query(`update clips set file_state = 'error' where verdict = 'ok' and file_state = 'none' and start_s is not null and end_s is not null`);
@@ -275,7 +290,8 @@ async function main(): Promise<void> {
 
   // What the operator waits for goes beside the ticks, not in turn with them: reading sources and
   // labelling can take minutes, and so can a thread.
-  const beside = [loop('входящие', INBOX_MS, inboxPass), loop('по ссылкам', TICK_MS, linksPass)];
+  const beside = [loop('входящие', INBOX_MS, inboxPass), loop('по ссылкам', TICK_MS, linksPass), loop('посты для нитей', INBOX_MS, wantedPass), loop('ролики', TICK_MS, youtubePass)];
+  await forgetUnfinished();
   if (llmConfigured()) beside.push(runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log));
 
   let ticks = 0;

@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   const found = await pool.query<{ id: number }>('select id from accounts where lower(handle) = lower($1)', [handle]);
   const accountId = found.rows[0]?.id;
   if (!accountId) {
-    console.log(`Аккаунт @${handle} не найден. Сначала добавьте его во вкладке «Мои аккаунты».`);
+    console.log(`Аккаунт @${handle} не найден. Сначала добавьте его во вкладке «Сбор».`);
     process.exitCode = 1;
     return;
   }

@@ -1,6 +1,6 @@
 /**
- * A copy of the database once a day, made by the dispatcher: heroes, posts and what was paid for
- * in model calls cannot be collected again. The last KEEP copies stay in BACKUP_DIR.
+ * A copy of the database every six hours, made by the dispatcher: heroes, posts and what was paid for
+ * in model calls cannot be collected again. BACKUP_DIR keeps the newest copies and one for each of the last days.
  * Bring one back with: pg_restore --clean --if-exists -d <database> <file>
  */
 import { spawn } from 'node:child_process';
@@ -9,16 +9,20 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from './config';
 
-const KEEP = 7;
-const EVERY_MS = 24 * 3_600_000;
+const KEEP_DAYS = 7;
+const KEEP_NEWEST = 4;
+const EVERY_MS = 6 * 3_600_000;
 const TIMEOUT_MS = 10 * 60_000;
 const NAME = /^xdao-\d{4}-\d{2}-\d{2}-\d{4}\.dump$/;
 
 export const isCopy = (name: string): boolean => NAME.test(name);
 
-/** The copies to delete: all but the newest KEEP. Files with other names are somebody else's and stay. */
-export function outdated(files: string[], keep = KEEP): string[] {
-  return files.filter((f) => NAME.test(f)).sort().reverse().slice(keep);
+/** The copies to delete: all but the newest few and the last one of each of the last days there are copies for. Files with other names are somebody else's and stay. */
+export function outdated(files: string[], newest = KEEP_NEWEST, days = KEEP_DAYS): string[] {
+  const copies = files.filter((f) => NAME.test(f)).sort().reverse();
+  const day = (f: string) => f.slice(0, 'xdao-2026-12-17'.length);
+  const lastOfDay = copies.filter((f, i) => i === 0 || day(copies[i - 1]!) !== day(f)).slice(0, days);
+  return copies.filter((f, i) => i >= newest && !lastOfDay.includes(f));
 }
 
 export function backupName(now: Date): string {
@@ -60,8 +64,8 @@ async function dump(file: string): Promise<void> {
 
 let triedAt = 0;
 
-/** Makes a copy when the newest one is a day old. Returns its name and size, or null when there was nothing to do. */
-export async function backupDaily(): Promise<{ name: string; bytes: number } | null> {
+/** Makes a copy when the newest one is six hours old. Returns its name and size, or null when there was nothing to do. */
+export async function backupWhenDue(): Promise<{ name: string; bytes: number } | null> {
   // A failure (no pg_dump, no space) is tried again in an hour, not every minute.
   if (Date.now() - triedAt < 3_600_000) return null;
   await mkdir(config.backupDir, { recursive: true });

@@ -12,7 +12,7 @@ const BRANCH = 'backups';
 const TIMEOUT_MS = 5 * 60_000;
 const RETRY_MS = 3_600_000;
 /** Says which copy was the newest one when they were last sent. */
-const MARK = '.sent';
+export const SENT_MARK = '.sent';
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
   // Nobody is there to answer a question: a missing sign-in has to fail at once.
@@ -46,7 +46,7 @@ export async function sendCopies(dir: string, url: string, isCopy: (name: string
   if (!url || Date.now() - triedAt < RETRY_MS) return null;
   const copies = (await readdir(dir).catch(() => [] as string[])).filter(isCopy).sort();
   const newest = copies.at(-1);
-  if (!newest || (await readFile(join(dir, MARK), 'utf8').catch(() => '')) === newest) return null;
+  if (!newest || (await readFile(join(dir, SENT_MARK), 'utf8').catch(() => '')) === newest) return null;
   triedAt = Date.now();
 
   await refuseIfPublic(url);
@@ -60,7 +60,7 @@ export async function sendCopies(dir: string, url: string, isCopy: (name: string
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
   }
-  await writeFile(join(dir, MARK), newest);
+  await writeFile(join(dir, SENT_MARK), newest);
   triedAt = 0;
   return copies.length;
 }

@@ -37,6 +37,16 @@ export interface CliProvider {
   timeoutMs: number;
 }
 
+/** What one call took, as the tool itself reports it. */
+export interface Usage {
+  model: string | null;
+  /** All that went in, cached parts included. */
+  inputTokens: number;
+  outputTokens: number;
+  /** At API prices; a subscription is not billed this way, but its limit is spent in step with it. */
+  costUsd: number | null;
+}
+
 /** The subscription's quota or rate limit is used up. */
 export class QuotaError extends Error {}
 
@@ -111,6 +121,28 @@ export function unwrapCliOutput(stdout: string): Unwrapped {
   return { text: trimmed, failed: false };
 }
 
+/** Claude Code ends its output with an envelope that says what the call took. Other tools do not: null. */
+export function readUsage(stdout: string): Usage | null {
+  const last = stdout.trim().split('\n').pop()?.trim() ?? '';
+  let envelope: Record<string, unknown> | null = null;
+  try {
+    envelope = asObject(JSON.parse(last));
+  } catch {
+    return null;
+  }
+  const usage = asObject(envelope?.usage);
+  if (!envelope || !usage) return null;
+  const count = (key: string) => (typeof usage[key] === 'number' ? (usage[key] as number) : 0);
+  // A call may also use a small helper model; the one that cost most is the one that answered.
+  const models = Object.entries(asObject(envelope.modelUsage) ?? {}).sort((a, b) => Number(asObject(b[1])?.costUSD ?? 0) - Number(asObject(a[1])?.costUSD ?? 0));
+  return {
+    model: models[0]?.[0] ?? null,
+    inputTokens: count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens'),
+    outputTokens: count('output_tokens'),
+    costUsd: typeof envelope.total_cost_usd === 'number' ? envelope.total_cost_usd : null,
+  };
+}
+
 /** What is written to the tool's standard input. `images` are JPEG files; only "claude-message" can carry them. */
 export function stdinFor(promptVia: CliProvider['promptVia'], prompt: string, images: Buffer[] = []): string {
   if (promptVia === 'claude-message') {
@@ -125,7 +157,7 @@ export function stdinFor(promptVia: CliProvider['promptVia'], prompt: string, im
   return '';
 }
 
-export async function runCli(provider: CliProvider, prompt: string, images: Buffer[] = []): Promise<string> {
+export async function runCli(provider: CliProvider, prompt: string, images: Buffer[] = [], onUsage: (usage: Usage) => void = () => undefined): Promise<string> {
   if (images.length > 0 && provider.promptVia !== 'claude-message') throw new Error(`${provider.name}: этому способу вызова нельзя передать картинки.`);
   const workDir = await mkdtemp(join(tmpdir(), 'xdao-llm-'));
   try {
@@ -166,6 +198,8 @@ export async function runCli(provider: CliProvider, prompt: string, images: Buff
 
     if (timedOut) throw new Error(`${provider.name}: нет ответа за ${Math.round(provider.timeoutMs / 1000)} с.`);
 
+    const usage = readUsage(stdout);
+    if (usage) onUsage(usage);
     const { text, failed } = unwrapCliOutput(stdout);
     if (code !== 0 || failed || !text) {
       const detail = (stderr.trim() || text || stdout.trim()).slice(0, 400);

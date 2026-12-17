@@ -126,6 +126,11 @@ describe('screenCandidate', () => {
 
   it('sends a story without a year to manual review', () => {
     assert.deepEqual(screen({ yearPublic: null }), { verdict: 'manual', reason: 'year_unknown' });
+    assert.equal(screen({ yearPublic: null, story: 'В 1994 году он вспомнил, а в 2015-м подтвердил.' }).reason, 'year_unknown');
+  });
+
+  it('drops a story whose every year is long ago, even if nobody said when it became public', () => {
+    assert.equal(screen({ yearPublic: null, story: 'Снялся в последних фильмах серии в 1949–1950 годах.' }).reason, 'before_min_year');
   });
 
   it('rejects heroes the niche posted about inside the repeat window', () => {

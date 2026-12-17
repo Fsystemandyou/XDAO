@@ -8,13 +8,13 @@
  * subscription is not there to pay for the first one's faults. `fallbackOnError` turns
  * that on for those who prefer an answer at any price.
  */
-import { QuotaError } from './cli';
+import { QuotaError, type Usage } from './cli';
 
 export interface Provider {
   name: string;
   /** Tools with the same key share one quota; the name when not given. */
   quotaKey?: string;
-  generate: (prompt: string) => Promise<string>;
+  generate: (prompt: string, onUsage?: (usage: Usage) => void) => Promise<string>;
 }
 
 export interface ChainEvent {
@@ -23,6 +23,8 @@ export interface ChainEvent {
   error?: string;
   /** How long the call took, milliseconds. */
   ms: number;
+  /** What it took, when the tool says so. A failed call is paid for as well. */
+  usage?: Usage;
 }
 
 /** The tool's own words about when the quota comes back, "Resets in 149h41m10s", in milliseconds. Null when it does not say. */
@@ -77,20 +79,21 @@ export class ProviderChain {
       const key = provider.quotaKey ?? provider.name;
       if ((this.restingUntil.get(key) ?? 0) > this.now()) continue;
       const started = this.now();
+      let usage: Usage | undefined;
       try {
-        const text = await provider.generate(prompt);
-        onEvent({ provider: provider.name, status: 'ok', ms: this.now() - started });
+        const text = await provider.generate(prompt, (u) => (usage = u));
+        onEvent({ provider: provider.name, status: 'ok', ms: this.now() - started, usage });
         return { text, provider: provider.name };
       } catch (err) {
         const ms = this.now() - started;
         if (err instanceof QuotaError) {
           this.restingUntil.set(key, this.now() + restFor(err.message, this.cooldownMs));
-          onEvent({ provider: provider.name, status: 'quota', error: err.message, ms });
+          onEvent({ provider: provider.name, status: 'quota', error: err.message, ms, usage });
           lastQuota = err;
           continue; // the next provider takes over
         }
         lastFailure = err instanceof Error ? err : new Error(String(err));
-        onEvent({ provider: provider.name, status: 'error', error: lastFailure.message, ms });
+        onEvent({ provider: provider.name, status: 'error', error: lastFailure.message, ms, usage });
         if (!this.fallbackOnError) throw lastFailure;
         // Asked for: not a reason to rest the provider, but try the next one.
       }

@@ -39,6 +39,8 @@ describe('leads', () => {
     assert.deepEqual(parsePhrases({ phrases: ['“parents disowned her” actress', 5, 'x', '"parents disowned her" actress'] }), ['"parents disowned her" actress']);
     const titles = ['List of NCIS characters', 'Head-On (film)', 'Enes Kanter Freedom', 'Bin Laden family', 'Enes Kanter Freedom', 'Prince (musician)'];
     assert.deepEqual(personHits(titles.map((title) => ({ title, snippet: '' }))).map((h) => h.title), ['Enes Kanter Freedom', 'Prince (musician)']);
+    const about = ['Public image of Elon Musk', 'Trial of Conrad Murray', 'Death of Michael Jackson', 'Legacy Russell'];
+    assert.deepEqual(personHits(about.map((title) => ({ title, snippet: '' }))).map((h) => h.title), ['Legacy Russell']);
   });
 });
 
@@ -58,6 +60,12 @@ describe('checking the leads', () => {
     const [hart, ...rest] = parseVerified({ candidates: [item('Kevin Hart', ['https://page/1', 'https://page/2', 'https://page/3', 'https://made.up/1']), item('Somebody Else', ['https://made.up/2'])] }, group);
     assert.equal(rest.length, 0);
     assert.deepEqual(hart!.sources.map((s) => s.url), [wiki, 'https://cnn.com/1']);
+  });
+
+  it('takes the person from the story when the article is about a film', () => {
+    const film: LeadPages[] = [{ ...group[0]!, lead: { ...group[0]!.lead, name: 'Ice Station Zebra' } }];
+    assert.equal(parseVerified({ candidates: [item('Rock Hudson', ['https://page/1'])] }, film)[0]!.name, 'Rock Hudson');
+    assert.equal(parseVerified({ candidates: [item('Kevin D. Hart', ['https://page/1'])] }, group)[0]!.name, 'Kevin Hart');
   });
 
   it('adds the newspaper Wikipedia cites when the article is the only page', () => {

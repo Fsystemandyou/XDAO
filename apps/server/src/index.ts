@@ -1,4 +1,5 @@
 import { createReadStream, existsSync } from 'node:fs';
+import type { Readable } from 'node:stream';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -14,16 +15,18 @@ import {
 import { loadAnalytics } from './analytics';
 import { Auth, SESSION_COOKIE, clearedCookie, needsSession, readCookie, sessionCookie, startupProblem } from './auth';
 import { loadClipStyle, previewStyle, readLogo, saveLogo } from './clips/stylist';
+import { dropOwn, OWN_MAX_BYTES, receive, TooBig } from './clips/own';
 import { config } from './config';
 import { pool } from './db';
-import { findNiche, loadFeed, loadFresh } from './feed';
+import { findNiche, loadFeed, loadFresh, saveRules } from './feed';
 import { migrate } from './migrate';
 import { byteRange } from './range';
 import { createThreads } from './threads';
-import { listDrafts, setHidden, setPosted } from './threads/drafts';
+import { listDrafts, listToWrite, setHidden, setPosted } from './threads/drafts';
 import { buildPackage, clipFile, clipFileName } from './threads/package';
-import { askCheck, askAllClips, askClip, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
+import { askCheck, askAllChecks, askAllWrites, stopQueue, askAllClips, askClip, askOwnClip, clipRefusal, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
 import { listThreads, loadThread } from './threads/results';
+import { stopThread } from './threads/runner';
 
 const unsafe = startupProblem(config.host, config.panelPassword);
 if (unsafe) {
@@ -179,14 +182,43 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, r
 app.get<{ Params: { slug: string } }>('/api/niches/:slug/posts', async (req, reply) => {
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
-  return { posts: await listDrafts(niche.id), minViews: niche.minViews } satisfies PostsResponse;
+  return { posts: await listDrafts(niche.id), toWrite: await listToWrite(niche.id), minViews: niche.minViews } satisfies PostsResponse;
+});
+
+const rulesBody = z.object({ minViews: z.number().int().min(1000).max(100_000_000), windowHours: z.number().int().min(6).max(168) });
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/rules', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  const body = rulesBody.safeParse(req.body);
+  if (!body.success) return reply.code(400).send({ error: 'Просмотров от 1000 до 100 миллионов, часов от 6 до 168.' });
+  await saveRules(pool, niche.id, body.data);
+  return { ok: true };
+});
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/checks', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return answered(reply, await askAllChecks(niche.id));
+});
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/writes', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return answered(reply, await askAllWrites(niche.id));
+});
+
+app.post<{ Params: { slug: string } }>('/api/niches/:slug/queue/stop', async (req, reply) => {
+  const niche = await findNiche(pool, req.params.slug);
+  if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
+  return answered(reply, await stopQueue(niche.id));
 });
 
 app.post('/api/candidates/:id/posted', async (req, reply) => {
   const params = idParam.safeParse(req.params);
-  const body = z.object({ posted: z.boolean() }).safeParse(req.body);
+  const body = z.object({ posted: z.boolean(), url: z.string().max(300).optional() }).safeParse(req.body);
   if (!params.success || !body.success) return reply.code(400).send({ error: 'Неверный запрос.' });
-  return (await setPosted(params.data.id, body.data.posted)) ? { ok: true } : reply.code(404).send({ error: 'Пост не найден.' });
+  return answered(reply, await setPosted(params.data.id, body.data.posted, body.data.url?.trim() || null));
 });
 
 app.post('/api/candidates/:id/hidden', async (req, reply) => {
@@ -236,7 +268,38 @@ app.post('/api/candidates/:id/take', async (req, reply) => {
 app.post('/api/candidates/:id/clip', async (req, reply) => {
   const params = idParam.safeParse(req.params);
   if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
-  return answered(reply, await askClip(params.data.id));
+  if (!req.body) return answered(reply, await askClip(params.data.id));
+  const own = z.object({ url: z.string().min(5).max(300), startS: z.number().int().nullable(), endS: z.number().int().nullable() }).safeParse(req.body);
+  if (!own.success) return reply.code(400).send({ error: 'Укажите ссылку на ролик YouTube.' });
+  return answered(reply, await askClip(params.data.id, own.data));
+});
+
+/** The operator's own video file. It is written to the disk as it comes: it may be large. */
+app.addContentTypeParser('application/x-clip', (_req, payload, done) => done(null, payload));
+app.post('/api/candidates/:id/clip-file', { bodyLimit: OWN_MAX_BYTES }, async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  const query = z.object({ from: z.coerce.number().int().optional(), to: z.coerce.number().int().optional() }).safeParse(req.query);
+  const body = req.body as Readable | undefined;
+  // Whatever comes is read to the end: otherwise the browser sees a broken connection, not the reason.
+  const refuse = (error: string) => {
+    body?.resume?.();
+    return reply.code(400).send({ error });
+  };
+  if (!params.success || !query.success || !body || typeof body.pipe !== 'function') return refuse('Файл не пришёл.');
+  const { from, to } = query.data;
+  const edges = from !== undefined && to !== undefined ? { startS: from, endS: to } : null;
+  const refusal = await clipRefusal(params.data.id, edges);
+  if (refusal) return refuse(refusal);
+  let file: string;
+  try {
+    file = await receive(params.data.id, body);
+  } catch (err) {
+    if (err instanceof TooBig) return refuse('Файл больше 2 ГБ. Вырежьте нужный отрезок и дайте его.');
+    throw err;
+  }
+  const problem = await askOwnClip(params.data.id, file, edges);
+  if (problem) await dropOwn(file);
+  return answered(reply, problem);
 });
 
 app.post('/api/candidates/:id/check', async (req, reply) => {
@@ -360,6 +423,12 @@ app.post('/api/threads/:id/clips', async (req, reply) => {
   const params = idParam.safeParse(req.params);
   if (!params.success) return reply.code(400).send({ error: 'Неверный запрос.' });
   return answered(reply, await askAllClips(params.data.id));
+});
+
+app.post('/api/threads/:id/stop', async (req, reply) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return reply.code(400).send({ error: 'Неверный номер нити.' });
+  return answered(reply, await stopThread(params.data.id));
 });
 
 app.get('/api/threads/:id', async (req, reply) => {

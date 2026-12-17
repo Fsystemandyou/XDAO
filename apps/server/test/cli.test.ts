@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { runCli, stdinFor, unwrapCliOutput } from '../src/llm/cli';
+import { readUsage, runCli, stdinFor, unwrapCliOutput } from '../src/llm/cli';
 
 describe('answers of the command-line tools', () => {
   it('reads the Claude Code envelope', () => {
     assert.deepEqual(unwrapCliOutput('{"type":"result","is_error":false,"result":" {\\"a\\":1} "}'), { text: '{"a":1}', failed: false });
     assert.equal(unwrapCliOutput('{"type":"result","is_error":true,"result":"Usage limit reached"}').failed, true);
+  });
+
+  it('reads what a call cost, and the model that answered rather than its helper', () => {
+    const envelope = JSON.stringify({ type: 'result', result: 'ok', total_cost_usd: 0.03, usage: { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 }, modelUsage: { 'small-one': { costUSD: 0.001 }, 'big-one': { costUSD: 0.029 } } });
+    assert.deepEqual(readUsage(`{"type":"system"}\n${envelope}\n`), { model: 'big-one', inputTokens: 3210, outputTokens: 40, costUsd: 0.03 });
+    assert.equal(readUsage('plain words'), null);
+    assert.equal(readUsage('{"status":"SUCCESS","response":"ok"}'), null);
+    assert.equal(readUsage(''), null);
   });
 
   it('reads the agy envelope and its status', () => {

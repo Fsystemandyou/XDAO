@@ -1,5 +1,8 @@
 import type { Analytics, ThreadStatus } from '@xdao/shared';
+import { loadFiles } from './collect/inbox';
+import { config } from './config';
 import { pool } from './db';
+import { PURPOSE_NAMES } from './llm/purposes';
 
 /** Numbers for the analytics tab. Plain counting over what is already stored. */
 export async function loadAnalytics(niche: { id: number; windowHours: number; minViews: number }): Promise<Analytics> {
@@ -35,8 +38,15 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     [niche.id, niche.windowHours, niche.minViews],
   );
 
-  const files = await pool.query<{ received_at: Date; broken: string | null; posts: number; created: number | null; measured: number | null; skipped: number; no_picture: number; text_cut: number }>(
-    `select received_at, broken, posts, created, measured, skipped, no_picture, text_cut from inbox_files order by received_at desc, id desc limit 20`,
+  const own = await pool.query<{ name: string; plot: string | null; posted_at: Date; url: string; views: string | null }>(
+    `select c.name, a.plot, p.posted_at, p.url, (select m.views from post_metrics m where m.post_id = p.id order by m.measured_at desc limit 1) as views
+       from candidates c
+       join threads t on t.id = c.thread_id
+       join x_posts p on p.id = c.posted_post_id
+       left join plot_analyses a on a.thread_id = t.id
+      where t.niche_id = $1
+      order by p.posted_at desc limit 50`,
+    [niche.id],
   );
 
   const heroes = await pool.query<{ name: string; posts: number; best_views: string | null; fame_score: number | null }>(
@@ -94,15 +104,25 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
       group by provider order by provider`,
   );
 
+  const spend = await pool.query<{ purpose: string; calls: number; tokens: string; usd: string; today: string; since: Date }>(
+    `select purpose, count(*)::int as calls, sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)) as tokens, sum(cost_usd) as usd,
+            coalesce(sum(cost_usd) filter (where created_at >= now() - interval '24 hours'), 0) as today, min(created_at) as since
+       from llm_calls
+      where created_at >= now() - interval '7 days' and cost_usd is not null
+      group by purpose order by usd desc`,
+  );
+  const total = (pick: (r: (typeof spend.rows)[number]) => string) => spend.rows.reduce((sum, r) => sum + Number(pick(r)), 0);
+
   const days = await pool.query<{ day: string; posts: number; measurements: number }>(
     `select to_char(d.day, 'YYYY-MM-DD') as day,
             (select count(*)::int from x_posts p
-              where p.niche_id = $1 and p.first_seen_at >= d.day and p.first_seen_at < d.day + interval '1 day') as posts,
+              where p.niche_id = $1 and p.first_seen_at >= d.day at time zone $2 and p.first_seen_at < (d.day + interval '1 day') at time zone $2) as posts,
             (select count(*)::int from post_metrics m join x_posts p on p.id = m.post_id
-              where p.niche_id = $1 and m.measured_at >= d.day and m.measured_at < d.day + interval '1 day') as measurements
-       from generate_series(date_trunc('day', now()) - interval '6 days', date_trunc('day', now()), interval '1 day') as d(day)
+              where p.niche_id = $1 and m.measured_at >= d.day at time zone $2 and m.measured_at < (d.day + interval '1 day') at time zone $2) as measurements
+       -- The team's days, not the server's: it may stand on another continent.
+       from generate_series(date_trunc('day', now() at time zone $2) - interval '6 days', date_trunc('day', now() at time zone $2), interval '1 day') as d(day)
       order by d.day desc`,
-    [niche.id],
+    [niche.id, config.reportTimeZone],
   );
 
   return {
@@ -110,21 +130,19 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     minViews: niche.minViews,
     categories: categories.rows.map((r) => ({ name: r.name, posts: r.posts, hits: r.hits, hitViews: Number(r.hit_views) })),
     authors: authors.rows.map((r) => ({ handle: r.handle, posts: r.posts, hits: r.hits, bestViews: Number(r.best_views) })),
-    files: files.rows.map((r) => ({
-      receivedAt: r.received_at.toISOString(),
-      broken: r.broken,
-      posts: r.posts,
-      created: r.created,
-      measured: r.measured,
-      skipped: r.skipped,
-      noPicture: r.no_picture,
-      textCut: r.text_cut,
-    })),
+    files: await loadFiles(20),
+    own: own.rows.map((r) => ({ name: r.name, plot: r.plot, postedAt: r.posted_at.toISOString(), url: r.url, views: r.views === null ? null : Number(r.views) })),
     heroes: heroes.rows.map((r) => ({ name: r.name, posts: r.posts, bestViews: r.best_views === null ? null : Number(r.best_views), fame: r.fame_score })),
     threads: threads.rows,
     candidates: { ...totals, reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) },
     clips,
     llm: llm.rows,
+    spend: {
+      todayUsd: total((r) => r.today),
+      weekUsd: total((r) => r.usd),
+      since: spend.rows.length > 0 ? new Date(Math.min(...spend.rows.map((r) => r.since.getTime()))).toISOString() : null,
+      purposes: spend.rows.map((r) => ({ name: PURPOSE_NAMES[r.purpose] ?? r.purpose, calls: r.calls, tokens: Number(r.tokens), costUsd: Number(r.usd) })),
+    },
     days: days.rows,
   };
 }

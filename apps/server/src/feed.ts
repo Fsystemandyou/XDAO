@@ -39,6 +39,23 @@ export async function findNiche(db: Db, slug: string): Promise<(NicheInfo & { id
   };
 }
 
+/** The dispatcher holds this lock for as long as it works, see worker.ts. */
+export const DISPATCHER_LOCK = 7411001;
+
+/** Whether the dispatcher is running now. */
+export async function dispatcherWorks(db: Db): Promise<boolean> {
+  const { rowCount } = await db.query(`select 1 from pg_locks where locktype = 'advisory' and classid = 0 and objid = $1::bigint::oid and granted limit 1`, [DISPATCHER_LOCK]);
+  return Boolean(rowCount);
+}
+
+/** What makes a post a hit. Applies to what is already collected as well. */
+export async function saveRules(db: Db, nicheId: number, rules: { minViews: number; windowHours: number }): Promise<void> {
+  await db.query('update niches set min_views = $2, window_hours = $3 where id = $1', [nicheId, rules.minViews, rules.windowHours]);
+}
+
+const DISPATCHER_OFF =
+  'Диспетчер не работает: посты не принимаются, нити не идут, тексты не пишутся. Обычно он поднимается сам за минуту-две. Если нет, перезапустите на сервере задачу «XDAO dispatcher».';
+
 type PostRow = {
   id: string;
   url: string;
@@ -261,7 +278,7 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
 
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
-    stalled: collectStalled({ active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null, dataAt: a?.data_at?.toISOString() ?? null }, new Date()),
+    stalled: !(await dispatcherWorks(db)) ? DISPATCHER_OFF : collectStalled({ active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null, dataAt: a?.data_at?.toISOString() ?? null }, new Date()),
     todo: { ready: todo.rows[0]?.ready ?? 0, toCheck: todo.rows[0]?.to_check ?? 0, noClip: todo.rows[0]?.no_clip ?? 0, toWrite: todo.rows[0]?.to_write ?? 0 },
     total: cards.length,
     readyThreads: ready.rows[0]?.n ?? 0,

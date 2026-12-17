@@ -38,6 +38,8 @@ describe('a post read by its link', () => {
   it('tells a removed post from a service in trouble', () => {
     assert.equal(readAnswer({ code: 404 }, known, at).kind, 'gone');
     assert.equal(readAnswer({ code: 401 }, known, at).kind, 'gone');
-    for (const raw of [null, 'html', { code: 500 }, { code: 200 }, answer({ id: '12' })]) assert.equal(readAnswer(raw, known, at).kind, 'trouble');
+    for (const raw of [null, 'html', { code: 500 }, { code: 429 }]) assert.equal(readAnswer(raw, known, at).kind, 'trouble');
+    // Trouble with one post must not stop the reading of the others.
+    for (const raw of [{ code: 200 }, { code: 418 }, answer({ id: '12' })]) assert.equal(readAnswer(raw, known, at).kind, 'odd');
   });
 });

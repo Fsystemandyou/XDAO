@@ -138,17 +138,25 @@ const POOR_ROUND = 2;
 /**
  * What a search round looks for. `foundBefore` is how many people each earlier round found.
  * The search starts with the exact pattern, or with the first one that has enough examples, and
- * takes the next wider one after every round that found next to nobody. When there is nothing
+ * takes the next wider one after every round that found next to nobody. After a round that found
+ * nobody at all one width is passed over: the one in between hardly ever gave anybody either
+ * (threads 20, 21 and 23 of 17.12.2026), and the operator waited three minutes for it. When there is nothing
  * wider left, the last checks are dropped one by one (they come most important first).
  */
 export function plotForRound(plot: PlotAnalysis, foundBefore: number[]): PlotLevel & { level: number } {
   const levels = plot.levels.length > 0 ? plot.levels : [{ plot: plot.plot, searchTemplate: plot.searchTemplate, mustHave: plot.mustHave, examples: [] }];
   // Without any examples at all (an old thread, a model that left them out) the exact pattern goes first.
   const start = Math.max(0, levels.findIndex((l) => l.examples.length >= ENOUGH_EXAMPLES));
-  const wanted = start + foundBefore.filter((n) => n < POOR_ROUND).length;
-  const level = Math.min(wanted, levels.length - 1);
+  const last = levels.length - 1;
+  let level = start;
+  // One check for every poor round spent on the widest pattern itself.
+  let dropped = 0;
+  for (const n of foundBefore) {
+    if (n >= POOR_ROUND) continue;
+    if (level < last) level = Math.min(last, level + (n === 0 ? 2 : 1));
+    else dropped++;
+  }
   const chosen = levels[level]!;
-  const dropped = wanted - level;
   const mustHave = dropped > 0 ? chosen.mustHave.slice(0, Math.max(1, chosen.mustHave.length - dropped)) : chosen.mustHave;
   return { ...chosen, mustHave, level };
 }

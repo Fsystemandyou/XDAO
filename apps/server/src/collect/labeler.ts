@@ -78,7 +78,8 @@ export async function labelPending(nicheId: number): Promise<LabelResult> {
   for (let batch = 0; batch < MAX_BATCHES_PER_TICK; batch++) {
     const pending = await pool.query<{ id: string; author_handle: string; text: string; text_cut: boolean }>(
       `select id, author_handle, text, text_cut from x_posts p
-        where niche_id = $1 and origin = 'feed'
+        where niche_id = $1
+          and (origin = 'feed' or exists (select 1 from threads t where t.source_post_id = p.id and t.status = 'queued'))
           and (labeled_at is null
                or (label_cut and not text_cut
                    and (exists (select 1 from post_metrics m

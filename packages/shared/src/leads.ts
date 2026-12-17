@@ -69,7 +69,7 @@ export interface ArticleHit {
 }
 
 /** Articles that are not about one person. */
-const NOT_A_PERSON = /^(list of|lists of|timeline|history of|\d{4} in )|\((film|TV series|series|album|song|novel|book|episode|band|season|character|.* film|.* TV series)\)|\b(season \d|characters|discography|filmography|family|controversy|scandal)\b/i;
+const NOT_A_PERSON = /^(list of|lists of|timeline|history of|\d{4} in )|^(public image|personal life|early life|life|political positions|career|death|trial|killing|murder|assassination|presidency|premiership|impeachment|legacy|cultural impact|sexual abuse|awards|relationship|wedding|views|legal affairs|arrest|prosecution)s? (of|and|against) |^.{2,40}['’]s? (trial|career|death|wedding|legal|political)|\((film|TV series|series|album|song|novel|book|episode|band|season|character|.* film|.* TV series)\)|\b(season \d|characters|discography|filmography|family|controversy|scandal)\b/i;
 
 export const personHits = (hits: ArticleHit[]): ArticleHit[] => {
   const seen = new Set<string>();
@@ -184,6 +184,12 @@ ${people(group)}`;
 
 export const verifySchema = searchJsonSchema;
 
+/** A search may have brought the article of a film: the hero is then the person the story names, not the title. */
+const sameWords = (title: string, name: string): boolean => {
+  const [short, long] = [normalizeName(title).split(' '), normalizeName(name).split(' ')].sort((a, b) => a.length - b.length);
+  return short!.every((w) => long!.includes(w));
+};
+
 /** Items are held against the pages: only the sources shown for that very person count, with their real links. */
 export function parseVerified(answer: unknown, group: LeadPages[]): FoundCandidate[] {
   const data = typeof answer === 'string' ? extractJson(answer) : answer;
@@ -205,7 +211,8 @@ export function parseVerified(answer: unknown, group: LeadPages[]): FoundCandida
     // What the article says rests on the newspaper it cites: that is the second source.
     const cited = group[owner.group]!.cited?.find((link) => !sources.some((s) => s.url === link));
     if (sources.length === 1 && cited && new URL(sources[0]!.url).hostname === 'en.wikipedia.org') sources.push({ url: cited, title: `${new URL(cited).hostname.replace(/^www\./, '')}, по ссылке из Википедии` });
-    out.push({ ...found, name: group[owner.group]!.lead.name, sources });
+    const title = group[owner.group]!.lead.name;
+    out.push({ ...found, name: sameWords(title, found.name) ? title : found.name, sources });
   }
   return out;
 }

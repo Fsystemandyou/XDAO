@@ -33,23 +33,28 @@ export function downloadArgs(req: { url: string; startS: number; endS: number; o
   return args;
 }
 
+/** A file from outside may only be a video itself, not a playlist that leads to other files or addresses. */
+const ONLY_VIDEO = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,avi,mpegts,flv'];
+
 /**
  * ffmpeg arguments for the final file: H.264 + AAC in MP4, at most 1280x720 and
  * 30 frames, playable from the first byte. Tags, chapters and encoder marks of
- * the source are not carried over.
+ * the source are not carried over. With a stretch the input is an own file of the operator and only
+ * that part is taken.
  */
-export function encodeArgs(input: string, output: string): string[] {
+export function encodeArgs(input: string, output: string, stretch?: { startS: number; endS: number }): string[] {
   const scale = `scale=w='min(${X_VIDEO.maxWidth},iw)':h='min(${X_VIDEO.maxHeight},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
   const fps = `fps=fps='min(${X_VIDEO.maxFps},source_fps)'`;
   return [
     '-hide_banner', '-nostdin', '-y',
+    ...(stretch ? [...ONLY_VIDEO, '-ss', String(stretch.startS)] : []),
     '-i', input,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
     '-map_metadata', '-1', '-map_chapters', '-1',
     '-vf', `${scale},${fps},setsar=1`,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-    '-t', String(X_VIDEO.maxSeconds),
+    '-t', String(stretch ? Math.min(stretch.endS - stretch.startS, X_VIDEO.maxSeconds) : X_VIDEO.maxSeconds),
     '-movflags', '+faststart',
     '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact',
     output,
@@ -57,8 +62,8 @@ export function encodeArgs(input: string, output: string): string[] {
 }
 
 /** ffprobe arguments that describe the file as JSON. */
-export function probeArgs(input: string): string[] {
-  return ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', input];
+export function probeArgs(input: string, own = false): string[] {
+  return ['-v', 'error', ...(own ? ONLY_VIDEO : []), '-print_format', 'json', '-show_format', '-show_streams', input];
 }
 
 /** ffmpeg arguments that look for a frozen picture and for silence; the findings go to stderr. */

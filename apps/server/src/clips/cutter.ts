@@ -7,13 +7,17 @@
  * like a different one to X.
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, parseAnalysis, parseProbe, probeArgs, watchUrl, type Probe } from '@xdao/shared';
+import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, isOwnFile, parseAnalysis, parseProbe, probeArgs, watchUrl, type Probe } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
 import { killTree } from '../killtree';
+import { refusedHere, youtube, YouTubeRests } from './gate';
+import { ownPath } from './own';
+import { fromPage } from './youtube';
 import { lastLine } from './lastline';
 
 /** A stretch of two minutes takes well under a minute; longer means YouTube has stalled. The file is retried later. */
@@ -50,25 +54,42 @@ export function run(command: string, args: string[], timeoutMs: number, envName:
 }
 
 
+/** Length of the operator's own file in seconds; null when it is not a video. */
+export async function ownLength(id: string): Promise<number | null> {
+  const probed = await run(config.ffprobeCommand, probeArgs(ownPath(id), true), 60_000, 'FFPROBE_COMMAND');
+  try {
+    const probe = parseProbe(JSON.parse(probed.stdout));
+    return probe?.hasVideo && probe.durationS > 0 ? probe.durationS : null;
+  } catch {
+    return null;
+  }
+}
+
 export type FileOutcome = { state: 'ready' } | { state: 'rejected'; reason: string } | { state: 'error'; note: string };
 
 type Cut = { state: 'cut'; out: string; bytes: number; note: string | null; probe: Probe } | { state: 'rejected'; reason: string };
 
 /** Downloads, encodes and checks one stretch inside `dir`. Throws when a tool fails. Records nothing. */
 async function cut(clip: { youtubeId: string; startS: number; endS: number }, dir: string): Promise<Cut> {
+  if (isOwnFile(clip.youtubeId)) return finish(ownPath(clip.youtubeId), dir, clip);
   // A full path in FFMPEG_COMMAND is handed to yt-dlp as well: it needs ffmpeg to cut.
   const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
-  const download = await run(
+  const args = await fromPage(clip.youtubeId, downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation }));
+  const download = await youtube.through(() => run(
     config.ytdlpCommand,
-    [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation })],
+    [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...args],
     DOWNLOAD_TIMEOUT_MS,
     'YTDLP_COMMAND',
-  );
+  ));
   const raw = (await readdir(dir)).find((f) => f.startsWith('raw.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
   if (!raw) throw new Error(`yt-dlp не скачал отрезок: ${lastLine(download.stderr) || `код ${download.code}`}`);
+  return finish(join(dir, raw), dir);
+}
 
+/** Encodes and checks. With `stretch` the input is a whole video and only that part is taken. */
+async function finish(input: string, dir: string, stretch?: { startS: number; endS: number }): Promise<Cut> {
   const out = join(dir, 'out.mp4');
-  const encode = await run(config.ffmpegCommand, encodeArgs(join(dir, raw), out), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
+  const encode = await run(config.ffmpegCommand, encodeArgs(input, out, stretch), ENCODE_TIMEOUT_MS, 'FFMPEG_COMMAND');
   if (encode.code !== 0) throw new Error(`ffmpeg не перекодировал отрезок: ${lastLine(encode.stderr) || `код ${encode.code}`}`);
 
   const probed = await run(config.ffprobeCommand, probeArgs(out), 60_000, 'FFPROBE_COMMAND');
@@ -112,6 +133,7 @@ async function keep(clipId: number, stretch: { startS: number; endS: number }, m
 export async function recutClip(clipId: number, startS: number, endS: number): Promise<string | null> {
   const { rows } = await pool.query<{ youtube_id: string }>('select youtube_id from clips where id = $1', [clipId]);
   if (!rows[0]) return 'Клип не найден.';
+  if (isOwnFile(rows[0].youtube_id) && !existsSync(ownPath(rows[0].youtube_id))) return 'Ваш исходный файл уже удалён: он хранится 30 дней. Дайте его ещё раз кнопкой «Свой ролик».';
   const dir = await mkdtemp(join(tmpdir(), 'xdao-cut-'));
   try {
     const made = await cut({ youtubeId: rows[0].youtube_id, startS, endS }, dir);
@@ -144,8 +166,11 @@ export async function prepareClipFile(clip: { id: number; youtubeId: string; sta
     await keep(clip.id, clip, made);
     return { state: 'ready' };
   } catch (err) {
-    const note = err instanceof Error ? err.message.slice(0, 400) : 'Неизвестная ошибка.';
-    await pool.query(`update clips set file_state = 'error', file_note = $2 where id = $1`, [clip.id, note]);
+    let note = err instanceof Error ? err.message.slice(0, 400) : 'Неизвестная ошибка.';
+    // A refusal says nothing about this clip: it is tried again later and does not count.
+    const refused = err instanceof YouTubeRests || refusedHere(note);
+    if (refused) note = 'YouTube временно не отдаёт ролики этому серверу. Панель скачает файл сама, когда он снова ответит.';
+    await pool.query(`update clips set file_state = 'error', file_note = $2, file_attempts = greatest(file_attempts - $3, 0) where id = $1`, [clip.id, note, refused ? 1 : 0]);
     return { state: 'error', note };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -153,6 +178,9 @@ export async function prepareClipFile(clip: { id: number; youtubeId: string; sta
 }
 
 const MAX_FILE_ATTEMPTS = 3;
+/** The same file is not asked for again sooner: YouTube seldom changes its mind within a minute. */
+const FILE_PAUSE_MS = 20 * 60_000;
+const lastTry = new Map<number, number>();
 
 /**
  * Tries again for clips whose file could not be made (YouTube refused, a tool
@@ -160,16 +188,18 @@ const MAX_FILE_ATTEMPTS = 3;
  */
 export async function retryClipFiles(): Promise<{ ready: number; failed: number }> {
   const result = { ready: 0, failed: 0 };
+  if (youtube.resting()) return result;
   const { rows } = await pool.query<{ id: number; candidate_id: number; youtube_id: string; start_s: number; end_s: number }>(
     `select k.id, k.candidate_id, k.youtube_id, k.start_s, k.end_s
        from clips k
       where k.verdict = 'ok' and k.file_state = 'error' and k.file_attempts < $1
-        and k.start_s is not null and k.end_s is not null
-      order by k.id
+        and k.start_s is not null and k.end_s is not null and k.created_at > now() - interval '2 days' and not (k.id = any($2::int[]))
+      order by k.file_attempts, random()
       limit 1`,
-    [MAX_FILE_ATTEMPTS],
+    [MAX_FILE_ATTEMPTS, [...lastTry].filter(([, at]) => Date.now() - at < FILE_PAUSE_MS).map(([id]) => id)],
   );
   for (const row of rows) {
+    lastTry.set(row.id, Date.now());
     const outcome = await prepareClipFile({ id: row.id, youtubeId: row.youtube_id, startS: row.start_s, endS: row.end_s });
     if (outcome.state === 'ready') result.ready++;
     else result.failed++;

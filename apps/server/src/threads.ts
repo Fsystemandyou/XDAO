@@ -7,6 +7,7 @@ import {
   type CreateThreadResponse,
   type ThreadStatus,
 } from '@xdao/shared';
+import { hasAgents } from './collect/tasks';
 import { pool, withTransaction } from './db';
 
 type KnownPost = {
@@ -22,8 +23,8 @@ type KnownPost = {
  * Records the requested threads with status "queued"; the dispatcher picks them up.
  *
  * A thread can be asked for any post by its link. A post the agents have not read yet is
- * recorded as a bare link and a task is queued to open its page; the thread waits in the
- * queue until the post has its text and its labels.
+ * recorded as a bare link: the dispatcher reads it by that link, an agent may do it as well. The
+ * thread waits in the queue until the post has its text and its labels.
  */
 const blocked = (post: KnownPost) => blockReason({ labeled: post.labeled, involvesMinor: post.involves_minor });
 
@@ -77,8 +78,12 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
         result.rejected.push({ input, reason: MINOR_BLOCK_REASON });
         continue;
       }
+      if (known && !known.has_text) {
+        // It could not be read before; asked for again, it is tried again.
+        await client.query('update x_posts set link_read_at = null, link_misses = 0 where id = $1', [known.id]);
+      }
       if (!known) {
-        // Keep the link as a post without text; an agent fills it in from the post's page.
+        // Keep the link as a post without text; the dispatcher fills it in.
         const postedAt = new Date(postTimeFromId(parsed.postId) ?? Date.now());
         await client.query(
           `insert into x_posts (id, niche_id, author_handle, url, text, posted_at)
@@ -92,6 +97,7 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
     }
   });
 
+  if (toRead.length === 0 || !(await hasAgents(nicheId))) return result;
   // After the transaction, so that an agent never gets a task for a post it cannot see yet.
   for (const postId of toRead) {
     const open = await pool.query(

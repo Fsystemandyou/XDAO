@@ -1,7 +1,7 @@
 /** Everything needed to post one hero, as one archive: the clip, the text, a note with the sources. */
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { clock, fileSlug, watchUrl } from '@xdao/shared';
+import { clock, fileSlug, isOwnFile, watchUrl } from '@xdao/shared';
 import { clipsDir } from '../clips/cutter';
 import { pool } from '../db';
 import { zipStore } from '../zip';
@@ -66,7 +66,7 @@ export async function buildPackage(candidateId: number): Promise<{ name: string;
     `Герой: ${c.name}`,
     `История: ${c.story}`,
     c.youtube_id && c.start_s !== null && c.end_s !== null
-      ? `Исходный ролик: ${watchUrl(c.youtube_id, c.start_s)} (${c.title ?? 'без названия'}), отрезок ${clock(c.start_s)}–${clock(c.end_s)}`
+      ? `Исходный ролик: ${isOwnFile(c.youtube_id) ? 'ваш файл' : `${watchUrl(c.youtube_id, c.start_s)} (${c.title ?? 'без названия'})`}, отрезок ${clock(c.start_s)}–${clock(c.end_s)}`
       : 'Клипа нет.',
     'Источники:',
     ...c.sources.map((s) => `  ${s.url}`),

@@ -1,4 +1,4 @@
-import { REJECT_REASON_TEXT, compactNumber, type Analytics } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, compactNumber, type Analytics } from '@xdao/shared';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { fetchAnalytics } from './api';
 
@@ -50,6 +50,8 @@ function Table({ title, note, head, rows, empty }: { title: string; note?: strin
   );
 }
 
+const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2).replace('.', ',')}`;
+
 const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
 
 export function AnalyticsView() {
@@ -92,6 +94,13 @@ export function AnalyticsView() {
 
       {data && (
         <>
+          <Table
+            title="Наши посты"
+            note="Посты, у которых при отметке «Запостил» дали ссылку. Просмотры панель перечитывает сама: первые трое суток каждые два часа, потом раз в день."
+            head={['Герой', 'Сюжет', 'Вышел', 'Просмотры']}
+            rows={data.own.map((p) => [<a href={p.url} target="_blank" rel="noreferrer">{p.name}</a>, p.plot ?? '—', agoLabel(p.postedAt), p.views === null ? 'ещё не читали' : compactNumber(p.views)])}
+            empty="Пока пусто. Выложив пост, нажмите на нём «Запостил» и вставьте ссылку: здесь появится, сколько он набрал."
+          />
           <Table
             title="Категории сейчас"
             note={`Посты ниши за последние ${data.windowHours} ч. Залёт: пост, набравший порог просмотров.`}
@@ -159,6 +168,13 @@ export function AnalyticsView() {
             head={['Инструмент', 'Успешно', 'Лимит', 'Ошибка']}
             rows={data.llm.map((l) => [PROVIDER[l.provider] ?? l.provider, l.ok, l.quota, l.error])}
             empty="Вызовов ещё не было."
+          />
+          <Table
+            title="На что уходит подписка Claude"
+            note={`В пересчёте на цены API: за сутки ${usd(data.spend.todayUsd)}, за 7 дней ${usd(data.spend.weekUsd)}. Деньги по подписке не списываются, но её лимит тратится в тех же долях.${data.spend.since ? ` Учёт ведётся с ${new Date(data.spend.since).toLocaleDateString('ru-RU')}.` : ''}`}
+            head={['Работа', 'Вызовов', 'Токенов', 'Стоимость', 'За вызов']}
+            rows={data.spend.purposes.map((p) => [p.name, p.calls, compactNumber(p.tokens), usd(p.costUsd), usd(p.costUsd / p.calls)])}
+            empty="Учёт только что включён, вызовов ещё не было."
           />
           <Table
             title="Сбор по дням"

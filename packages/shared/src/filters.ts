@@ -13,6 +13,8 @@ export type RejectReason =
 export interface CandidateFacts {
   /** Year the story became public, as reported by the search agent. */
   yearPublic: number | null;
+  /** The story itself: the years named in it tell an old story when yearPublic is unknown. */
+  story?: string;
   /** Hero's birth year from Wikidata, if known. */
   birthYear: number | null;
   /** True when the model flagged that the story involves someone under 18. */
@@ -74,7 +76,12 @@ export function screenCandidate(
     return { verdict: 'reject', reason: 'no_sources' };
   }
 
-  if (facts.yearPublic === null) return { verdict: 'manual', reason: 'year_unknown' };
+  if (facts.yearPublic === null) {
+    // Used only to turn down: whether a story without a year may be taken is for a person to say.
+    const years = [...(facts.story ?? '').matchAll(/(?<!\d)(?:19|20)\d\d(?!\d)/g)].map((m) => Number(m[0]));
+    if (years.length > 0 && Math.max(...years) < settings.minYear) return { verdict: 'reject', reason: 'before_min_year' };
+    return { verdict: 'manual', reason: 'year_unknown' };
+  }
 
   if (facts.yearPublic < settings.minYear) {
     return { verdict: 'reject', reason: 'before_min_year' };

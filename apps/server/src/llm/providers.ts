@@ -23,13 +23,17 @@ const DEFAULT_GEMINI_CLI = 'agy --input-format stream-json --output-format strea
 const NOTHING_EXTRA = '--tools "" --strict-mcp-config';
 const DEFAULT_CLAUDE_CLI = `claude -p --output-format json --model haiku --effort medium ${NOTHING_EXTRA}`;
 const DEFAULT_CLAUDE_PLOT_CLI = `claude -p --output-format json --model sonnet --effort medium ${NOTHING_EXTRA}`;
-// For the hero search the tools must be allowed to use the web.
+// For the hero search the tools must be allowed to use the web. The small model was tried here on
+// 17.12.2026: it opens more pages, so a search costs nearly the same ($0.23 against $0.26), with heroes no better.
 const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --model sonnet --effort medium --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" --strict-mcp-config';
 
 // Looking at frames of a video. The pictures come inside the message, so every built-in tool is
 // switched off (--tools "") and no outside server is connected: the model can only look and answer.
 const DEFAULT_CLAUDE_VISION_CLI =
   'claude -p --input-format stream-json --output-format stream-json --verbose --model sonnet --effort medium --tools "" --strict-mcp-config';
+// The first look through the whole video only says where to look closer. On 17.12.2026 the small model
+// found 7 events of 7 and saw none where there was none, exactly like the big one, for a fraction of the price.
+const DEFAULT_CLAUDE_GLANCE_CLI = DEFAULT_CLAUDE_VISION_CLI.replace('--model sonnet', '--model haiku');
 
 function promptMode(value: string): CliProvider['promptVia'] {
   return value === 'file' || value === 'stdin' || value === 'stream-json' ? value : 'stdin';
@@ -73,17 +77,17 @@ export function cliProviderConfigs(job: LlmJob = 'small'): CliProvider[] {
  * Null when LLM_ORDER leaves Claude out: its subscription is then not touched for this either,
  * and clips are chosen by subtitles alone.
  */
-export function visionProviderConfig(): CliProvider | null {
+export function visionProviderConfig(glance = false): CliProvider | null {
   const allowed = env('LLM_ORDER', 'gemini,claude').split(',').some((key) => key.trim().toLowerCase() === 'claude');
   if (llmMode() === 'api' || !allowed) return null;
   return {
     name: 'claude-cli',
-    command: env('CLAUDE_CLI_VISION_COMMAND', DEFAULT_CLAUDE_VISION_CLI),
+    command: glance ? env('CLAUDE_CLI_GLANCE_COMMAND', DEFAULT_CLAUDE_GLANCE_CLI) : env('CLAUDE_CLI_VISION_COMMAND', DEFAULT_CLAUDE_VISION_CLI),
     promptVia: 'claude-message',
     timeoutMs: Number(env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000,
   };
 }
 
 export function cliProviders(job: LlmJob = 'small'): Provider[] {
-  return cliProviderConfigs(job).map((p) => ({ name: p.name, quotaKey: p.command, generate: (prompt: string) => runCli(p, prompt) }));
+  return cliProviderConfigs(job).map((p) => ({ name: p.name, quotaKey: p.command, generate: (prompt, onUsage) => runCli(p, prompt, [], onUsage) }));
 }

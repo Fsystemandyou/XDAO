@@ -10,7 +10,7 @@ import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { format } from 'node:util';
 
-/** A log this big is set aside as "<name>.1.log" when the process starts. */
+/** A log this big is set aside as "<name>.1.log", when the process starts and while it runs: it may run for months. */
 const MAX_BYTES = 5 * 1024 * 1024;
 
 const STARTS_WITH_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
@@ -24,6 +24,18 @@ export function stamped(text: string, now: Date = new Date()): string {
     .join('\n');
 }
 
+function setAside(dir: string, name: string): void {
+  const file = join(dir, `${name}.log`);
+  try {
+    if (statSync(file).size > MAX_BYTES) renameSync(file, join(dir, `${name}.1.log`));
+  } catch {
+    // No file yet, or somebody is reading it: next time.
+  }
+}
+
+/** Lines between two looks at the size of the file. */
+const LOOK_EVERY = 500;
+
 /**
  * From now on console.log, console.info, console.warn and console.error also append to
  * `<dir>/<name>.log`. Returns the path of the file, or null if the folder cannot be used.
@@ -32,18 +44,16 @@ export function logToFile(dir: string, name: string): string | null {
   const file = join(dir, `${name}.log`);
   try {
     mkdirSync(dir, { recursive: true });
-    try {
-      if (statSync(file).size > MAX_BYTES) renameSync(file, join(dir, `${name}.1.log`));
-    } catch {
-      // No file yet.
-    }
+    setAside(dir, name);
     appendFileSync(file, `${stamped(`---- запуск (${name}, процесс ${process.pid}) ----`)}\n`, 'utf8');
   } catch {
     return null;
   }
 
+  let lines = 0;
   const write = (args: unknown[]) => {
     try {
+      if (++lines % LOOK_EVERY === 0) setAside(dir, name);
       appendFileSync(file, `${stamped(format(...args))}\n`, 'utf8');
     } catch {
       // A full disk or a locked file must not stop the dispatcher or an agent.

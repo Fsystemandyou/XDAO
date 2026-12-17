@@ -8,7 +8,7 @@
  */
 import { readdir, readFile, mkdir, rename, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseInboxFile, type RawPost } from '@xdao/shared';
+import { parseInboxFile, type IntakeFile, type RawPost } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
 import { ingestPosts } from './ingest';
@@ -132,6 +132,24 @@ export async function sweepInbox(): Promise<InboxSweep> {
     if (nicheId === null) throw new Error(`ниши ${config.defaultNiche} нет в базе`);
     return ingestPosts(nicheId, null, posts);
   }, SETTLE_MS, saveToJournal);
+}
+
+/** The last files from the journal, newest first. */
+export async function loadFiles(count: number): Promise<IntakeFile[]> {
+  const { rows } = await pool.query<{ received_at: Date; broken: string | null; posts: number; created: number | null; measured: number | null; skipped: number; no_picture: number; text_cut: number }>(
+    'select received_at, broken, posts, created, measured, skipped, no_picture, text_cut from inbox_files order by received_at desc, id desc limit $1',
+    [count],
+  );
+  return rows.map((r) => ({
+    receivedAt: r.received_at.toISOString(),
+    broken: r.broken,
+    posts: r.posts,
+    created: r.created,
+    measured: r.measured,
+    skipped: r.skipped,
+    noPicture: r.no_picture,
+    textCut: r.text_cut,
+  }));
 }
 
 /** The journal is for the operator's eyes: trouble with it must not stop the intake. */

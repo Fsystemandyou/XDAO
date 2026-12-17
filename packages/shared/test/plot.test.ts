@@ -36,13 +36,20 @@ describe('plotForRound', () => {
   };
 
   it('searches by the next wider pattern after every round that found next to nobody', () => {
-    assert.deepEqual([[], [0], [0, 1]].map((found) => plotForRound(plot(5, 5, 5), found).plot), ['exact', 'wider', 'widest']);
-    assert.equal(plotForRound(plot(5, 5, 5), [0]).searchTemplate, 'wider template');
+    assert.deepEqual([[], [1], [1, 1]].map((found) => plotForRound(plot(5, 5, 5), found).plot), ['exact', 'wider', 'widest']);
+    assert.equal(plotForRound(plot(5, 5, 5), [1]).searchTemplate, 'wider template');
+  });
+
+  it('goes straight to the widest one when nobody at all was found', () => {
+    assert.equal(plotForRound(plot(5, 5, 5), [0]).plot, 'widest');
+    assert.deepEqual(plotForRound(plot(5, 5, 5), [0]).mustHave, ['a', 'b']);
+    assert.deepEqual(plotForRound(plot(5, 5, 5), [0, 1]).mustHave, ['a']);
+    assert.deepEqual(plotForRound(plot(0, 5, 5), [0]).mustHave, ['a', 'b']);
   });
 
   it('stays with the pattern that works', () => {
     assert.equal(plotForRound(plot(5, 5, 5), [4]).plot, 'exact');
-    assert.equal(plotForRound(plot(5, 5, 5), [0, 3]).plot, 'wider');
+    assert.equal(plotForRound(plot(5, 5, 5), [1, 3]).plot, 'wider');
   });
 
   it('does not spend a round on a pattern nobody is remembered for', () => {

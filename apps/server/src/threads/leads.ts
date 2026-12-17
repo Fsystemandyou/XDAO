@@ -6,6 +6,7 @@ import {
   buildSiftPrompt,
   buildVerifyPrompt,
   leadsSchema,
+  normalizeName,
   parseLeads,
   parsePhrases,
   parseSift,
@@ -114,7 +115,11 @@ export async function searchByLeads(req: Omit<LeadRequest, 'max'>): Promise<(Fou
   for (const f of failed) console.error(`[нити] проверка героев: ${f.reason instanceof Error ? f.reason.message : String(f.reason)}`);
   if (groups.length > 0 && failed.length === groups.length) throw failed[0]!.reason;
 
-  const heroes = answers.flatMap((a) => (a.status === 'fulfilled' ? a.value : []));
+  // A film's article may lead to a person who was found before.
+  const taken = new Set(req.mode === 'similar_plot' ? req.exclude.map(normalizeName) : []);
+  const heroes = answers
+    .flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
+    .filter((h) => req.mode !== 'similar_plot' || (!taken.has(normalizeName(h.name)) && taken.add(normalizeName(h.name))));
   console.log(`${new Date().toISOString()} [нити] свой поиск: имён ${leads.length}, со страницами ${withPages.length}, похожи ${likely.length}, подошли ${heroes.length}, за ${Math.round((Date.now() - started) / 1000)} с`);
   return heroes.map((h) => ({ ...h, period: periodOf(h.yearPublic, req.periods) }));
 }

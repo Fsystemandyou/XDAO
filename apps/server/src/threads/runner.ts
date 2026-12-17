@@ -4,8 +4,10 @@
  */
 import { afterRound, buildPlotPrompt, MINOR_BLOCK_REASON, parsePlot, plotJsonSchema, type PlotAnalysis, type ThreadMode } from '@xdao/shared';
 import { pool } from '../db';
+import { forThread } from '../llm/account';
 import { generateJson, QuotaError } from '../llm';
 import { processClip } from '../clips/finder';
+import { youtube } from '../clips/gate';
 import { CLIP_HEROES } from '@xdao/shared';
 import { runSearchRound, type ThreadContext } from './search';
 
@@ -29,13 +31,34 @@ async function stop(threadId: number, status: 'failed' | 'queued', error: string
             finished_at = case when $2 = 'failed' then now() end,
             started_at  = case when $2 = 'queued' then null else started_at end,
             deadline_at = case when $2 = 'queued' then null else deadline_at end
-      where id = $1`,
+      where id = $1 and status in ('queued', 'analyzing')`,
     [threadId, status, error],
   );
 }
 
+/**
+ * Rounds go one after another, about three minutes each. With more threads at once the 40 minutes of
+ * each would run out while it waits for the others: the rest stay in the queue, their clock not started.
+ */
+const SEARCHING_AT_ONCE = 3;
+
 /** How long a thread waits for its post to be read and labelled before it is stopped with a reason. */
 const POST_WAIT_MINUTES = 15;
+
+/**
+ * The operator stops a thread. What it has found stays; a round under way is finished by the models, but
+ * nothing follows it. Null on success, otherwise what to say.
+ */
+export async function stopThread(threadId: number): Promise<string | null> {
+  const { rowCount } = await pool.query(
+    `update threads t
+        set status = case when exists (select 1 from candidates c where c.thread_id = t.id and c.status = 'accepted') then 'partial' else 'failed' end,
+            error = 'Остановлена вами.', finished_at = now(), stopped_at = now()
+      where t.id = $1 and t.status not in ('done', 'partial', 'failed')`,
+    [threadId],
+  );
+  return rowCount ? null : 'Эта нить уже закончена.';
+}
 
 /** Takes queued threads and analyses their source posts. Called from the dispatcher tick. */
 export async function runQueuedThreads(): Promise<{ analyzed: number; failed: number; quotaHit: boolean }> {
@@ -53,12 +76,13 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
             set status = 'analyzing', started_at = now(), error = null,
                 deadline_at = now() + make_interval(mins => $1::int)
           where t.id = (
-            -- A thread asked for by a link waits until an agent has read the post and the
+            -- A thread asked for by a link waits until the post is read (collect/bylink.ts) and the
             -- post is labelled, and a long post until its whole text is read and labelled.
             -- After POST_WAIT_MINUTES it is taken anyway: with what is known, or stopped with a reason.
             select q.id from threads q
               left join x_posts p on p.id = q.source_post_id
              where q.status = 'queued'
+               and (select count(*) from threads a where a.status = 'searching') < ${SEARCHING_AT_ONCE}
                and (p.id is null
                     or p.involves_minor
                     or (p.text <> '' and p.labeled_at is not null and not p.text_cut and not p.label_cut)
@@ -92,7 +116,7 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
       await stop(
         thread.id,
         'failed',
-        `За ${POST_WAIT_MINUTES} минут агент не прочитал текст поста. Проверьте, что агент запущен и аккаунт X работает. Если в посте нет текста, сюжет разобрать не из чего.`,
+        `За ${POST_WAIT_MINUTES} минут текст поста прочитать не удалось: сервис чтения по ссылке не отвечает. Попробуйте запустить нить ещё раз позже.`,
       );
       result.failed++;
       continue;
@@ -104,10 +128,8 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
     }
 
     try {
-      const answer = await generateJson(
-        buildPlotPrompt({ text: thread.text, author: thread.author_handle, heroName: thread.hero_name }),
-        plotJsonSchema(),
-        'plot_analysis',
+      const answer = await forThread(thread.id, () =>
+        generateJson(buildPlotPrompt({ text: thread.text!, author: thread.author_handle!, heroName: thread.hero_name }), plotJsonSchema(), 'plot_analysis'),
       );
       const plot = parsePlot(answer.text);
       if (!plot) {
@@ -124,7 +146,7 @@ export async function runQueuedThreads(): Promise<{ analyzed: number; failed: nu
                must_have = excluded.must_have, model = excluded.model, levels = excluded.levels`,
         [thread.id, plot.plot, plot.shockType, plot.antagonist, plot.heroRole, plot.searchTemplate, JSON.stringify(plot.mustHave), answer.provider, JSON.stringify(plot.levels)],
       );
-      await pool.query(`update threads set status = 'searching', round = 1 where id = $1`, [thread.id]);
+      await pool.query(`update threads set status = 'searching', round = 1 where id = $1 and status = 'analyzing'`, [thread.id]);
       result.analyzed++;
     } catch (err) {
       if (err instanceof QuotaError) {
@@ -189,7 +211,7 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
     const finish = async (accepted: number, deadlinePassed: boolean) => {
       const outcome = afterRound(accepted, row.round, deadlinePassed);
       if (outcome === 'next_round') {
-        await pool.query('update threads set round = round + 1 where id = $1', [row.id]);
+        await pool.query(`update threads set round = round + 1 where id = $1 and status = 'searching'`, [row.id]);
         return;
       }
       const error =
@@ -199,14 +221,16 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
             : 'После трёх раундов подходящих героев не найдено.'
           : null;
       if (outcome === 'failed') {
-        await pool.query(`update threads set status = 'failed', error = $2, finished_at = now() where id = $1`, [row.id, error]);
+        await pool.query(`update threads set status = 'failed', error = $2, finished_at = now() where id = $1 and status = 'searching'`, [row.id, error]);
         result.finished++;
       } else {
         // Heroes are found: the thread now looks for their clips and ends after that.
-        await pool.query(`update threads set status = 'clipping', search_outcome = $2 where id = $1`, [row.id, outcome]);
+        await pool.query(`update threads set status = 'clipping', search_outcome = $2 where id = $1 and status = 'searching'`, [row.id, outcome]);
       }
     };
 
+    // The list is minutes old by the time the last of its threads has its turn, and it may have been stopped since.
+    if (!(await pool.query(`select 1 from threads where id = $1 and status = 'searching'`, [row.id])).rowCount) continue;
     if (row.deadline_passed) {
       await finish(await acceptedBefore(), true);
       continue;
@@ -236,7 +260,7 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
 
     let round: Awaited<ReturnType<typeof runSearchRound>>;
     try {
-      round = await runSearchRound(ctx);
+      round = await forThread(row.id, () => runSearchRound(ctx));
     } catch (err) {
       // A round that broke still counts as a round: otherwise the same paid search would be
       // repeated on every tick until the deadline.
@@ -252,6 +276,12 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
     }
     result.rounds++;
     await finish(await acceptedBefore(), false);
+    // Stopped during its round, with nobody found by then: what the round has brought is there to be used.
+    await pool.query(
+      `update threads set status = 'partial' where id = $1 and status = 'failed' and stopped_at is not null
+          and exists (select 1 from candidates where thread_id = $1 and status = 'accepted')`,
+      [row.id],
+    );
   }
   return result;
 }
@@ -259,6 +289,11 @@ export async function runSearchingThreads(): Promise<{ rounds: number; finished:
 /** Heroes whose clips are looked for at the same time. Most of the time goes into waiting for YouTube and the models. */
 const CLIPS_AT_ONCE = 3;
 const CLIP_ATTEMPTS = 2;
+/** A hero whose videos were refused comes up again after this: every try costs questions to a model. */
+const PUT_OFF_MS = 20 * 60_000;
+
+/** YouTube kept refusing until the thread's time was up: its heroes are still looked after for a day, behind the running threads. */
+const LATE_CLIPS = `(t.status in ('done', 'partial') and t.stopped_at is null and t.finished_at > now() - interval '1 day')`;
 
 /** The heroes a thread looks for clips for: the best known ones. The rest get a clip when the operator asks. */
 const WITH_CLIP = `c.id in (select b.id from candidates b where b.thread_id = c.thread_id and b.status = 'accepted'
@@ -268,31 +303,36 @@ const WITH_CLIP = `c.id in (select b.id from candidates b where b.thread_id = c.
  * Looks for clips for the accepted heroes, several at once, until told to stop. It does not wait for the
  * search to end: while the next round looks for more heroes, the ones already accepted get their clips.
  * A thread ends when its best known heroes have been tried or its 40 minutes are up;
- * heroes without a clip stay in the results, marked as such.
+ * the clips still missing are looked for a day longer, behind the running threads.
  */
 export async function runClips(stopping: () => boolean, log: (message: string) => void): Promise<void> {
   const running = new Map<number, { thread: number; work: Promise<void> }>();
   let restUntil = 0;
+  const put = new Map<number, number>();
   while (!stopping()) {
     try {
-      if (running.size < CLIPS_AT_ONCE && Date.now() >= restUntil) {
+      if (running.size < CLIPS_AT_ONCE && Date.now() >= restUntil && !youtube.resting()) {
         const { rows } = await pool.query<{ id: number; thread_id: number; name: string; story: string; counterpart: string | null }>(
           `select c.id, c.thread_id, c.name, c.story, c.counterpart
              from candidates c join threads t on t.id = c.thread_id
-            where t.status in ('searching', 'clipping') and (t.deadline_at is null or t.deadline_at > now())
+            where ((t.status in ('searching', 'clipping') and (t.deadline_at is null or t.deadline_at > now())) or ${LATE_CLIPS})
               and c.status = 'accepted' and c.clip_state = 'pending' and c.clip_attempts < $1
+              and (c.clip_started_at is null or c.clip_started_at < now() - interval '1 hour')
+              and not exists (select 1 from post_jobs j where j.candidate_id = c.id and j.kind = 'clip' and j.state in ('queued', 'running'))
               and ${WITH_CLIP} and not (c.id = any($2::int[]))
-            order by t.started_at, c.fame_score desc nulls last, c.id
+            -- Of the finished threads the newest first, and whoever was refused last goes behind the others.
+            order by t.finished_at is not null, c.id = any($4::int[]), t.finished_at desc, t.started_at, c.fame_score desc nulls last, c.id
             limit $3`,
-          [CLIP_ATTEMPTS, [...running.keys()], CLIPS_AT_ONCE - running.size],
+          [CLIP_ATTEMPTS, [...running.keys(), ...[...put].filter(([, at]) => Date.now() - at < PUT_OFF_MS).map(([id]) => id)], CLIPS_AT_ONCE - running.size, [...put.keys()]],
         );
         for (const c of rows) {
           const started = Date.now();
-          const work = processClip({ candidateId: c.id, heroName: c.name, story: c.story, counterpart: c.counterpart })
+          const work = forThread(c.thread_id, () => processClip({ candidateId: c.id, heroName: c.name, story: c.story, counterpart: c.counterpart }))
             .then((done) => {
               if (done) return log(`нить ${c.thread_id}: клип для «${c.name}» проверен за ${Math.round((Date.now() - started) / 1000)} с`);
-              log('нити: клипы ждут обновления лимита ИИ');
+              log('нити: клипы ждут: исчерпан лимит ИИ или отказывает YouTube');
               restUntil = Date.now() + 60_000;
+              put.set(c.id, Date.now());
             })
             .catch((err) => log(`нить ${c.thread_id}: клип для «${c.name}»: ${err instanceof Error ? err.message : String(err)}`))
             .finally(() => running.delete(c.id));
@@ -302,7 +342,7 @@ export async function runClips(stopping: () => boolean, log: (message: string) =
 
       const finished = await pool.query<{ id: number }>(
         `update threads t
-            set status = case when t.deadline_at <= now() then 'partial' else coalesce(t.search_outcome, 'partial') end, finished_at = now()
+            set status = coalesce(t.search_outcome, 'partial'), finished_at = now()
           where t.status = 'clipping' and not (t.id = any($1::int[]))
             and (t.deadline_at <= now()
                  or not exists (select 1 from candidates c

@@ -1,5 +1,5 @@
 /** What the panel may ask for about one hero's post. Records the request; threads/writer.ts does the work. */
-import { codeRemarks, isPlain, material, OWN_STYLE_MAX, trimProblem, type Dossier, type ClipStyle, type Remark, type StyleSettings } from '@xdao/shared';
+import { codeRemarks, isPlain, material, OWN_STYLE_MAX, parseYouTubeId, trimProblem, type Dossier, type ClipStyle, type Remark, type StyleSettings } from '@xdao/shared';
 import { screenCandidate } from '@xdao/shared';
 import { pool } from '../db';
 import { checkPerson } from './search';
@@ -83,31 +83,98 @@ export const askEdit = (candidateId: number, instruction: string): Promise<Probl
 
 export const askCheck = (candidateId: number): Promise<Problem> => enqueue(candidateId, { kind: 'check' });
 
-/** Another clip instead of the present one, or the first one. Not while the thread itself is looking. */
-export async function askClip(candidateId: number): Promise<Problem> {
+/** A fact check for every draft with a clip that has had none. Those with remarks are left: there the text has to be changed first. */
+export async function askAllChecks(nicheId: number): Promise<Problem> {
   const { rowCount } = await pool.query(
-    `select 1 from candidates c join threads t on t.id = c.thread_id
-      where c.id = $1 and c.clip_state = 'pending' and c.clip_attempts > 0 and t.status in ('searching', 'clipping')`,
+    `insert into post_jobs (candidate_id, kind)
+     select c.id, 'check' from candidates c join threads t on t.id = c.thread_id
+      where t.niche_id = $1 and c.status = 'accepted' and c.post_text is not null and not c.post_checked
+        and c.posted_at is null and c.hidden_at is null
+        and exists (select 1 from clips x where x.candidate_id = c.id and x.verdict = 'ok' and x.file_state = 'ready')
+      order by c.written_at desc nulls last, c.id
+     on conflict (candidate_id) where state in ('queued', 'running') do nothing`,
+    [nicheId],
+  );
+  return rowCount ? null : 'Сверять нечего: все посты с клипом уже сверены или сверяются.';
+}
+
+/**
+ * A text for every hero with a clip and without one, in the style chosen now. People who already have a text
+ * in another thread are left out: most often it is the same story, and the operator asks for that one by hand.
+ */
+export async function askAllWrites(nicheId: number): Promise<Problem> {
+  const { rowCount } = await pool.query(
+    `insert into post_jobs (candidate_id, kind, style, long)
+     select c.id, 'write', n.post_style, n.post_long
+       from candidates c join threads t on t.id = c.thread_id join niches n on n.id = t.niche_id
+      where t.niche_id = $1 and c.status = 'accepted' and c.post_text is null and c.posted_at is null and c.hidden_at is null
+        and exists (select 1 from clips x where x.candidate_id = c.id and x.verdict = 'ok' and x.file_state = 'ready')
+        and not exists (select 1 from candidates o join threads ot on ot.id = o.thread_id
+                         where o.hero_id = c.hero_id and o.thread_id <> c.thread_id and ot.niche_id = t.niche_id and o.status = 'accepted' and (o.post_text is not null or o.posted_at is not null))
+      order by c.thread_id desc, c.fame_score desc nulls last, c.id
+     on conflict (candidate_id) where state in ('queued', 'running') do nothing`,
+    [nicheId],
+  );
+  return rowCount ? null : 'Писать нечего: у всех героев с клипом текст есть или уже пишется.';
+}
+
+/** Takes back the texts and checks nobody has begun. What is under way is finished. */
+export async function stopQueue(nicheId: number): Promise<Problem> {
+  const { rowCount } = await pool.query(
+    `update post_jobs j set state = 'cancelled', finished_at = now()
+       from candidates c join threads t on t.id = c.thread_id
+      where c.id = j.candidate_id and t.niche_id = $1 and j.state = 'queued' and j.kind in ('write', 'check')`,
+    [nicheId],
+  );
+  return rowCount ? null : 'В очереди уже ничего нет: последние работы дойдут до конца.';
+}
+
+/** Another clip instead of the present one, or the first one; from the operator's own video if one is named. Not while the thread itself is looking. */
+export async function askClip(candidateId: number, own?: { url: string; startS: number | null; endS: number | null }): Promise<Problem> {
+  const video = own ? parseYouTubeId(own.url) : null;
+  if (own && !video) return 'Это не ссылка на ролик YouTube.';
+  const edges = own && own.startS !== null && own.endS !== null ? { startS: own.startS, endS: own.endS } : null;
+  const wrong = edges && trimProblem(edges.startS, edges.endS);
+  if (wrong) return wrong;
+  const { rowCount } = await pool.query(
+    "select 1 from candidates where id = $1 and clip_started_at > now() - interval '1 hour'",
     [candidateId],
   );
-  return rowCount ? 'Клип для этого героя как раз ищется.' : enqueue(candidateId, { kind: 'clip' });
+  return rowCount ? 'Клип для этого героя как раз ищется.' : enqueue(candidateId, { kind: 'clip', ...(video ? { instruction: video } : {}), ...edges });
 }
 
 /** A clip for every hero of the thread nobody has looked for yet. The thread itself looks only for its best known heroes. */
 export async function askAllClips(threadId: number): Promise<Problem> {
   const { rows } = await pool.query<{ status: string }>('select status from threads where id = $1', [threadId]);
   if (!rows[0]) return 'Нить не найдена.';
-  if (!['done', 'partial'].includes(rows[0].status)) return 'Нить ещё работает: дождитесь конца, часть клипов она найдёт сама.';
+  if (!['done', 'partial', 'failed'].includes(rows[0].status)) return 'Нить ещё работает: дождитесь конца, часть клипов она найдёт сама.';
   const { rowCount } = await pool.query(
     `insert into post_jobs (candidate_id, kind)
      select c.id, 'clip' from candidates c
-      where c.thread_id = $1 and c.status = 'accepted' and c.clip_state = 'pending'
+      where c.thread_id = $1 and c.status = 'accepted' and c.clip_state = 'pending' and (c.clip_started_at is null or c.clip_started_at < now() - interval '1 hour')
       order by c.fame_score desc nulls last, c.id
      on conflict (candidate_id) where state in ('queued', 'running') do nothing`,
     [threadId],
   );
   return rowCount ? null : 'Искать нечего: клипы уже искали или ищут для всех героев.';
 }
+
+/** Why this hero cannot take a clip now; asked before a big file is sent. */
+export async function clipRefusal(candidateId: number, edges: { startS: number; endS: number } | null): Promise<Problem> {
+  const wrong = edges && trimProblem(edges.startS, edges.endS);
+  if (wrong) return wrong;
+  const { rows } = await pool.query<{ taken: boolean }>(
+    `select (clip_started_at is not null and clip_started_at > now() - interval '1 hour')
+            or exists (select 1 from post_jobs j where j.candidate_id = c.id and j.state in ('queued', 'running')) as taken
+       from candidates c where c.id = $1 and c.status = 'accepted'`,
+    [candidateId],
+  );
+  if (!rows[0]) return 'Герой не найден.';
+  return rows[0].taken ? 'С этим героем уже идёт работа, дождитесь её конца или отмените.' : null;
+}
+
+/** A clip from a file that has been received, see clips/own.ts. */
+export const askOwnClip = (candidateId: number, file: string, edges: { startS: number; endS: number } | null): Promise<Problem> => enqueue(candidateId, { kind: 'clip', instruction: file, ...edges });
 
 export async function askTrim(clipId: number, startS: number, endS: number): Promise<Problem> {
   const problem = trimProblem(startS, endS);

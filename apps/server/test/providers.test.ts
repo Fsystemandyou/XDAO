@@ -25,6 +25,7 @@ describe('the command line of each job', () => {
 
   it('looks at pictures with every tool switched off, and only while Claude is allowed', () => {
     assert.match(visionProviderConfig()!.command, /--tools ""/);
+    assert.match(visionProviderConfig(true)!.command, /--model haiku .*--tools ""/);
     assert.doesNotMatch(visionProviderConfig()!.command, /allowedTools|skip-permissions/);
     process.env.LLM_ORDER = 'gemini';
     assert.equal(visionProviderConfig(), null);

@@ -208,7 +208,7 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
               Открыть нить
             </button>
           ) : (
-            <button type="button" className="btn" disabled={!card.canContinue || run?.kind === 'busy'} onClick={() => onRun(card.postId)}>
+            <button type="button" className="btn" title="Поиск героев и клипов: 10–15 минут. Расход подписки по ценам API примерно $0,5–2." disabled={!card.canContinue || run?.kind === 'busy'} onClick={() => onRun(card.postId)}>
               + Похожий сюжет
             </button>
           )}

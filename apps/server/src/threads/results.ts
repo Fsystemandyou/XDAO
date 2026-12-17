@@ -1,6 +1,7 @@
 import { CLIP_HEROES, xCheckState, type PostJob,
   type Remark,
   type ThreadCandidate, type ThreadDetail, type ThreadMode, type ThreadStatus, type ThreadSummary } from '@xdao/shared';
+import { youtubeRestUntil } from '../clips/gate';
 import { pool } from '../db';
 
 export type CandidateRow = {
@@ -43,6 +44,7 @@ export type CandidateRow = {
   x_best: string | null;
   pageviews_12m: string | null;
   month_posts: ThreadCandidate['monthPosts'];
+  elsewhere: ThreadCandidate['elsewhere'];
 };
 
 /** Heroes with everything the panel shows about them. `where` and `order` are code, never user input. */
@@ -51,10 +53,10 @@ export async function queryCandidates(where: string, order: string, params: unkn
     `select c.id, c.thread_id, a.plot, c.created_at, c.posted_at, c.written_at, c.hidden_at,
             c.name, c.story, c.year_public, c.counterpart, c.round, c.period, c.status, c.reject_reason, c.fame_score,
             h.descriptor, h.birth_year, h.image_url, h.has_wiki, c.clip_state, c.clip_note,
-            (c.clip_state = 'pending' and t.status in ('searching', 'clipping')
+            (c.clip_state = 'pending' and (c.clip_started_at > now() - interval '1 hour' or t.status in ('searching', 'clipping')
               and (select count(*) from candidates b
                     where b.thread_id = c.thread_id and b.status = 'accepted'
-                      and (coalesce(b.fame_score, -1), -b.id) > (coalesce(c.fame_score, -1), -c.id)) < ${CLIP_HEROES}) as clip_waiting,
+                      and (coalesce(b.fame_score, -1), -b.id) > (coalesce(c.fame_score, -1), -c.id)) < ${CLIP_HEROES})) is true as clip_waiting,
             c.x_checked_at, c.post_text,
             c.post_remarks, c.post_checked, (c.dossier is not null) as has_facts, (c.post_prev is not null) as can_undo, c.youtube_max, h.pageviews_12m,
             -- The last request, while it is open or when it failed.
@@ -71,13 +73,17 @@ export async function queryCandidates(where: string, order: string, params: unkn
                                 from x_posts p
                                where p.hero_id = c.hero_id and p.niche_id = t.niche_id and p.posted_at > now() - interval '30 days'
                                order by 3 desc nulls last limit 5) b), '[]'::jsonb) as month_posts,
+            coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'threadId', o.thread_id, 'text', o.post_text is not null, 'posted', o.posted_at is not null,
+                                                          'clip', exists (select 1 from clips ok where ok.candidate_id = o.id and ok.verdict = 'ok' and ok.file_state = 'ready')) order by o.id desc)
+                        from candidates o join threads ot on ot.id = o.thread_id
+                       where o.hero_id = c.hero_id and o.thread_id <> c.thread_id and o.status = 'accepted' and ot.niche_id = t.niche_id), '[]'::jsonb) as elsewhere,
             (select jsonb_build_object('youtubeId', k.youtube_id, 'title', k.title, 'channel', k.channel,
                                        'startS', k.start_s, 'endS', k.end_s, 'speaker', k.speaker, 'quote', k.quote,
                                        'showsAction', k.shows_action, 'seenNote', k.seen_note,
-                                       'file', jsonb_build_object('clipId', k.id, 'state', k.file_state, 'note', k.file_note, 'bytes', k.file_bytes,
+                                       'file', jsonb_build_object('clipId', k.id, 'state', k.file_state, 'note', k.file_note, 'retrying', (k.file_state = 'error' and k.file_attempts < 3 and k.created_at > now() - interval '2 days'), 'bytes', k.file_bytes,
                                                                   'durationS', k.duration_s, 'width', k.width, 'height', k.height, 'style', k.style,
                                                                   'cleanWidth', coalesce(k.clean_width, k.width), 'cleanHeight', coalesce(k.clean_height, k.height)))
-               from clips k where k.candidate_id = c.id and k.verdict = 'ok' order by k.id limit 1) as clip,
+               from clips k where k.candidate_id = c.id and k.verdict = 'ok' order by (k.file_state = 'ready') desc, k.id limit 1) as clip,
             (select count(*)::int from x_posts p
               where p.hero_id = c.hero_id and p.niche_id = t.niche_id) as niche_posts,
             coalesce((select jsonb_agg(jsonb_build_object('url', m.url, 'authorHandle', m.author_handle, 'text', left(m.text, 280),
@@ -144,6 +150,7 @@ export function toCandidate(c: CandidateRow): ThreadCandidate {
       wikiPerDay: c.pageviews_12m === null || Number(c.pageviews_12m) === 0 ? null : Math.round(Number(c.pageviews_12m) / 365),
     },
     monthPosts: c.month_posts,
+    elsewhere: c.elsewhere,
     postedAt: c.posted_at?.toISOString() ?? null,
   };
 }
@@ -166,9 +173,12 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
     antagonist: string | null;
     hero_role: string | null;
     must_have: string[] | null;
+    searched: string[];
+    spent: string | null;
   }>(
     `select t.id, t.status, t.mode, t.round, t.error, t.source_post_id, t.source_url,
-            t.started_at, t.deadline_at, t.finished_at,
+            t.started_at, t.deadline_at, t.finished_at, t.searched,
+            (select sum(l.cost_usd) from llm_calls l where l.thread_id = t.id) as spent,
             a.plot, a.shock_type, a.antagonist, a.hero_role, a.must_have
        from threads t
        left join plot_analyses a on a.thread_id = t.id
@@ -184,6 +194,7 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
     [threadId],
   );
 
+  const rest = youtubeRestUntil();
   return {
     id: t.id,
     status: t.status,
@@ -196,7 +207,11 @@ export async function loadThread(threadId: number): Promise<ThreadDetail | null>
     deadlineAt: t.deadline_at?.toISOString() ?? null,
     finishedAt: t.finished_at?.toISOString() ?? null,
     plot: t.plot ? { plot: t.plot, shockType: t.shock_type, antagonist: t.antagonist, heroRole: t.hero_role, mustHave: t.must_have ?? [] } : null,
-    candidates: candidates.map(toCandidate),
+    searched: t.searched,
+    spentUsd: t.spent === null ? null : Number(t.spent),
+    youtubeRestUntil: rest === null ? null : new Date(rest).toISOString(),
+    // While YouTube refuses, nothing is being looked for: the operator need not wait for a clip to write.
+    candidates: candidates.map(toCandidate).map((c) => (rest === null ? c : { ...c, clipWaiting: false })),
   };
 }
 

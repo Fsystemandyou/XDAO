@@ -129,8 +129,9 @@ textarea {
 
 .title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 20px;
+  gap: 8px 20px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 18px;
@@ -1903,4 +1904,106 @@ video.hero-video {
 
 .queue-note {
   margin: 0 0 14px;
+}
+
+/* ---------- small forms and folded parts ---------- */
+
+.title-row .rules {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.links summary,
+.folded > summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.links summary:hover,
+.folded > summary:hover {
+  color: var(--bone);
+}
+
+.links[open] summary {
+  margin-bottom: 8px;
+}
+
+.folded {
+  margin-top: 30px;
+}
+
+.posted-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 100%;
+}
+
+.posted-form input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 7px 10px;
+  font: 13px var(--sans);
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+.posted-form .story-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+a.fact {
+  text-decoration: none;
+}
+
+a.fact:hover {
+  color: var(--bone);
+  border-color: var(--bone);
+}
+
+/* On a phone a row of filters is one line that slides, otherwise the first card is two screens down. */
+@media (max-width: 620px) {
+  .filters,
+  .page > .views {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+  .filters > *,
+  .page > .views > .chip {
+    flex: none;
+  }
+  .page > .views:has(.find) {
+    flex-wrap: wrap;
+  }
+}
+
+.posted-form input.short {
+  flex: 0 1 84px;
+}
+
+.note-row {
+  margin: 0 0 14px;
+}
+
+/* A file picker that looks like the other buttons. */
+.file-btn {
+  cursor: pointer;
+}
+
+.file-btn input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.file-btn:focus-within {
+  outline: 2px solid currentColor;
 }

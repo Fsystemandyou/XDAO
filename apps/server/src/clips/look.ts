@@ -31,6 +31,8 @@ import {
 } from '@xdao/shared';
 import { config } from '../config';
 import { generateVisionJson } from '../llm';
+import { youtube } from './gate';
+import { fromPage } from './youtube';
 import { run } from './cutter';
 
 const DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
@@ -72,20 +74,21 @@ export async function lookForAction(target: LookTarget): Promise<LookResult> {
   const dir = await mkdtemp(join(tmpdir(), 'xdao-look-'));
   try {
     const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
-    const download = await run(
+    const args = await fromPage(target.youtubeId, smallCopyArgs({ url: watchUrl(target.youtubeId), outTemplate: join(dir, 'small.%(ext)s'), stretch: target.stretch, ffmpegLocation }));
+    const download = await youtube.through(() => run(
       config.ytdlpCommand,
       [
         ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []),
-        ...smallCopyArgs({ url: watchUrl(target.youtubeId), outTemplate: join(dir, 'small.%(ext)s'), stretch: target.stretch, ffmpegLocation }),
+        ...args,
       ],
       DOWNLOAD_TIMEOUT_MS,
       'YTDLP_COMMAND',
-    );
+    ));
     const file = (await readdir(dir)).find((f) => f.startsWith('small.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
     if (!file) {
       // yt-dlp ends without an error when the length did not pass the filter.
       if (download.code === 0 && !target.stretch) return { state: 'too-long' };
-      throw new Error(`yt-dlp не скачал ролик для просмотра: ${download.stderr.trim().split('\n').pop()?.slice(0, 300) || `код ${download.code}`}`);
+      throw new Error(`yt-dlp не скачал ролик для просмотра: ${(download.stderr.trim() || download.stdout.trim()).split('\n').pop()?.slice(0, 300) || `код ${download.code}`}`);
     }
     const input = join(dir, file);
     const probed = await run(config.ffprobeCommand, probeArgs(input), 60_000, 'FFPROBE_COMMAND');
@@ -95,7 +98,7 @@ export async function lookForAction(target: LookTarget): Promise<LookResult> {
     const offsetS = target.stretch ? Math.max(0, Math.floor(target.stretch.startS)) : 0;
     const about = { heroName: target.heroName, action: target.action, videoTitle: target.title, channel: target.channel };
     const rough = roughPlan(durationS);
-    const roughAnswer = await generateVisionJson(buildRoughLookPrompt({ ...about, plan: rough }), await sheets(input, rough, offsetS, dir, 'a'), roughLookSchema());
+    const roughAnswer = await generateVisionJson(buildRoughLookPrompt({ ...about, plan: rough }), await sheets(input, rough, offsetS, dir, 'a'), roughLookSchema(), true);
 
     let what: string | null = null;
     let part: SeenAction | null = null;

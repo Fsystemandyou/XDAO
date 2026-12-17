@@ -6,10 +6,11 @@
  *   when Gemini's quota runs out. No API keys.
  * LLM_MODE=api: Gemini REST API with GEMINI_API_KEY.
  */
+import { currentThread } from './account';
 import { PURPOSE_NAMES } from './purposes';
 import { pool } from '../db';
 import { ProviderChain, type ChainEvent } from './chain';
-import { QuotaError, runCli } from './cli';
+import { QuotaError, runCli, type Usage } from './cli';
 import { cliProviders, env, llmMode, visionProviderConfig } from './providers';
 import { geminiConfigured, generateJson as geminiApiJson } from './gemini';
 
@@ -18,6 +19,7 @@ export { llmMode } from './providers';
 
 /** Names of the calls as they appear in the dispatcher window. */
 function logEvent(purpose: string) {
+  const threadId = currentThread();
   return (event: ChainEvent) => {
     // One line per call in the window of whoever made it, so a slow or failing tool is visible at once.
     const outcome = event.status === 'ok' ? 'ответил' : event.status === 'quota' ? 'лимит исчерпан' : 'не ответил';
@@ -26,12 +28,16 @@ function logEvent(purpose: string) {
       `${new Date().toISOString()} [ии] ${PURPOSE_NAMES[purpose] ?? purpose} · ${event.provider} · ${outcome} за ${Math.round(event.ms / 1000)} с${why}`,
     );
     void pool
-      .query(`insert into llm_calls (provider, model, purpose, status, error) values ($1, $2, $3, $4, $5)`, [
+      .query(`insert into llm_calls (provider, model, purpose, status, error, input_tokens, output_tokens, cost_usd, thread_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [
         event.provider,
-        'subscription',
+        event.usage?.model ?? 'subscription',
         purpose,
         event.status,
         event.error?.slice(0, 500) ?? null,
+        event.usage?.inputTokens ?? null,
+        event.usage?.outputTokens ?? null,
+        event.usage?.costUsd ?? null,
+        threadId,
       ])
       .catch(() => undefined); // Bookkeeping must never break the call itself.
   };
@@ -138,25 +144,29 @@ export async function recallQuotas(): Promise<void> {
 }
 
 const vision = visionProviderConfig();
+/** For the first look through a whole video, which only says where to look closer. */
+const glance = visionProviderConfig(true);
 
 /** Whether anybody can look at pictures here. */
 export const visionConfigured = () => vision !== null;
 
-/** Like generateJson, but about pictures (JPEG), which travel inside the message. */
-export async function generateVisionJson(prompt: string, images: Buffer[], schema: Record<string, unknown>): Promise<{ text: string; provider: string }> {
-  if (!vision) throw new Error('Смотреть кадры некому: в LLM_ORDER нет claude.');
+/** Like generateJson, but about pictures (JPEG), which travel inside the message. `isGlance` asks the small model. */
+export async function generateVisionJson(prompt: string, images: Buffer[], schema: Record<string, unknown>, isGlance = false): Promise<{ text: string; provider: string }> {
+  const who = isGlance ? glance : vision;
+  if (!who) throw new Error('Смотреть кадры некому: в LLM_ORDER нет claude.');
   const full = `${prompt}
 
 Answer with one JSON value and nothing else: no explanations, no code fence. It must match this JSON Schema:
 ${JSON.stringify(schema)}`;
   const started = Date.now();
+  let usage: Usage | undefined;
   try {
-    const text = await runCli(vision, full, images);
-    logEvent('clip_look')({ provider: vision.name, status: 'ok', ms: Date.now() - started });
-    return { text, provider: vision.name };
+    const text = await runCli(who, full, images, (u) => (usage = u));
+    logEvent(isGlance ? 'clip_glance' : 'clip_look')({ provider: who.name, status: 'ok', ms: Date.now() - started, usage });
+    return { text, provider: who.name };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    logEvent('clip_look')({ provider: vision.name, status: err instanceof QuotaError ? 'quota' : 'error', error, ms: Date.now() - started });
+    logEvent(isGlance ? 'clip_glance' : 'clip_look')({ provider: who.name, status: err instanceof QuotaError ? 'quota' : 'error', error, ms: Date.now() - started, usage });
     throw err;
   }
 }

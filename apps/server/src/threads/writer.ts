@@ -17,6 +17,7 @@ import {
   enoughPages,
   factsSchema,
   heldAgainstPages,
+  isOwnFile,
   joinRemarks,
   languageFits,
   material,
@@ -34,12 +35,15 @@ import {
   type Remark,
 } from '@xdao/shared';
 import { recutClip } from '../clips/cutter';
-import { findAnotherClip } from '../clips/finder';
+import { clipFromFile, clipFromLink, findAnotherClip } from '../clips/finder';
+import { sweepOwn } from '../clips/own';
 import { styleClip } from '../clips/stylist';
+import { refusedHere, youtube, YouTubeRests } from '../clips/gate';
 import { subtitles } from '../clips/youtube';
 import { config } from '../config';
 import { pool } from '../db';
 import { generateJson, generateSearchJson, QuotaError } from '../llm';
+import { forThread } from '../llm/account';
 import { collectPages } from '../web/pages';
 
 const AT_ONCE = 2;
@@ -105,10 +109,14 @@ async function loadSubject(candidateId: number): Promise<Subject> {
   return rows[0];
 }
 
-async function clipWords(s: Subject): Promise<ClipWords | null> {
+async function clipWords(s: Subject, must = false): Promise<ClipWords | null> {
   if (!s.youtube_id || s.start_s === null || s.end_s === null) return null;
   // Without subtitles the post is still written: the clip is then known by what is seen in it.
-  const segments = await subtitles(s.youtube_id).catch(() => []);
+  // A check is another matter: without the words it would call true quotes invented.
+  const segments = isOwnFile(s.youtube_id) ? [] : await subtitles(s.youtube_id).catch((err: unknown) => {
+    if (must && (err instanceof YouTubeRests || refusedHere(String(err)))) throw new YouTubeRests();
+    return [];
+  });
   const words = subtitlesBetween(segments, s.start_s, s.end_s, 4000).replace(/^\[\d+\] /gm, '').replace(/\n/g, ' ');
   return { title: s.clip_title, channel: s.clip_channel, seen: s.shows_action ? s.seen_note : null, words };
 }
@@ -191,7 +199,7 @@ async function checkOnly(job: JobRow): Promise<void> {
   await step(job.id, 0);
   const dossier = await facts(job, s);
   await step(job.id, 1);
-  const source = material(dossier, await clipWords(s), s.descriptor);
+  const source = material(dossier, await clipWords(s, true), s.descriptor);
   await step(job.id, 2);
   const remarks = await check(s.post_text, source);
   // Only if the text is still the one that was read and nobody cancelled.
@@ -279,23 +287,41 @@ async function style(job: JobRow): Promise<void> {
 async function clip(job: JobRow): Promise<void> {
   const s = await loadSubject(job.candidate_id);
   await step(job.id, 0);
-  const problem = await findAnotherClip({ candidateId: job.candidate_id, heroName: s.name, story: s.story, counterpart: s.counterpart });
+  const target = { candidateId: job.candidate_id, heroName: s.name, story: s.story, counterpart: s.counterpart };
+  const edges = job.start_s !== null && job.end_s !== null ? { startS: job.start_s, endS: job.end_s } : null;
+  // For this kind of work the instruction is the video the operator named, or his own file.
+  const problem = !job.instruction
+    ? await findAnotherClip(target)
+    : isOwnFile(job.instruction)
+      ? await clipFromFile(target, job.instruction, edges).finally(() => sweepOwn().catch(() => undefined))
+      : await clipFromLink(target, job.instruction, edges);
   if (problem) throw new Error(problem);
   await clipChanged(job.candidate_id);
 }
 
 const WORK: Record<PostJobKind, (job: JobRow) => Promise<void>> = { write, edit, trim, check: checkOnly, clip, style };
 
+/** Checks that wait for YouTube to give the words of the clip, and since when. They go back to the queue with the reason. */
+const waiting = new Map<number, number>();
+const WAIT_MS = 5 * 60_000;
+
 async function runJob(job: JobRow): Promise<void> {
   const started = Date.now();
   try {
-    await WORK[job.kind](job);
+    const { rows } = await pool.query<{ thread_id: number }>('select thread_id from candidates where id = $1', [job.candidate_id]);
+    await forThread(rows[0]!.thread_id, () => WORK[job.kind](job));
     await pool.query(`update post_jobs set state = 'done', finished_at = now() where id = $1 and state = 'running'`, [job.id]);
     console.log(`${new Date().toISOString()} [посты] ${job.kind}, герой ${job.candidate_id}: готово за ${Math.round((Date.now() - started) / 1000)} с`);
   } catch (err) {
     if (err instanceof Cancelled) {
       // Usually the operator has closed it already; a job must in no case stay "running" for ever.
       await pool.query(`update post_jobs set state = 'cancelled', finished_at = now() where id = $1 and state = 'running'`, [job.id]);
+      return;
+    }
+    // Only a check waits: the operator can take it back, and everything else says at once what is wrong.
+    if (err instanceof YouTubeRests && job.kind === 'check') {
+      waiting.set(Number(job.id), Date.now());
+      await pool.query(`update post_jobs set state = 'queued', step = 0, started_at = null, error = $2 where id = $1 and state = 'running'`, [job.id, 'Ждёт слов клипа: YouTube сейчас не отдаёт ролики этому серверу. Сверка начнётся сама, когда он ответит.']);
       return;
     }
     const message = err instanceof QuotaError ? 'Лимит ИИ исчерпан, попробуйте позже.' : err instanceof Error ? err.message.slice(0, 400) : 'Неизвестная ошибка.';
@@ -316,10 +342,10 @@ export async function runPostJobs(stopping: () => boolean): Promise<void> {
       await pool.query(`update post_jobs set state = 'queued', step = 0, started_at = null where state = 'running' and not (id = any($1::bigint[]))`, [[...running.keys()]]);
       while (running.size < AT_ONCE) {
         const { rows } = await pool.query<JobRow>(
-          `update post_jobs set state = 'running', started_at = now()
-            where id = (select id from post_jobs where state = 'queued' and (kind <> 'clip' or $1) order by id limit 1 for update skip locked)
+          `update post_jobs set state = 'running', started_at = now(), error = null
+            where id = (select id from post_jobs where state = 'queued' and (kind <> 'clip' or $1) and not (id = any($2::bigint[])) order by id limit 1 for update skip locked)
             returning id, candidate_id, kind, style, long, instruction, clip_id, start_s, end_s, clip_style`,
-          [clips.size < AT_ONCE - 1],
+          [clips.size < AT_ONCE - 1, [...waiting].filter(([, since]) => youtube.resting() || Date.now() - since < WAIT_MS).map(([id]) => id)],
         );
         const job = rows[0];
         if (!job) break;

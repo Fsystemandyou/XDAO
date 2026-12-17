@@ -14,6 +14,7 @@ export const PURPOSE_NAMES: Record<string, string> = {
   video_web: 'поиск роликов в интернете',
   clip_moment: 'момент в клипе',
   clip_look: 'просмотр кадров',
+  clip_glance: 'первый просмотр кадров',
   x_same_story: 'та же история в X',
   post_text: 'текст поста',
   post_facts: 'факты для поста',
