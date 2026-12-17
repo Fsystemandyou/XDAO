@@ -118,9 +118,6 @@ a:hover {
   margin-bottom: -1px;
 }
 
-.section.is-current {
-  border-bottom-color: var(--bone);
-}
 
 .demo-flag {
   margin-left: auto;
@@ -178,6 +175,8 @@ h1 {
 }
 
 .chip {
+  position: relative;
+  overflow: clip;
   font-size: 13.5px;
   line-height: 1;
   padding: 9px 12px;
@@ -266,6 +265,8 @@ h1 {
   font-size: 14px;
   font-weight: 500;
   padding: 8px 12px;
+  position: relative;
+  overflow: clip;
   background: transparent;
   border: 1px solid var(--line-strong);
   cursor: pointer;
@@ -287,9 +288,6 @@ h1 {
   clip-path: var(--cut);
 }
 
-.btn-solid:hover:not(:disabled) {
-  background: #d9d9d9;
-}
 
 /* A cut shape would cut the outline too, so it goes inside. */
 .btn-solid:focus-visible,
@@ -364,6 +362,8 @@ h1 {
 
 .card {
   --edge: var(--line);
+  --c: 18px;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -371,14 +371,10 @@ h1 {
   padding: 16px;
   border: 1px solid var(--edge);
   /* The upper right corner is cut like a blade of the logo; the gradient draws the edge of the cut. */
-  background: linear-gradient(225deg, transparent 12.6px, var(--edge) 12.7px 13.8px, var(--panel) 13.9px) border-box;
-  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
-  transition: border-color 0.15s;
+  background: linear-gradient(225deg, transparent calc(var(--c) * 0.7), var(--edge) calc(var(--c) * 0.707) calc(var(--c) * 0.707 + 1.1px), var(--panel) calc(var(--c) * 0.707 + 1.2px)) border-box;
+  clip-path: polygon(0 0, calc(100% - var(--c)) 0, 100% var(--c), 100% 100%, 0 100%);
 }
 
-.card:hover {
-  --edge: #6a6a6a;
-}
 
 .card-head {
   display: flex;
@@ -638,9 +634,6 @@ button.section.is-current {
   color: var(--bone);
 }
 
-button.section.is-current {
-  border-bottom-color: var(--bone);
-}
 
 .block {
   margin-bottom: 36px;
@@ -1006,12 +999,6 @@ button.section.is-current {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .loading-mark {
-    animation: none;
-  }
-}
-
 .logout {
   margin-left: auto;
 }
@@ -1324,9 +1311,6 @@ a.quiet-btn {
   cursor: pointer;
 }
 
-.shot:hover {
-  border-color: var(--bone);
-}
 
 .shot img {
   display: block;
@@ -1606,6 +1590,12 @@ video.hero-video {
   cursor: pointer;
 }
 
+/* In a line of text it stands on the same baseline. */
+.title-row > .link-btn,
+.todo-head > .link-btn {
+  align-self: baseline;
+}
+
 .link-btn:hover {
   text-decoration-color: currentColor;
 }
@@ -1716,12 +1706,6 @@ video.hero-video {
 @keyframes working {
   50% {
     opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .progress-bar .is-now {
-    animation: none;
   }
 }
 
@@ -2024,45 +2008,54 @@ video.hero-video {
 /* ---------- what to do ---------- */
 
 .todo {
-  margin: 0 0 18px;
-  padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  margin: 0 0 22px;
 }
 
 .todo .foot-label {
-  margin: 0 0 8px;
+  margin: 0;
 }
 
 .todo .story-note {
   margin: 0;
 }
 
-.todo-items {
+.todo-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.todo-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 8px;
 }
 
 .todo-item {
-  padding: 7px 10px;
-  font: 13px var(--sans);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 96px;
+  padding: 14px 14px 12px;
+  overflow: clip;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
   color: var(--muted);
-  background: transparent;
-  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  border: 1px solid var(--line);
   cursor: pointer;
 }
 
-.todo-item:hover {
-  color: var(--bone);
-  border-color: var(--bone);
-}
 
 .todo-item b {
-  margin-right: 4px;
-  font-family: var(--sans);
-  font-weight: 600;
+  font-family: var(--display);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1;
   color: var(--bone);
 }
 
@@ -2220,4 +2213,308 @@ a.fact:hover {
 
 .file-btn:focus-within {
   outline: 2px solid currentColor;
+}
+
+/* ---------- motion ---------- */
+
+@property --c {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 18px;
+}
+
+:root {
+  --swift: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.shell {
+  isolation: isolate;
+}
+
+/* The mark behind every page, larger than the screen. */
+.shell-back {
+  position: fixed;
+  z-index: -1;
+  right: -24vmin;
+  bottom: -30vmin;
+  width: 120vmin;
+  height: 120vmin;
+  color: #090909;
+  transition: transform 0.9s cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.motion-switch {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.motion-switch ~ .logout,
+.motion-switch ~ .demo-flag {
+  margin-left: 0;
+}
+
+.brand-mark {
+  transition: transform 0.6s cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.brand:hover .brand-mark {
+  transform: rotate(90deg);
+}
+
+.section {
+  position: relative;
+  transition: color 0.2s;
+}
+
+.section::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  background: var(--bone);
+  transform: scaleX(0);
+  transition: transform 0.35s var(--swift);
+}
+
+.section.is-current::after {
+  transform: scaleX(1);
+}
+
+/* Cards come in one after another, once: a refresh of the list does not move them. */
+.grid > .card,
+.todo-item,
+.row.is-link {
+  animation: rise 0.5s var(--swift) backwards;
+}
+
+.grid > :nth-child(2),
+.todo-item:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.grid > :nth-child(3),
+.todo-item:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.grid > :nth-child(4),
+.todo-item:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.grid > :nth-child(5),
+.todo-item:nth-child(5) {
+  animation-delay: 160ms;
+}
+
+.grid > :nth-child(6),
+.todo-item:nth-child(6) {
+  animation-delay: 200ms;
+}
+
+.grid > :nth-child(n + 7) {
+  animation-delay: 240ms;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+.card {
+  cursor: pointer;
+  transition:
+    transform 0.35s var(--swift),
+    border-color 0.25s,
+    --c 0.35s var(--swift);
+}
+
+/* Light that follows the pointer. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.1), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.btn,
+.chip,
+.todo-item {
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background-position 0.4s var(--swift),
+    clip-path 0.3s var(--swift),
+    transform 0.2s var(--swift);
+}
+
+/* A white blade passes over the button and stays while the pointer is on it. */
+.btn:not(.btn-solid),
+.todo-item:not(.is-hot) {
+  background-image: linear-gradient(115deg, var(--bone) 49.8%, transparent 50%);
+  background-size: 260% 100%;
+  background-position: 100% 0;
+  background-repeat: no-repeat;
+}
+
+/* On what is white already it is a glint. */
+.btn-solid,
+.todo-item.is-hot {
+  background-image: linear-gradient(115deg, transparent 42%, rgba(0, 0, 0, 0.2) 50%, transparent 58%);
+  background-size: 300% 100%;
+  background-position: 100% 0;
+}
+
+/* The press: a diamond runs out from under the pointer (motion.ts moves it). */
+.btn::after,
+.chip::after,
+.todo-item::after,
+.card::after,
+.row.is-link::after {
+  content: '';
+  position: absolute;
+  left: var(--px, 50%);
+  top: var(--py, 50%);
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  background: currentColor;
+  clip-path: var(--diamond);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.btn:active:not(:disabled),
+.chip:active:not(:disabled),
+.todo-item:active {
+  transform: scale(0.95);
+}
+
+.shot img,
+img.hero-video {
+  transition:
+    transform 0.7s var(--swift),
+    filter 0.5s;
+}
+
+.hero-card .shot-box {
+  overflow: hidden;
+}
+
+.shot-play {
+  transition: transform 0.35s var(--swift);
+}
+
+.row.is-link {
+  position: relative;
+  overflow: clip;
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    padding 0.3s var(--swift);
+}
+
+.row.is-link::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--bone);
+  transform: scaleY(0);
+  transition: transform 0.3s var(--swift);
+}
+
+/* Only where there is a real pointer: on a phone "hover" sticks after a touch. */
+@media (hover: hover) {
+  .card:hover {
+    --edge: #8a8a8a;
+    --c: 32px;
+    transform: translateY(-5px);
+  }
+  .card:hover::before {
+    opacity: 1;
+  }
+  .card:hover .shot-play {
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+  /* Pictures are black and white like the rest, and take on colour under the pointer. */
+  .card .shot img,
+  .card img.hero-video {
+    filter: grayscale(1);
+  }
+  .card:hover .shot img,
+  .card:focus-within .shot img,
+  .card:hover img.hero-video {
+    filter: none;
+    transform: scale(1.06);
+  }
+  .btn:not(.btn-solid):hover:not(:disabled),
+  .todo-item:not(.is-hot):hover {
+    color: #000;
+    border-color: var(--bone);
+    background-position: 0 0;
+  }
+  .todo-item:hover b {
+    color: #000;
+  }
+  .btn-solid:hover:not(:disabled),
+  .todo-item.is-hot:hover {
+    background-position: 0 0;
+    clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 15px 100%, 0 calc(100% - 15px));
+  }
+  .chip:hover:not(:disabled):not(.is-on) {
+    transform: translateY(-2px);
+  }
+  .section:hover:not(.is-current)::after {
+    transform: scaleX(0.35);
+  }
+  .row.is-link:hover {
+    padding-left: 16px;
+    background-color: var(--panel);
+  }
+  .row.is-link:hover::before {
+    transform: scaleY(1);
+  }
+}
+
+/* The card gives way when pressed on its own ground or on its picture. */
+.card:active:not(:has(.btn:active, .quiet-btn:active, .link-btn:active, video:active, input:active)) {
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: 0.12s;
+}
+
+.window[open] {
+  animation: window-in 0.4s var(--swift);
+}
+
+.window[open]::backdrop {
+  animation: fade-in 0.3s;
+}
+
+@keyframes window-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.97);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after,
+html[data-motion='off'] .window::backdrop {
+  animation: none !important;
+  transition: none !important;
 }

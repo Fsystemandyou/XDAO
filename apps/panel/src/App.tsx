@@ -68,6 +68,11 @@ export function App() {
   const [firstLook] = useState(() => Date.now() - FIRST_LOOK_MS);
   const seenUntil = Number(seenKept) || firstLook;
   const [only, setOnly] = useState<'all' | 'fresh' | 'no-thread'>('all');
+  // The system may ask for less motion (servers do by default), so the choice is the operator's, not the system's.
+  const [motion, setMotion] = useKept('motion', 'on');
+  useEffect(() => {
+    document.documentElement.dataset.motion = motion;
+  }, [motion]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlySoon, setOnlySoon] = useState(false);
   const [links, setLinks] = useState('');
@@ -214,6 +219,10 @@ export function App() {
 
   return (
     <div className="shell">
+      {/* Turns by a quarter with every section. */}
+      <div className="shell-back" style={{ transform: `rotate(${SECTIONS.findIndex((s) => s.id === section) * 90}deg)` }} aria-hidden="true">
+        <Mark />
+      </div>
       <header className="topbar">
         <div className="brand">
           <Mark className="brand-mark" />
@@ -233,6 +242,9 @@ export function App() {
             </button>
           ))}
         </nav>
+        <button type="button" className="quiet-btn motion-switch" aria-pressed={motion !== 'off'} onClick={() => setMotion(motion === 'off' ? 'on' : 'off')}>
+          Анимации {motion === 'off' ? 'выкл' : 'вкл'}
+        </button>
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
         {passwordOn && (
           <button

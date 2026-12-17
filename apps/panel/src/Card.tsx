@@ -1,5 +1,6 @@
 import { ageLabel, agoLabel, compactNumber, hoursAgo, initials, isStale, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
 import { useState } from 'react';
+import { opensCard } from './motion';
 
 /** A hit, or a post from the "новые" tab, which may have no view count and says when it came in. */
 export type AnyCard = FeedCard | FreshCard;
@@ -125,7 +126,7 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
   const stale = isStale(card.measuredAt, new Date());
 
   return (
-    <article className="card feed-card">
+    <article className="card feed-card" onClick={opensCard(() => onOpen(card.postId))}>
       <div className="shot-box">
         <Shot card={card} onClick={() => onOpen(card.postId)} label={`Открыть пост: ${card.hero?.name ?? '@' + card.author}`} />
         <p className="shot-views">

@@ -6,6 +6,7 @@ import { searchOnX } from './links';
 import { go } from './route';
 import { isOpen, StylePicker, useAsk, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
+import { opensCard } from './motion';
 
 /** The lists of the section in the order of work; each has its own address, #/posts/<id>. */
 const VIEWS = [
@@ -144,7 +145,7 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
   const file = hero.clip?.file;
 
   return (
-    <article className="card post-card">
+    <article className="card post-card" onClick={opensCard(onOpen)}>
       <div className="post-top">
         <p className="row-meta">
           {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)} · нить {post.threadId}

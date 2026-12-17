@@ -7,6 +7,7 @@ import { composeOnX, searchOnX } from './links';
 import { go } from './route';
 import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
+import { opensCard } from './motion';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -50,7 +51,7 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
   const month = c.monthPosts;
   const ready = !isDemo && c.clip?.file.state === 'ready';
   return (
-    <article className="card hero-card">
+    <article className="card hero-card" onClick={opensCard(onRead)}>
       <div className="shot-box">
         {ready ? (
           <video className="hero-video" src={clipUrl(c)} controls preload="metadata" />
@@ -675,7 +676,7 @@ export function Threads({ open, hero }: { open: number | null; hero: number | nu
   return (
     <div className="rows">
       {threads.map((t) => (
-        <div key={t.id} className="row">
+        <div key={t.id} className="row is-link" onClick={opensCard(() => go(['threads', t.id]))}>
           <div className="row-main">
             <span className={`state state-thread-${t.status}`}>{STATUS[t.status]}</span>
             <span className="row-name">{t.plot ?? 'сюжет ещё не разобран'}</span>

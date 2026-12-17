@@ -27,21 +27,24 @@ export function Todo({ feed, fresh, withoutThread, onFresh, onSeen, onWithoutThr
 
   return (
     <section className="todo" aria-label="Что сделать">
-      <h2 className="foot-label">Что сделать</h2>
+      <div className="todo-head">
+        <h2 className="foot-label">Что сделать</h2>
+        {fresh > 0 && (
+          <button type="button" className="link-btn" onClick={onSeen}>
+            Новые залёты просмотрел
+          </button>
+        )}
+      </div>
       {items.length === 0 ? (
         <p className="story-note">Всё разобрано.</p>
       ) : (
         <div className="todo-items">
           {items.map((i) => (
             <button key={i.label} type="button" className={i.hot ? 'todo-item is-hot' : 'todo-item'} onClick={i.go}>
-              <b>{i.n}</b> {i.label}
+              <b>{i.n}</b>
+              <span>{i.label}</span>
             </button>
           ))}
-          {fresh > 0 && (
-            <button type="button" className="link-btn" onClick={onSeen}>
-              Новые залёты просмотрел
-            </button>
-          )}
         </div>
       )}
     </section>
