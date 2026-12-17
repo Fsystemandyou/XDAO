@@ -9,7 +9,7 @@ import { isBusy, retryDelayMs } from './pace';
 const WIKIDATA = 'https://www.wikidata.org/w/api.php';
 const PAGEVIEWS = 'https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user';
 // Wikimedia asks every client to identify itself.
-const USER_AGENT = process.env.WIKIMEDIA_USER_AGENT || 'XDAO-panel/0.1 (hero lookup; contact: set WIKIMEDIA_USER_AGENT in .env)';
+const USER_AGENT = process.env.WIKIMEDIA_USER_AGENT || 'hero-lookup/0.1 (editorial tool; contact: set WIKIMEDIA_USER_AGENT in .env)';
 const TIMEOUT_MS = 20_000;
 const PER_TICK = 10;
 const MAX_ATTEMPTS = 3;
@@ -21,7 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Asks one thing after another: the pause after a refusal holds for everybody, not only for the one refused. */
 let line: Promise<unknown> = Promise.resolve();
-function getJson(url: string): Promise<{ status: number; json: unknown }> {
+export function getJson(url: string): Promise<{ status: number; json: unknown }> {
   const answer = line.then(() => ask(url));
   line = answer.catch(() => undefined);
   return answer;

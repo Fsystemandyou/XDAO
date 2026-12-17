@@ -108,8 +108,10 @@ export interface FreshResponse {
 
 /** What waits for the operator beyond the feed itself. */
 export interface TodoCounts {
-  /** Written, with a clip file, not posted and not put away. */
+  /** Written, with a clip file, the facts checked without a remark, not posted and not put away. */
   ready: number;
+  /** The same, but the facts are not checked or the check left remarks. */
+  toCheck: number;
   /** Written, but without a clip. */
   noClip: number;
   /** Heroes with a clip and no text yet. */
@@ -279,7 +281,23 @@ export interface PostDraft {
   threadId: number;
   plot: string | null;
   createdAt: string;
+  /** The post its thread was started from, as it does now. */
+  topic: PostTopic | null;
   hero: ThreadCandidate;
+}
+
+export interface PostTopic {
+  url: string;
+  author: string;
+  views: number;
+  tempoPerHour: number | null;
+  measuredAt: string;
+}
+
+export interface PostsResponse {
+  posts: PostDraft[];
+  /** The niche's threshold, the measure of whether a topic still grows. */
+  minViews: number;
 }
 
 export interface ThreadDetail {

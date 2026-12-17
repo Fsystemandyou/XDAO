@@ -62,10 +62,17 @@ export const config = {
   mediaDir: resolve(repoRoot, process.env.MEDIA_DIR ?? 'media'),
   /** Daily copies of the database, see backup.ts. */
   backupDir: resolve(repoRoot, process.env.BACKUP_DIR?.trim() || 'backups'),
+  /** A private git repository the copies are also sent to, see offsite.ts. Empty = they stay on this machine only. */
+  backupGitUrl: process.env.BACKUP_GIT_URL?.trim() || '',
   /** Folder an outside collector drops JSON files of posts into; the dispatcher reads them. */
   inboxDir: resolve(repoRoot, process.env.INBOX_DIR?.trim() || 'inbox'),
   /** Public service that gives a post by its link, see collect/bylink.ts. "off" = do not ask. */
   postReadUrl: process.env.POST_READ_URL?.trim() === 'off' ? '' : (process.env.POST_READ_URL?.trim() || 'https://api.fxtwitter.com').replace(/\/+$/, ''),
+  /** Python with the ddgs library, see web/search.ts. Empty = facts are searched for by the model itself. */
+  webSearchPython: process.env.WEB_SEARCH_PYTHON?.trim() || '',
+  webSearchBackend: process.env.WEB_SEARCH_BACKEND?.trim() || 'duckduckgo,brave,startpage,mojeek,yahoo',
+  /** Heroes of a thread: "own" = names from the model, pages read by the panel (threads/leads.ts); "ai" = search agents on the web. */
+  ownHeroSearch: (process.env.HERO_SEARCH?.trim() || 'own') !== 'ai',
   pgDumpCommand: process.env.PG_DUMP_COMMAND?.trim() || '',
   ytdlpCommand: process.env.YTDLP_COMMAND?.trim() || 'yt-dlp',
   /** Full path to deno.exe when it is not on PATH: yt-dlp needs a JavaScript runtime for YouTube. */

@@ -36,6 +36,23 @@ export interface SearchRequest {
   max: number;
 }
 
+/** What is written down about a found person, whoever searched. */
+const itemRules = (sources: string) => `For every item return:
+- "name": the person's full, commonly used name in English.
+- "story": what happened, in Russian, 3 to 5 sentences: who the person is and what they are known for, what exactly happened with the key fact (sum, year, who did what), how it ended. Keep every other name (people, shows, publications) in its original spelling, in Latin letters: "Josh Pieters", not a Russian transcription.
+- "year_public": the year the story became public, as a number, or null if unknown.
+- "counterpart": the other side of the story (person or company) in its original spelling, or null.
+- "involves_minor": ${MINOR_RULE}.
+- "sources": ${sources}.`;
+
+/** The same demands when the pages are already there. */
+export const candidateRules = (years: string, sources: string) => `Rules:
+- The story became public ${years}.
+- Only true stories reported by reliable media or told by the person on record. An accusation stays an accusation: say who makes it.
+- Nobody who was under 18 at the time of the story.
+
+${itemRules(sources)}`;
+
 export function buildSearchPrompt(req: SearchRequest): string {
   const checks = req.plot.mustHave.map((c) => `- ${c}`).join('\n') || '- (none)';
   const exclude = req.exclude.length > 0 ? req.exclude.join('; ') : '(nobody)';
@@ -66,13 +83,7 @@ ${req.mode === 'similar_plot' ? `- The person must be widely known: somebody wit
 - For every item give at least two different source links that confirm it. Use only links you actually found; an item without real links must be left out.
 - Returning fewer items, or none, is fine.
 
-For every item return:
-- "name": the person's full, commonly used name in English.
-- "story": what happened, in Russian, 3 to 5 sentences: who the person is and what they are known for, what exactly happened with the key fact (sum, year, who did what), how it ended. Keep every other name (people, shows, publications) in its original spelling, in Latin letters: "Josh Pieters", not a Russian transcription.
-- "year_public": the year the story became public, as a number, or null if unknown.
-- "counterpart": the other side of the story (person or company) in its original spelling, or null.
-- "involves_minor": ${MINOR_RULE}.
-- "sources": a list of {"url", "title"}.`;
+${itemRules('a list of {"url", "title"}')}`;
 }
 
 export function searchJsonSchema(): Record<string, unknown> {

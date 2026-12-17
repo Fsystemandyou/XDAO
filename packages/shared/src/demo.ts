@@ -191,7 +191,7 @@ export function demoFeed(now: Date = new Date()): FeedResponse {
     niche: DEMO_NICHE,
     total: cards.length,
     stalled: null,
-    todo: { ready: 1, noClip: 1, toWrite: 0 },
+    todo: { ready: 1, toCheck: 0, noClip: 1, toWrite: 0 },
     readyThreads: DEMO_POSTS.filter((p) => p.bestContinuation).length,
     categories: countCategories(cards, DEMO_CATEGORIES),
     cards: sortByViews(cards),

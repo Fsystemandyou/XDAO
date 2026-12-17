@@ -1895,3 +1895,12 @@ video.hero-video {
 .block {
   overflow-x: auto;
 }
+
+.queue-title {
+  margin: 34px 0 6px;
+  font-size: 22px;
+}
+
+.queue-note {
+  margin: 0 0 14px;
+}

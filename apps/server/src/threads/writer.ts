@@ -10,10 +10,13 @@ import {
   buildCheckPrompt,
   buildEditPrompt,
   buildFactsPrompt,
+  buildPagesPrompt,
   buildWritePrompt,
   checkSchema,
   codeRemarks,
+  enoughPages,
   factsSchema,
+  heldAgainstPages,
   joinRemarks,
   languageFits,
   material,
@@ -37,6 +40,7 @@ import { subtitles } from '../clips/youtube';
 import { config } from '../config';
 import { pool } from '../db';
 import { generateJson, generateSearchJson, QuotaError } from '../llm';
+import { collectPages } from '../web/pages';
 
 const AT_ONCE = 2;
 
@@ -64,7 +68,7 @@ type Subject = {
   dossier: Dossier | null;
   post_text: string | null;
   post_remarks: Remark[];
-  sources: string[];
+  sources: { url: string; title: string | null }[];
   youtube_id: string | null;
   start_s: number | null;
   end_s: number | null;
@@ -86,7 +90,7 @@ async function loadSubject(candidateId: number): Promise<Subject> {
   const { rows } = await pool.query<Subject>(
     `select c.name, c.story, c.year_public, c.counterpart, h.descriptor, p.text as sample, n.own_style,
             c.dossier, c.post_text, c.post_remarks,
-            coalesce((select jsonb_agg(s.url order by s.id) from candidate_sources s where s.candidate_id = c.id), '[]'::jsonb) as sources,
+            coalesce((select jsonb_agg(jsonb_build_object('url', s.url, 'title', s.title) order by s.id) from candidate_sources s where s.candidate_id = c.id), '[]'::jsonb) as sources,
             k.youtube_id, k.start_s, k.end_s, k.title as clip_title, k.channel as clip_channel, k.seen_note, k.shows_action
        from candidates c
        join threads t on t.id = c.thread_id
@@ -149,11 +153,31 @@ async function checkOrSay(text: string, source: string): Promise<Checked> {
 
 const subjectOf = (s: Subject) => ({ heroName: s.name, descriptor: s.descriptor, story: s.story, yearPublic: s.year_public, counterpart: s.counterpart });
 
+/** Fewer facts than this from our own pages: the model is sent to the web after all. */
+const ENOUGH_FACTS = 6;
+
+/**
+ * Facts from pages the panel found and read itself; the model writes them out and the code holds them
+ * against the pages, so the small model is enough. Null when there are too few pages or facts.
+ */
+export async function factsFromPages(subject: ReturnType<typeof subjectOf>, sources: Subject['sources']): Promise<Dossier | null> {
+  const pages = await collectPages(subject, sources);
+  if (!enoughPages(pages)) {
+    console.log(`${new Date().toISOString()} [посты] ${subject.heroName}: своих страниц мало (${pages.length}), факты ищет ИИ`);
+    return null;
+  }
+  const read = parseFacts((await generateJson(buildPagesPrompt(subject, pages), factsSchema(), 'post_facts')).text);
+  const dossier = read && heldAgainstPages(read, pages);
+  console.log(`${new Date().toISOString()} [посты] ${subject.heroName}: страниц ${pages.length}, фактов ${dossier?.facts.length ?? 0} из ${read?.facts.length ?? 0}, цитат ${dossier?.quotes.length ?? 0} из ${read?.quotes.length ?? 0}`);
+  return dossier && dossier.facts.length >= ENOUGH_FACTS ? dossier : null;
+}
+
 /** The facts about the story with their links: from the web the first time, then from the database. */
 async function facts(job: JobRow, s: Subject): Promise<Dossier> {
   if (s.dossier) return s.dossier;
-  const answer = await generateSearchJson(buildFactsPrompt({ ...subjectOf(s), sources: s.sources }), factsSchema(), 'post_facts');
-  const dossier = parseFacts(answer.text);
+  const dossier =
+    (await factsFromPages(subjectOf(s), s.sources)) ??
+    parseFacts((await generateSearchJson(buildFactsPrompt({ ...subjectOf(s), sources: s.sources.map((x) => x.url) }), factsSchema(), 'post_facts')).text);
   if (!dossier) throw new Error('Не удалось собрать факты по этой истории: источники не открылись или в них мало сведений. Попробуйте ещё раз.');
   const { rowCount } = await pool.query(`update candidates c set dossier = $3::jsonb from post_jobs j where c.id = $2 and j.id = $1 and j.state = 'running'`, [job.id, job.candidate_id, JSON.stringify(dossier)]);
   if (!rowCount) throw new Cancelled();
@@ -212,7 +236,7 @@ async function edit(job: JobRow): Promise<void> {
   if (!s.post_text || !job.instruction) throw new Error('Править нечего: текста ещё нет.');
   const clip = await clipWords(s);
   // A text written before facts were collected has only the story to lean on, and that is too thin to check against.
-  const dossier: Dossier = s.dossier ?? { facts: [{ text: s.story, url: s.sources[0] ?? '' }], quotes: [], unknown: [] };
+  const dossier: Dossier = s.dossier ?? { facts: [{ text: s.story, url: s.sources[0]?.url ?? '' }], quotes: [], unknown: [] };
   const source = material(dossier, clip, s.descriptor);
   const length = [...s.post_text].length;
   // A text the operator made longer than usual may stay that long.

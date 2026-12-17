@@ -13,7 +13,7 @@ import {
   type Dossier,
   type FeedResponse,
   type FreshResponse,
-  type PostDraft,
+  type PostsResponse,
   type SourceKind,
   type StyleSettings,
   type ThreadCandidate,
@@ -233,15 +233,17 @@ export async function fetchThread(id: number): Promise<ThreadDetail> {
 
 /* ---------- ready posts of all threads ---------- */
 
-export async function fetchPosts(): Promise<PostDraft[]> {
+export async function fetchPosts(): Promise<PostsResponse> {
   if (isDemo) {
-    return demoThread.candidates
+    const topic = { url: 'https://x.com/', author: 'demo', views: 2_300_000, tempoPerHour: 41_000, measuredAt: demoAgo(1) };
+    const posts = demoThread.candidates
       .filter((c) => c.status === 'accepted')
-      .map((c) => ({ threadId: demoThread.id, plot: demoThread.plot?.plot ?? null, createdAt: demoAgo(3), hidden: false, hero: structuredClone(c) }));
+      .map((c) => ({ threadId: demoThread.id, plot: demoThread.plot?.plot ?? null, createdAt: demoAgo(3), hidden: false, topic, hero: structuredClone(c) }));
+    return { posts, minViews: 600_000 };
   }
   const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/posts`);
   if (!res.ok) throw new Error(await readError(res));
-  return ((await res.json()) as { posts: PostDraft[] }).posts;
+  return (await res.json()) as PostsResponse;
 }
 
 /** Returns null on success or the server's message. */

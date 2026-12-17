@@ -17,10 +17,14 @@ const DEFAULT_GEMINI_CLI = 'agy --input-format stream-json --output-format strea
 // to the small model; the hero search, where real people and real links must be right, to the middle
 // one. So does the plot of the source post: it is one call per thread and the whole search follows
 // from it, and the small model blurred it (a thread about one thing then looked for another). Flags as in Claude Code's CLI reference, December 2026.
-const DEFAULT_CLAUDE_CLI = 'claude -p --output-format json --model haiku --effort medium';
-const DEFAULT_CLAUDE_PLOT_CLI = 'claude -p --output-format json --model sonnet --effort medium';
+// Every call carries the descriptions of the tools it may use and of all connected servers: 45 thousand
+// tokens against 4 without them (measured December 2026). They are of no use here, so they are left out,
+// and the model then has nothing to run a command with.
+const NOTHING_EXTRA = '--tools "" --strict-mcp-config';
+const DEFAULT_CLAUDE_CLI = `claude -p --output-format json --model haiku --effort medium ${NOTHING_EXTRA}`;
+const DEFAULT_CLAUDE_PLOT_CLI = `claude -p --output-format json --model sonnet --effort medium ${NOTHING_EXTRA}`;
 // For the hero search the tools must be allowed to use the web.
-const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --model sonnet --effort medium --allowedTools "WebSearch,WebFetch"';
+const DEFAULT_CLAUDE_SEARCH_CLI = 'claude -p --output-format json --model sonnet --effort medium --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" --strict-mcp-config';
 
 // Looking at frames of a video. The pictures come inside the message, so every built-in tool is
 // switched off (--tools "") and no outside server is connected: the model can only look and answer.

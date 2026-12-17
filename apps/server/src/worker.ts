@@ -7,12 +7,13 @@
  * Everything printed here also goes to logs/worker.log, and once a minute the state of
  * threads, heroes and model calls is written to logs/report.txt.
  */
-import { backupDaily } from './backup';
+import { backupDaily, isCopy } from './backup';
 import type { PoolClient } from 'pg';
 import { config } from './config';
 import { pool } from './db';
 import { sweepLeftovers } from './leftovers';
 import { logToFile } from './logfile';
+import { sendCopies } from './offsite';
 import { writeReportFile } from './report';
 import { llmConfigured, llmDescription, recallQuotas } from './llm';
 import { runClips, runQueuedThreads, runSearchingThreads } from './threads/runner';
@@ -142,6 +143,13 @@ async function tick(): Promise<void> {
     if (copy) log(`копия базы: ${copy.name}, ${(copy.bytes / 1_048_576).toFixed(1)} МБ`);
   } catch (err) {
     log(`копия базы не сделана, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  try {
+    const sent = await sendCopies(config.backupDir, config.backupGitUrl, isCopy);
+    if (sent) log(`копии базы отправлены в закрытый репозиторий: ${sent}`);
+  } catch (err) {
+    log(`копии базы не отправлены, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const measured = await measureYouTube();

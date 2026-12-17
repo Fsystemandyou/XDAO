@@ -14,6 +14,8 @@ const EVERY_MS = 24 * 3_600_000;
 const TIMEOUT_MS = 10 * 60_000;
 const NAME = /^xdao-\d{4}-\d{2}-\d{2}-\d{4}\.dump$/;
 
+export const isCopy = (name: string): boolean => NAME.test(name);
+
 /** The copies to delete: all but the newest KEEP. Files with other names are somebody else's and stay. */
 export function outdated(files: string[], keep = KEEP): string[] {
   return files.filter((f) => NAME.test(f)).sort().reverse().slice(keep);

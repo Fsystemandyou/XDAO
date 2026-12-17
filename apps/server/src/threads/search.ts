@@ -11,6 +11,7 @@ import {
   screenCandidate,
   searchJsonSchema,
   searchPeriods,
+  THREAD_MAX_ROUNDS,
   type FoundCandidate,
   type PlotAnalysis,
   type PlotLevel,
@@ -19,8 +20,11 @@ import {
 import { pool } from '../db';
 import { heroFor, whoIsWho, type Identity } from '../enrich/identity';
 import { generateSearchJson, QuotaError } from '../llm';
+import { searchByLeads } from './leads';
 
 const PER_AGENT = 6;
+/** With fewer heroes than this before the last round, the search agents are sent out after all: they cost ten times more, but find the rare ones. */
+const TOO_FEW = 3;
 
 export interface ThreadContext {
   id: number;
@@ -42,9 +46,16 @@ export interface RoundResult {
   quotaHit: boolean;
 }
 
-/** Runs one agent per period at the same time and joins what they found. */
-async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[]): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean }> {
+/** The panel's own search; when it cannot serve, one agent per period searches the web, all at the same time. */
+async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[], agents: boolean): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean }> {
   const periods = searchPeriods(new Date(), ctx.minStoryYear);
+  try {
+    const own = agents ? null : await searchByLeads({ plot, periods, mode: ctx.mode, heroName: ctx.heroName, exclude, recent });
+    if (own) return { candidates: own, quotaHit: false };
+  } catch (err) {
+    if (err instanceof QuotaError) return { candidates: [], quotaHit: true };
+    console.error(`[thread ${ctx.id}] свой поиск не удался, ищет ИИ: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const answers = await Promise.allSettled(
     periods.map(async (period) => {
       const { text } = await generateSearchJson(
@@ -85,12 +96,13 @@ async function recentHeroes(ctx: ThreadContext): Promise<string[]> {
 
 /** One search round followed by the filters. Stores every candidate with the verdict and its reason. */
 export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
-  const known = await pool.query<{ name: string; round: number }>('select distinct name, round from candidates where thread_id = $1', [ctx.id]);
+  const known = await pool.query<{ name: string; round: number; ok: boolean }>(`select name, round, bool_or(status = 'accepted') as ok from candidates where thread_id = $1 group by name, round`, [ctx.id]);
   const exclude = [...(ctx.heroName ? [ctx.heroName] : []), ...known.rows.map((r) => r.name)];
 
   const foundBefore = Array.from({ length: ctx.round - 1 }, (_, i) => known.rows.filter((r) => r.round === i + 1).length);
   const plot = plotForRound(ctx.plot, foundBefore);
-  const { candidates, quotaHit } = await searchRound(ctx, plot, exclude, await recentHeroes(ctx));
+  const agents = ctx.round >= THREAD_MAX_ROUNDS && known.rows.filter((r) => r.ok).length < TOO_FEW;
+  const { candidates, quotaHit } = await searchRound(ctx, plot, exclude, await recentHeroes(ctx), agents);
   let accepted = 0;
 
   const identities = await whoIsWho(candidates);

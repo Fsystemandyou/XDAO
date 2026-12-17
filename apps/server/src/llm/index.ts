@@ -52,7 +52,7 @@ const chain = new ProviderChain(
 );
 
 // The plot of the source post and the posts themselves go to a stronger model, see providers.ts.
-const STRONGER = new Set(['plot_analysis', 'post_text', 'post_check', 'post_edit']);
+const STRONGER = new Set(['plot_analysis', 'hero_leads', 'hero_check', 'post_text', 'post_check', 'post_edit']);
 const plotChain = new ProviderChain(
   cliProviders('plot'),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,

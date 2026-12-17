@@ -111,6 +111,7 @@ async function fromWebSearch(target: ClipTarget, action: string | null): Promise
   const search = await generateSearchJson(
     buildVideoSearchPrompt({ heroName: target.heroName, story: target.story, counterpart: target.counterpart, max: VIDEOS_TO_FIND, action }),
     videoSearchSchema(),
+    'video_web',
   );
   return parseVideoCandidates(search.text, VIDEOS_TO_FIND);
 }

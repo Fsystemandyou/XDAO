@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { LOGO_MAX_BYTES, OWN_STYLE_MAX, parseClipStyle } from '@xdao/shared';
+import { LOGO_MAX_BYTES, OWN_STYLE_MAX, parseClipStyle, type PostsResponse } from '@xdao/shared';
 import {
   addAccount,
   addSource,
@@ -31,7 +31,7 @@ if (unsafe) {
   process.exit(1);
 }
 
-const app = Fastify({ logger: true, trustProxy: config.trustProxy });
+const app = Fastify({ logger: true, disableRequestLogging: true, trustProxy: config.trustProxy });
 const auth = new Auth(config.panelPassword);
 
 // Another site opened in the same browser must not press the panel's buttons: without a password
@@ -179,7 +179,7 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/threads', async (req, r
 app.get<{ Params: { slug: string } }>('/api/niches/:slug/posts', async (req, reply) => {
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
-  return { posts: await listDrafts(niche.id) };
+  return { posts: await listDrafts(niche.id), minViews: niche.minViews } satisfies PostsResponse;
 });
 
 app.post('/api/candidates/:id/posted', async (req, reply) => {

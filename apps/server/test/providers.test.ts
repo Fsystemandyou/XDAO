@@ -17,6 +17,9 @@ describe('the command line of each job', () => {
     assert.match(command(), /--model haiku/);
     assert.match(command('plot'), /--model sonnet/);
     assert.doesNotMatch(command('plot'), /allowedTools/);
+    // No tools at all outside the search, and nothing but the web in it.
+    for (const job of [undefined, 'plot'] as const) assert.match(command(job), /--tools "" --strict-mcp-config/);
+    assert.match(command('search'), /--tools "WebSearch,WebFetch" .*--strict-mcp-config/);
     assert.match(command('search'), /WebSearch/);
   });
 
