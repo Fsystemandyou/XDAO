@@ -5,6 +5,7 @@ import { ComposeLink, clipUrl, HeroDetail, useCopy } from './Threads';
 import { searchOnX } from './links';
 import { go } from './route';
 import { isOpen, StylePicker, useAsk, useRefresh, WriteBox } from './Writing';
+import { Loading } from './Logo';
 
 /** The lists of the section in the order of work; each has its own address, #/posts/<id>. */
 const VIEWS = [
@@ -75,7 +76,17 @@ function Warning({ post }: { post: PostDraft }) {
   );
 }
 
-function Marks({ post, busy, onPosted, onHidden }: Omit<ItemProps, 'onOpen' | 'onCheck'>) {
+/** Puts a draft away and back. */
+function HideButton({ post, busy, onHidden, className }: Pick<ItemProps, 'post' | 'busy' | 'onHidden'> & { className: string }) {
+  if (post.hero.postedAt !== null) return null;
+  return (
+    <button type="button" className={className} disabled={busy} title={post.hidden ? undefined : 'Пост не удаляется: его можно вернуть из «убранных».'} onClick={() => onHidden(!post.hidden)}>
+      {post.hidden ? 'Вернуть' : 'Убрать'}
+    </button>
+  );
+}
+
+function Marks({ post, busy, onPosted }: Pick<ItemProps, 'post' | 'busy' | 'onPosted'>) {
   const posted = post.hero.postedAt !== null;
   const [link, setLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -123,11 +134,6 @@ function Marks({ post, busy, onPosted, onHidden }: Omit<ItemProps, 'onOpen' | 'o
           {posted ? 'Вернуть в черновики' : 'Запостил'}
         </button>
       )}
-      {!posted && (
-        <button type="button" className="btn" disabled={busy} title={post.hidden ? undefined : 'Пост не удаляется: его можно вернуть из «убранных».'} onClick={() => onHidden(!post.hidden)}>
-          {post.hidden ? 'Вернуть' : 'Убрать'}
-        </button>
-      )}
     </>
   );
 }
@@ -139,10 +145,17 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
 
   return (
     <article className="card post-card">
-      <p className="row-meta">
-        {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : `${hero.postText ? 'черновик' : 'герой найден'} · ${agoLabel(post.createdAt)}`} · нить {post.threadId}
-      </p>
-      <h2>{hero.name}</h2>
+      <div className="post-top">
+        <p className="row-meta">
+          {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)} · нить {post.threadId}
+        </p>
+        {hero.postText && <HideButton post={post} busy={busy} onHidden={onHidden} className="quiet-btn" />}
+      </div>
+      <h2>
+        <button type="button" className="post-name" onClick={onOpen}>
+          {hero.name}
+        </button>
+      </h2>
       <Own post={post} />
       {topic?.tempoPerHour != null && (
         <p className="row-meta">
@@ -156,6 +169,9 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
         <p className="post-video is-none">{hero.clip ? 'файл клипа не готов' : 'без клипа'}</p>
       )}
       <p className={hero.postText ? 'post post-lines' : 'post'}>{hero.postText ?? hero.story}</p>
+      <button type="button" className="quiet-btn post-more" onClick={onOpen}>
+        {hero.postText ? 'Весь текст и правка →' : 'Подробнее о герое →'}
+      </button>
       <div className="facts">
         <Warning post={post} />
         {hero.remarks.length > 0 && <span className="fact fact-warn">есть замечания: {hero.remarks.length}</span>}
@@ -164,26 +180,23 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
       </div>
       {!hero.postText && <WriteBox c={hero} onChange={onChange} onOpenPost={onOpen} />}
       <div className="post-buttons">
+        {onCheck && (
+          <button type="button" className="btn btn-solid is-wide" disabled={busy} title="Одна проверка, тратит подписку Claude." onClick={onCheck}>
+            Сверить факты
+          </button>
+        )}
         {hero.postText && (
-          <button type="button" className="btn btn-solid" onClick={() => copy(hero.postText!)}>
+          <button type="button" className={onCheck ? 'btn' : 'btn btn-solid'} onClick={() => copy(hero.postText!)}>
             {copied === 'yes' ? 'Скопировано' : 'Скопировать'}
           </button>
         )}
-        {hero.postText && !hero.postedAt && <ComposeLink text={hero.postText} />}
         {!isDemo && file?.state === 'ready' && (
           <a className="btn" href={`${clipUrl(hero)}&download=1`} download>
             Скачать клип
           </a>
         )}
-        {onCheck && (
-          <button type="button" className="btn" disabled={busy} title="Одна проверка, тратит подписку Claude." onClick={onCheck}>
-            Сверить факты
-          </button>
-        )}
-        <button type="button" className="btn" onClick={onOpen}>
-          Открыть
-        </button>
-        {hero.postText && <Marks post={post} busy={busy} onPosted={onPosted} onHidden={onHidden} />}
+        {hero.postText && !hero.postedAt && <ComposeLink text={hero.postText} />}
+        {hero.postText && <Marks post={post} busy={busy} onPosted={onPosted} />}
       </div>
       {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Откройте пост и выделите текст вручную.</p>}
     </article>
@@ -318,7 +331,7 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
         </div>
       )}
       {actionError && <p className="run-note is-error">{actionError}</p>}
-      {!posts && !error && <p className="empty">Загружаю посты…</p>}
+      {!posts && !error && <Loading text="Загружаю посты…" />}
 
       {current && (
         <HeroDetail
@@ -332,12 +345,10 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
             <>
               {/* Without a text there is nothing to publish or put away: such a hero would be in no list at all. */}
               {current.hero.postText && (
-                <Marks
-                  post={current}
-                  busy={busy === current.hero.id}
-                  onPosted={(posted, url) => mark(current.hero.id, () => setPosted(current.hero.id, posted, url))}
-                  onHidden={(hidden) => void mark(current.hero.id, () => setHidden(current.hero.id, hidden))}
-                />
+                <>
+                  <Marks post={current} busy={busy === current.hero.id} onPosted={(posted, url) => mark(current.hero.id, () => setPosted(current.hero.id, posted, url))} />
+                  <HideButton className="btn" post={current} busy={busy === current.hero.id} onHidden={(hidden) => void mark(current.hero.id, () => setHidden(current.hero.id, hidden))} />
+                </>
               )}
               <span className="links-label">
                 {current.hero.postedAt ? `запощено ${agoLabel(current.hero.postedAt)}` : current.hero.postText ? 'черновик' : 'текста ещё нет'} · нить {current.threadId}

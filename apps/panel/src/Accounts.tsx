@@ -1,6 +1,7 @@
 import { accountStatusHint, agoLabel, type AccountInfo, type CollectOverview, type SourceKind } from '@xdao/shared';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { addAccount, addSource, fetchOverview, setAccountPaused, setSourceActive } from './api';
+import { Loading } from './Logo';
 
 const STATUS_LABEL: Record<AccountInfo['status'], string> = {
   active: 'работает',
@@ -310,7 +311,7 @@ export function Accounts() {
         </>
       )}
 
-      {!data && !loadError && <p className="empty">Загружаю…</p>}
+      {!data && !loadError && <Loading text="Загружаю…" />}
     </main>
   );
 }

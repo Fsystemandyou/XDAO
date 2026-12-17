@@ -28,7 +28,7 @@ import { askCheck, askAllChecks, askAllWrites, stopQueue, askAllClips, askClip, 
 import { listThreads, loadThread } from './threads/results';
 import { stopThread } from './threads/runner';
 
-const unsafe = startupProblem(config.host, config.panelPassword);
+const unsafe = startupProblem(config.host, config.panelPassword, config.trustProxy);
 if (unsafe) {
   console.error(unsafe);
   process.exit(1);

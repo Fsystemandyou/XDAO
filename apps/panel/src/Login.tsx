@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { login } from './api';
+import { Mark, Wordmark } from './Logo';
 
 /** Shown instead of the panel until the shared password is entered. */
 export function Login({ onDone }: { onDone: () => void }) {
@@ -23,7 +24,11 @@ export function Login({ onDone }: { onDone: () => void }) {
 
   return (
     <main className="page login">
-      <h1>X DAO</h1>
+      <Mark className="login-back" />
+      <h1>
+        <Mark className="login-mark" />
+        <Wordmark className="login-name" />
+      </h1>
       <form className="inline-form" onSubmit={submit}>
         <label className="grow">
           <span>Пароль панели</span>

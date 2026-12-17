@@ -1,20 +1,23 @@
+/* Black and white, after the logo. Grey says "less important", a hatch says "look here", red says "wrong" and nothing else. */
 :root {
-  --ink: #08090b;
-  --panel: #0f1114;
-  --panel-raised: #15181c;
-  --line: #242930;
-  --line-strong: #3b424c;
-  --bone: #e9e6dc;
-  --muted: #8b919a;
-  --dim: #5d636d;
-  --warm: #e6b450; /* money, divorce */
-  --cool: #7aa2f7; /* every other category */
-  --ours: #62d6a0; /* results of our own threads */
-  --alert: #e2725b;
+  --ink: #000;
+  --panel: #0b0b0b;
+  --panel-raised: #151515;
+  --line: #232323;
+  --line-strong: #444;
+  --bone: #fff;
+  --muted: #a6a6a6;
+  --dim: #7d7d7d;
+  --warm: #d6d6d6; /* asks for attention, always together with --hatch or a dashed line */
+  --alert: #ff5c50;
 
-  --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  --sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
-  --narrow: 'IBM Plex Sans Condensed', 'Arial Narrow', 'Segoe UI', sans-serif;
+  --hatch: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0 2px, transparent 2px 7px);
+  /* The slanted cut of the logo's blades: two opposite corners. */
+  --cut: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+  --diamond: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+
+  --display: 'Unbounded', 'Segoe UI', system-ui, sans-serif;
+  --sans: 'Golos Text', 'Segoe UI', system-ui, sans-serif;
 
   color-scheme: dark;
 }
@@ -31,14 +34,10 @@ body {
   font-family: var(--sans);
   font-size: 15px;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 body {
-  /* Faint measuring grid, as on the reference panel. */
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: 48px 48px;
   min-height: 100vh;
 }
 
@@ -53,49 +52,62 @@ textarea {
   outline-offset: 2px;
 }
 
+::selection {
+  color: #000;
+  background: #fff;
+}
+
+a {
+  color: var(--bone);
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
 /* ---------- top bar ---------- */
 
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 36px;
   padding: 0 32px;
-  height: 52px;
-  border-bottom: 1px dashed var(--line);
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  height: 64px;
+  background: var(--ink);
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-weight: 600;
+  gap: 12px;
 }
 
 .brand-mark {
-  background: var(--bone);
-  color: var(--ink);
-  padding: 2px 5px;
-  font-size: 11px;
+  flex: none;
+  width: 30px;
+  height: 30px;
 }
 
 .brand-niche {
-  color: var(--muted);
-  font-weight: 400;
+  color: var(--dim);
 }
 
-.brand-niche::before {
-  content: '/';
-  margin-right: 10px;
-  color: var(--dim);
+.brand-name {
+  flex: none;
+  width: 86px;
+  height: 14px;
 }
 
 .sections {
   display: flex;
-  gap: 22px;
+  gap: 26px;
   align-self: stretch;
 }
 
@@ -139,18 +151,16 @@ textarea {
 
 h1 {
   margin: 0;
-  font-family: var(--narrow);
-  font-weight: 600;
-  font-size: 34px;
-  line-height: 1.1;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
 }
 
 .title-count {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13.5px;
   color: var(--muted);
 }
 
@@ -168,14 +178,17 @@ h1 {
 }
 
 .chip {
-  font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13.5px;
   line-height: 1;
-  padding: 7px 9px;
+  padding: 9px 12px;
   background: var(--panel);
   border: 1px solid var(--line);
   color: var(--muted);
   cursor: pointer;
+}
+
+.chip::first-letter {
+  text-transform: uppercase;
 }
 
 .chip b {
@@ -190,19 +203,19 @@ h1 {
 }
 
 .chip.tone-warm {
-  color: var(--warm);
+  border-style: dashed;
 }
 
 .chip.is-on {
-  background: #1b2230;
-  border-color: var(--cool);
-  color: var(--bone);
+  background: var(--bone);
+  border-color: var(--bone);
+  color: #000;
+  clip-path: var(--cut);
 }
 
-.chip.tone-warm.is-on {
-  background: #2a2212;
-  border-color: var(--warm);
-  color: var(--warm);
+.chip.is-on:hover:not(:disabled),
+.chip.is-on b {
+  color: #000;
 }
 
 .chip:disabled {
@@ -224,7 +237,7 @@ h1 {
   padding: 11px 12px;
   background: var(--panel);
   border: 1px solid var(--line);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12.5px;
 }
 
@@ -241,7 +254,7 @@ h1 {
 }
 
 .links-label {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12px;
   color: var(--muted);
 }
@@ -249,11 +262,9 @@ h1 {
 /* ---------- buttons ---------- */
 
 .btn {
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 14px;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   padding: 8px 12px;
   background: transparent;
   border: 1px solid var(--line-strong);
@@ -272,11 +283,19 @@ h1 {
 .btn-solid {
   background: var(--bone);
   border-color: var(--bone);
-  color: var(--ink);
+  color: #000;
+  clip-path: var(--cut);
 }
 
 .btn-solid:hover:not(:disabled) {
-  background: #fff;
+  background: #d9d9d9;
+}
+
+/* A cut shape would cut the outline too, so it goes inside. */
+.btn-solid:focus-visible,
+.chip.is-on:focus-visible {
+  outline-color: #000;
+  outline-offset: -5px;
 }
 
 .btn-wide {
@@ -309,6 +328,7 @@ h1 {
   }
   /* On a phone the sections get a line of their own: one hidden past the edge is never found. */
   .topbar:has(.sections) {
+    position: static;
     flex-wrap: wrap;
     gap: 0 16px;
     height: auto;
@@ -334,7 +354,7 @@ h1 {
     grid-template-columns: minmax(0, 1fr);
   }
   h1 {
-    font-size: 26px;
+    font-size: 22px;
   }
   .title-row {
     flex-direction: column;
@@ -343,29 +363,21 @@ h1 {
 }
 
 .card {
-  --corner: var(--line-strong);
+  --edge: var(--line);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  /* Bracket corners: eight short strokes drawn over the border. */
-  background:
-    linear-gradient(var(--corner), var(--corner)) top left / 9px 1px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) top left / 1px 9px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) top right / 9px 1px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) top right / 1px 9px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) bottom left / 9px 1px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) bottom left / 1px 9px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) bottom right / 9px 1px no-repeat,
-    linear-gradient(var(--corner), var(--corner)) bottom right / 1px 9px no-repeat,
-    var(--panel);
-  background-origin: border-box;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  /* The upper right corner is cut like a blade of the logo; the gradient draws the edge of the cut. */
+  background: linear-gradient(225deg, transparent 12.6px, var(--edge) 12.7px 13.8px, var(--panel) 13.9px) border-box;
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  transition: border-color 0.15s;
 }
 
 .card:hover {
-  --corner: var(--bone);
+  --edge: #6a6a6a;
 }
 
 .card-head {
@@ -387,7 +399,7 @@ h1 {
   display: grid;
   place-items: center;
   background: var(--panel-raised);
-  font-family: var(--narrow);
+  font-family: var(--display);
   font-weight: 600;
   font-size: 19px;
   color: var(--muted);
@@ -404,29 +416,23 @@ h1 {
 
 h2 {
   margin: 0;
-  font-family: var(--narrow);
   font-weight: 600;
-  font-size: 19px;
-  line-height: 1.15;
+  font-size: 18px;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
 .tag {
-  font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12.5px;
   line-height: 1;
-  padding: 3px 6px;
-  border: 1px solid currentColor;
+  padding: 4px 7px;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
 }
 
 .tag.tone-warm {
-  color: var(--warm);
-  background: rgba(230, 180, 80, 0.08);
-}
-
-.tag.tone-cool {
-  color: var(--cool);
-  background: rgba(122, 162, 247, 0.08);
+  color: var(--bone);
+  border-style: dashed;
 }
 
 .reach {
@@ -438,16 +444,15 @@ h2 {
 
 .reach strong {
   display: block;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 600;
-  font-size: 24px;
-  line-height: 1.05;
-  letter-spacing: -0.01em;
+  font-size: 20px;
+  line-height: 1.1;
 }
 
 .reach span {
-  font-family: var(--mono);
-  font-size: 10px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -463,11 +468,9 @@ h2 {
 
 .wiki {
   margin-left: 8px;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 1px 4px;
+  font-family: var(--sans);
+  font-size: 12px;
+    padding: 1px 4px;
   border: 1px solid var(--line-strong);
   color: var(--muted);
 }
@@ -486,8 +489,8 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 12.5px;
   line-height: 1;
   padding: 5px 7px;
   border: 1px solid var(--line-strong);
@@ -495,9 +498,25 @@ h2 {
 }
 
 .fact-ours {
-  color: var(--ours);
-  border-color: rgba(98, 214, 160, 0.45);
-  background: rgba(98, 214, 160, 0.07);
+  color: var(--bone);
+  border-color: #8a8a8a;
+}
+
+/* "In order": the diamond from the middle of the logo. */
+.fact-ours::before,
+.state-thread-done::before,
+.state-active::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--bone);
+  clip-path: var(--diamond);
+}
+
+.state-thread-done::before,
+.state-active::before {
+  margin-right: 7px;
 }
 
 .fact-quiet {
@@ -511,8 +530,8 @@ h2 {
 
 .byline {
   margin: 4px 0 0;
-  font-family: var(--mono);
-  font-size: 11px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -520,7 +539,7 @@ h2 {
   margin: 0;
   font-size: 14px;
   line-height: 1.45;
-  color: #c9c6bd;
+  color: #d0d0d0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -538,21 +557,23 @@ h2 {
   color: var(--muted);
 }
 
+.card-foot .btn {
+  padding-inline: 8px;
+  font-size: 13.5px;
+}
+
 .card-foot {
   width: 100%;
   margin-top: auto;
   padding-top: 12px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
 }
 
 .foot-label {
   display: block;
-  margin-bottom: 7px;
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--dim);
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* ---------- messages ---------- */
@@ -569,7 +590,7 @@ h2 {
 }
 
 .run-note.is-ok {
-  color: var(--ours);
+  color: var(--bone);
 }
 
 .run-note.is-error {
@@ -626,9 +647,13 @@ button.section.is-current {
 }
 
 .block-title {
-  font-size: 22px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 18px;
+}
+
+.block-title + .facts {
+  margin-top: 12px;
 }
 
 .block-note {
@@ -669,14 +694,14 @@ button.section.is-current {
 }
 
 .row-name {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 14px;
   overflow-wrap: anywhere;
 }
 
 .row-kind {
-  font-family: var(--mono);
-  font-size: 10.5px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--muted);
   border: 1px solid var(--line-strong);
   padding: 2px 5px;
@@ -691,8 +716,8 @@ button.section.is-current {
 .row-meta {
   grid-area: meta;
   margin: 0;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -706,15 +731,15 @@ button.section.is-current {
 }
 
 .state {
-  font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 12.5px;
   line-height: 1;
-  padding: 3px 6px;
+  padding: 4px 7px;
   border: 1px solid currentColor;
 }
 
 .state-active {
-  color: var(--ours);
+  color: var(--bone);
+  border-color: #8a8a8a;
 }
 
 .state-paused {
@@ -723,6 +748,7 @@ button.section.is-current {
 
 .state-logged_out {
   color: var(--warm);
+  background: var(--hatch);
 }
 
 .state-limited,
@@ -742,8 +768,8 @@ button.section.is-current {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-family: var(--mono);
-  font-size: 11px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -755,7 +781,7 @@ button.section.is-current {
 .inline-form input,
 .inline-form select {
   font: inherit;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 13px;
   color: var(--bone);
   background: var(--panel);
@@ -794,8 +820,8 @@ button.section.is-current {
 }
 
 .story dt {
-  font-family: var(--mono);
-  font-size: 11px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--dim);
   padding-top: 2px;
 }
@@ -820,11 +846,13 @@ button.section.is-current {
 }
 
 .state-thread-done {
-  color: var(--ours);
+  color: var(--bone);
+  border-color: #8a8a8a;
 }
 
 .state-thread-partial {
   color: var(--warm);
+  background: var(--hatch);
 }
 
 .state-thread-failed {
@@ -836,7 +864,7 @@ button.section.is-current {
 .state-thread-searching,
 .state-thread-filtering,
 .state-thread-clipping {
-  color: var(--cool);
+  color: var(--bone);
 }
 
 .sources {
@@ -852,7 +880,7 @@ button.section.is-current {
 }
 
 .sources a {
-  color: var(--cool);
+  color: var(--bone);
   overflow-wrap: anywhere;
 }
 
@@ -862,7 +890,7 @@ button.section.is-current {
 
 .rejected summary {
   cursor: pointer;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12px;
   color: var(--muted);
   padding: 6px 0;
@@ -883,7 +911,7 @@ button.section.is-current {
 }
 
 .clip a {
-  color: var(--cool);
+  color: var(--bone);
   overflow-wrap: anywhere;
 }
 
@@ -905,15 +933,15 @@ button.section.is-current {
 }
 
 .table thead th {
-  font-family: var(--mono);
-  font-size: 11px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--muted);
   border-bottom-color: var(--line-strong);
 }
 
 .table .num {
   text-align: right;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -921,12 +949,67 @@ button.section.is-current {
 /* ---------- sign-in ---------- */
 
 .login {
+  isolation: isolate;
   max-width: 460px;
-  padding-top: 18vh;
+  padding-top: 20vh;
 }
 
 .login h1 {
-  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 30px;
+}
+
+.login-mark {
+  width: 56px;
+  height: 56px;
+}
+
+.login-name {
+  width: 172px;
+  height: 28px;
+}
+
+/* The same mark behind the form, larger than the screen and barely seen. */
+.login-back {
+  position: fixed;
+  z-index: -1;
+  right: -18vmin;
+  bottom: -18vmin;
+  width: 110vmin;
+  height: 110vmin;
+  color: #131313;
+}
+
+/* ---------- loading ---------- */
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 28px 0;
+  color: var(--muted);
+}
+
+.loading-mark {
+  width: 26px;
+  height: 26px;
+  color: var(--bone);
+  animation: turning 1.6s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+
+/* A quarter turn brings the mark back to itself, so every step looks finished. */
+@keyframes turning {
+  to {
+    transform: rotate(90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-mark {
+    animation: none;
+  }
 }
 
 .logout {
@@ -942,7 +1025,7 @@ button.section.is-current {
 .card-part {
   width: 100%;
   padding-top: 12px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
 }
 
 .clip video {
@@ -953,7 +1036,9 @@ button.section.is-current {
 }
 
 .run-note.is-warn {
+  padding-left: 10px;
   color: var(--warm);
+  border-left: 2px dashed var(--line-strong);
 }
 
 .xcheck .run-note {
@@ -978,12 +1063,12 @@ button.section.is-current {
 }
 
 .mention-head a {
-  color: var(--cool);
+  color: var(--bone);
 }
 
 .mention-head span {
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 12.5px;
   color: var(--muted);
 }
 
@@ -1023,7 +1108,6 @@ button.section.is-current {
 }
 
 a.btn {
-  color: inherit;
   display: inline-block;
   text-align: center;
   text-decoration: none;
@@ -1033,6 +1117,7 @@ a.btn {
 
 .fact-alert {
   color: var(--alert);
+  border-color: var(--alert);
 }
 
 .post-video {
@@ -1047,8 +1132,8 @@ a.btn {
 .post-video.is-none {
   display: grid;
   place-items: center;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 12.5px;
   color: var(--dim);
   background: transparent;
   border-style: dashed;
@@ -1060,12 +1145,56 @@ a.btn {
   line-clamp: 6;
 }
 
-/* Cards in a row are equally tall; the buttons line up at the bottom. */
+/* Cards in a row are equally tall; the buttons line up at the bottom, two by two. */
 .post-buttons {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  width: 100%;
   margin-top: auto;
+}
+
+.post-buttons .btn {
+  padding: 8px 6px;
+}
+
+.post-buttons .is-wide,
+.post-buttons .posted-form {
+  grid-column: 1 / -1;
+}
+
+.post-top {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.quiet-btn,
+.post-name {
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quiet-btn {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.quiet-btn:hover:not(:disabled),
+.post-name:hover {
+  color: var(--bone);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.post-more {
+  align-self: flex-start;
+  color: var(--bone);
 }
 
 .post-title {
@@ -1134,7 +1263,7 @@ a.btn {
   display: grid;
   place-items: center;
   height: 100%;
-  font-family: var(--narrow);
+  font-family: var(--display);
   font-size: 22px;
   color: var(--dim);
   background: var(--panel-raised);
@@ -1146,15 +1275,14 @@ a.btn {
   left: 50%;
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 56px;
+  height: 56px;
   padding-left: 3px;
   transform: translate(-50%, -50%);
   font-size: 15px;
-  color: var(--bone);
-  background: rgba(8, 9, 11, 0.72);
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
+  color: #000;
+  background: var(--bone);
+  clip-path: var(--diamond);
 }
 
 .shot-views,
@@ -1162,9 +1290,9 @@ a.btn {
   position: absolute;
   margin: 0;
   padding: 4px 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  background: rgba(8, 9, 11, 0.8);
+  font-family: var(--sans);
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.8);
   pointer-events: none;
 }
 
@@ -1174,8 +1302,9 @@ a.btn {
 }
 
 .shot-views strong {
-  font-size: 20px;
-  font-weight: 600;
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 500;
 }
 
 .shot-tempo {
@@ -1223,7 +1352,7 @@ a.btn {
   padding-bottom: 12px;
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12.5px;
 }
 
@@ -1267,15 +1396,15 @@ a.btn {
 }
 
 .window-numbers dt {
-  font-family: var(--mono);
-  font-size: 11px;
+  font-family: var(--sans);
+  font-size: 12px;
   color: var(--muted);
 }
 
 .window-numbers dd {
   margin: 2px 0 0;
-  font-family: var(--mono);
-  font-size: 17px;
+  font-family: var(--display);
+  font-size: 15px;
 }
 
 .window-text {
@@ -1371,9 +1500,9 @@ video.hero-video {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: var(--mono);
-  font-size: 11px;
-  background: rgba(8, 9, 11, 0.85);
+  font-family: var(--sans);
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.85);
   pointer-events: none;
 }
 
@@ -1383,7 +1512,8 @@ video.hero-video {
 }
 
 .fact-warn {
-  color: var(--warm);
+  color: var(--bone);
+  background: var(--hatch);
 }
 
 .link-btn {
@@ -1391,13 +1521,15 @@ video.hero-video {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--cool);
+  color: var(--bone);
   font-size: 13px;
+  text-decoration: underline var(--line-strong);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .link-btn:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 
 .story-full {
@@ -1476,7 +1608,7 @@ video.hero-video {
 
 .progress-head span {
   margin-left: auto;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
@@ -1539,14 +1671,14 @@ video.hero-video {
 
 .post-text mark {
   color: inherit;
-  background: rgba(230, 180, 80, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   text-decoration: underline dashed var(--warm) 1px;
   text-underline-offset: 4px;
   cursor: pointer;
 }
 
 .post-text mark.remark-wrong {
-  background: rgba(226, 114, 91, 0.16);
+  background: rgba(255, 92, 80, 0.2);
   text-decoration-color: var(--alert);
 }
 
@@ -1629,7 +1761,7 @@ video.hero-video {
   width: 74px;
   margin-left: auto;
   padding: 5px 7px;
-  font: 13px var(--mono);
+  font: 13px var(--sans);
   color: inherit;
   background: var(--ink);
   border: 1px solid var(--line-strong);
@@ -1683,7 +1815,7 @@ video.hero-video {
 }
 
 .styler-slider output {
-  font: 12px var(--mono);
+  font: 12px var(--sans);
   text-align: right;
   color: var(--muted);
 }
@@ -1765,7 +1897,7 @@ video.hero-video {
 }
 
 .found-facts a {
-  color: var(--cool);
+  color: var(--bone);
   white-space: nowrap;
 }
 
@@ -1851,18 +1983,20 @@ video.hero-video {
 
 .todo-item b {
   margin-right: 4px;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-weight: 600;
   color: var(--bone);
 }
 
 .todo-item.is-hot {
-  border-color: rgba(98, 214, 160, 0.45);
-  background: rgba(98, 214, 160, 0.07);
+  color: #000;
+  background: var(--bone);
+  border-color: var(--bone);
+  clip-path: var(--cut);
 }
 
 .todo-item.is-hot b {
-  color: var(--ours);
+  color: #000;
 }
 
 .filters-gap {
@@ -1898,8 +2032,10 @@ video.hero-video {
 }
 
 .queue-title {
-  margin: 34px 0 6px;
-  font-size: 22px;
+  margin: 40px 0 6px;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 18px;
 }
 
 .queue-note {
@@ -1916,7 +2052,7 @@ video.hero-video {
 .links summary,
 .folded > summary {
   cursor: pointer;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12px;
   color: var(--muted);
 }

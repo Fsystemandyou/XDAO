@@ -65,6 +65,9 @@ describe('panel login', () => {
     assert.ok(startupProblem('0.0.0.0', '')?.includes('PANEL_PASSWORD не задан'));
     assert.ok(startupProblem('0.0.0.0', 'short')?.includes('короче'));
     assert.equal(startupProblem('0.0.0.0', 'long-enough-pass'), null);
+    assert.ok(startupProblem('127.0.0.1', '', true)?.includes('PANEL_PASSWORD не задан'));
+    assert.ok(startupProblem('127.0.0.1', 'short', true)?.includes('короче'));
+    assert.equal(startupProblem('127.0.0.1', 'long-enough-pass', true), null);
   });
 });
 

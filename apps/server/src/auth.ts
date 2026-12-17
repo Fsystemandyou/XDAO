@@ -96,8 +96,10 @@ export function isLoopback(host: string): boolean {
  * Refuses unsafe setups: a panel reachable from other machines must have a
  * password of a sensible length. Returns the reason, or null when all is well.
  */
-export function startupProblem(host: string, password: string): string | null {
-  if (isLoopback(host)) return null;
+export function startupProblem(host: string, password: string, behindProxy = false): string | null {
+  // Behind Caddy the panel listens on the machine itself and is open to the whole internet all the same.
+  if (isLoopback(host) && !behindProxy) return null;
+  if (!password && behindProxy) return 'TRUST_PROXY=1 открывает панель через домен, но PANEL_PASSWORD не задан. Задайте пароль в .env или верните TRUST_PROXY=0.';
   if (!password) return `HOST=${host} открывает панель для других компьютеров, но PANEL_PASSWORD не задан. Задайте пароль в .env или верните HOST=127.0.0.1.`;
   if (password.length < MIN_PASSWORD_LENGTH) return `PANEL_PASSWORD короче ${MIN_PASSWORD_LENGTH} знаков. Для панели, открытой наружу, нужен пароль длиннее.`;
   return null;

@@ -1,6 +1,7 @@
 import { REJECT_REASON_TEXT, agoLabel, compactNumber, type Analytics } from '@xdao/shared';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { fetchAnalytics } from './api';
+import { Loading } from './Logo';
 
 const THREAD_STATUS: Record<string, string> = {
   queued: 'в очереди',
@@ -90,7 +91,7 @@ export function AnalyticsView() {
           </button>
         </div>
       )}
-      {!data && !error && <p className="empty">Загружаю…</p>}
+      {!data && !error && <Loading text="Загружаю…" />}
 
       {data && (
         <>

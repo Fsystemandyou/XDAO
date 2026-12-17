@@ -6,6 +6,7 @@ import { askAllClips, fetchThread, fetchThreads, stopThread } from './api';
 import { composeOnX, searchOnX } from './links';
 import { go } from './route';
 import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useRefresh, WriteBox } from './Writing';
+import { Loading } from './Logo';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -497,7 +498,7 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
   const openHero = (heroId: number) => go(['threads', id, heroId]);
 
   if (error && !thread) return <p className="empty">Нить не загрузилась. {error}</p>;
-  if (!thread) return <p className="empty">Загружаю нить…</p>;
+  if (!thread) return <Loading text="Загружаю нить…" />;
 
   const accepted = thread.candidates.filter((c) => c.status === 'accepted');
   const undecided = thread.candidates.filter((c) => c.status === 'manual');
@@ -635,7 +636,7 @@ export function Threads({ open, hero }: { open: number | null; hero: number | nu
 
   if (open !== null) return <Detail key={open} id={open} hero={hero} />;
   if (error) return <p className="empty">Нити не загрузились. {error}</p>;
-  if (!threads) return <p className="empty">Загружаю нити…</p>;
+  if (!threads) return <Loading text="Загружаю нити…" />;
   if (threads.length === 0) {
     return <p className="empty">Нитей пока нет. Запустите первую кнопкой «+ Похожий сюжет» на карточке залёта.</p>;
   }

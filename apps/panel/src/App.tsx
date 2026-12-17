@@ -2,6 +2,7 @@ import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parse
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
+import { Loading, Mark, Wordmark } from './Logo';
 import { Accounts } from './Accounts';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
@@ -67,6 +68,7 @@ export function App() {
   const [firstLook] = useState(() => Date.now() - FIRST_LOOK_MS);
   const seenUntil = Number(seenKept) || firstLook;
   const [only, setOnly] = useState<'all' | 'fresh' | 'no-thread'>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlySoon, setOnlySoon] = useState(false);
   const [links, setLinks] = useState('');
   const [linksState, setLinksState] = useState<RunState | null>(null);
@@ -156,6 +158,12 @@ export function App() {
     document.title = `${freshHits > 0 ? `(${freshHits}) ` : ''}X DAO · ${SECTIONS.find((s) => s.id === section)!.label}`;
   }, [freshHits, section]);
 
+  const inForce = [
+    ...(category ? [{ label: feed?.categories.find((c) => c.slug === category)?.name ?? category, off: () => setCategory(null) }] : []),
+    ...(only !== 'all' ? [{ label: only === 'fresh' ? 'новые залёты' : 'без нити', off: () => setOnly('all') }] : []),
+    ...(order !== 'views' ? [{ label: ORDERS.find((o) => o.id === order)!.label, off: () => setOrder('views') }] : []),
+  ];
+
   const openThread = (id: number) => go(['threads', id]);
   // The window opens over the tab it was opened from, and closing it returns there.
   const postPlace = view === 'new' ? 'new' : 'hit';
@@ -195,7 +203,7 @@ export function App() {
   };
 
   if (session === 'out') return <Login onDone={() => setSession('in')} />;
-  if (session === 'checking') return <p className="empty page">Подключаюсь к серверу…</p>;
+  if (session === 'checking') return <div className="page"><Loading text="Подключаюсь к серверу…" /></div>;
   if (session === 'offline') {
     return (
       <p className="empty page">
@@ -208,8 +216,8 @@ export function App() {
     <div className="shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">XD</span>
-          <span className="brand-name">X DAO</span>
+          <Mark className="brand-mark" />
+          <Wordmark className="brand-name" />
           {feed && <span className="brand-niche">{feed.niche.name}</span>}
         </div>
         <nav className="sections" aria-label="Разделы">
@@ -311,6 +319,20 @@ export function App() {
               {view !== 'ready' && (
                 <input className="find" type="search" value={query} placeholder="Найти по герою, автору или тексту" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
               )}
+              {view === 'hits' && (
+                <>
+                  <button type="button" className="chip" aria-expanded={filtersOpen} aria-controls="feed-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+                    фильтры {filtersOpen ? '▴' : '▾'}
+                  </button>
+                  {/* What narrows the list stays in sight while the filters are folded, and is taken off with one click. */}
+                  {!filtersOpen &&
+                    inForce.map((f) => (
+                      <button key={f.label} type="button" className="chip is-on" title="Снять" aria-label={`Снять: ${f.label}`} onClick={f.off}>
+                        {f.label} ✕
+                      </button>
+                    ))}
+                </>
+              )}
             </div>
 
             {view === 'new' && (
@@ -356,7 +378,7 @@ export function App() {
                   </div>
                 )}
                 {fresh && fresh.cards.length === 0 && <p className="empty">За последние {fresh.hours} ч новых постов не приходило.</p>}
-                {!fresh && !freshError && <p className="empty">Загружаю новые посты…</p>}
+                {!fresh && !freshError && <Loading text="Загружаю новые посты…" />}
               </>
             )}
 
@@ -364,42 +386,43 @@ export function App() {
 
             {view === 'hits' && (
               <>
-                <div className="filters" aria-label="Категории">
-                  <button
-                    type="button"
-                    className={category === null ? 'chip is-on' : 'chip'}
-                    aria-pressed={category === null}
-                    onClick={() => setCategory(null)}
-                  >
-                    все · от {Math.round(feed.niche.minViews / 1000)}k <b>{feed.total}</b>
-                  </button>
-                  {feed.categories.map((c) => (
+                <div id="feed-filters" hidden={!filtersOpen}>
+                  <div className="filters" aria-label="Категории">
                     <button
-                      key={c.slug}
                       type="button"
-                      className={`chip tone-${c.tone}${category === c.slug ? ' is-on' : ''}`}
-                      aria-pressed={category === c.slug}
-                      disabled={c.count === 0}
-                      onClick={() => setCategory(c.slug)}
+                      className={category === null ? 'chip is-on' : 'chip'}
+                      aria-pressed={category === null}
+                      onClick={() => setCategory(null)}
                     >
-                      {c.name} <b>{c.count}</b>
+                      все · от {Math.round(feed.niche.minViews / 1000)}k <b>{feed.total}</b>
                     </button>
-                  ))}
-                </div>
+                    {feed.categories.filter((c) => c.count > 0 || c.slug === category).map((c) => (
+                      <button
+                        key={c.slug}
+                        type="button"
+                        className={`chip tone-${c.tone}${category === c.slug ? ' is-on' : ''}`}
+                        aria-pressed={category === c.slug}
+                        onClick={() => setCategory(c.slug)}
+                      >
+                        {c.name} <b>{c.count}</b>
+                      </button>
+                    ))}
+                  </div>
 
-                <div className="filters" aria-label="Порядок и отбор">
-                  {ORDERS.map((o) => (
-                    <button key={o.id} type="button" className={order === o.id ? 'chip is-on' : 'chip'} aria-pressed={order === o.id} onClick={() => setOrder(o.id)}>
-                      {o.label}
+                  <div className="filters" aria-label="Порядок и отбор">
+                    {ORDERS.map((o) => (
+                      <button key={o.id} type="button" className={order === o.id ? 'chip is-on' : 'chip'} aria-pressed={order === o.id} onClick={() => setOrder(o.id)}>
+                        {o.label}
+                      </button>
+                    ))}
+                    <span className="filters-gap" aria-hidden="true" />
+                    <button type="button" className={only === 'no-thread' ? 'chip is-on' : 'chip'} aria-pressed={only === 'no-thread'} onClick={() => setOnly(only === 'no-thread' ? 'all' : 'no-thread')}>
+                      без нити
                     </button>
-                  ))}
-                  <span className="filters-gap" aria-hidden="true" />
-                  <button type="button" className={only === 'no-thread' ? 'chip is-on' : 'chip'} aria-pressed={only === 'no-thread'} onClick={() => setOnly(only === 'no-thread' ? 'all' : 'no-thread')}>
-                    без нити
-                  </button>
-                  <button type="button" className={only === 'fresh' ? 'chip is-on' : 'chip'} aria-pressed={only === 'fresh'} onClick={() => setOnly(only === 'fresh' ? 'all' : 'fresh')}>
-                    новые залёты
-                  </button>
+                    <button type="button" className={only === 'fresh' ? 'chip is-on' : 'chip'} aria-pressed={only === 'fresh'} onClick={() => setOnly(only === 'fresh' ? 'all' : 'fresh')}>
+                      новые залёты
+                    </button>
+                  </div>
                 </div>
 
                 <details className="links" open={links !== '' || linksState !== null || undefined}>
@@ -457,7 +480,7 @@ export function App() {
           </>
         )}
 
-        {!feed && !loadError && <p className="empty">Загружаю ленту…</p>}
+        {!feed && !loadError && <Loading text="Загружаю ленту…" />}
 
         {leaf.cards && leaf.all && openPost && (
           <PostWindow
