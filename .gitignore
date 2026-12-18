@@ -32,3 +32,5 @@ probe-posts.html
 /sources_backup.txt
 /parser_log.json
 /parser_status.json
+/acc_status.json
+/active_profiles.json

@@ -40,7 +40,22 @@ describe('parseInboxFile', () => {
     assert.equal(p.likes, 8744);
     assert.equal(p.measuredAt, '2026-12-16T10:00:00.000Z');
     assert.equal(p.postedAt, new Date(postTimeFromId(ID)!).toISOString());
-    assert.deepEqual(p.media, { kind: 'image', url: full.media_url });
+    assert.deepEqual(p.media, { kind: 'image', url: `${full.media_url}?name=small` });
+  });
+
+  it('knows the cover of a video by its address, and keeps a picture from elsewhere as it came', () => {
+    const cover = 'https://pbs.twimg.com/amplify_video_thumb/2133652364062056448/img/abc?format=jpg&name=medium';
+    const { posts } = parseInboxFile([{ ...full, media_url: cover }, { ...full, media_url: 'https://example.com/pic.jpg' }]);
+    assert.deepEqual(posts[0]!.media, { kind: 'video', url: cover.replace('medium', 'small') });
+    assert.deepEqual(posts[1]!.media, { kind: 'image', url: 'https://example.com/pic.jpg' });
+  });
+
+  it('takes three zeros under a seen post as "not counted"', () => {
+    const zeros = { likes: 0, reposts: 0, replies: 0 };
+    const { posts } = parseInboxFile([{ ...full, ...zeros }, { ...full, ...zeros, views: 40 }, { ...full, ...zeros, replies: 2 }]);
+    assert.deepEqual([posts[0]!.likes, posts[0]!.reposts, posts[0]!.replies], [null, null, null]);
+    assert.equal(posts[1]!.likes, 0);
+    assert.deepEqual([posts[2]!.likes, posts[2]!.replies], [0, 2]);
   });
 
   it('accepts an object with a posts array', () => {
@@ -92,6 +107,8 @@ it('what the page prints around a post is dropped, its own words stay', () => {
   }
   assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\n${body}\n${foot}`, 'kaivo0x'), { text: body, cut: false });
   assert.deepEqual(postOwnText(`Kaivo\n@Kaivo0x\nFollow\n${foot}`, 'Kaivo0x'), { text: '', cut: false });
+  // A collector may drop the name and keep the handle, and stop right after the first counter.
+  assert.deepEqual(postOwnText(`@Kaivo0x\nFollow\n${body}\n02:45\n9:18 PM · Dec 17, 2026\n·\n11.1K`, 'Kaivo0x'), { text: body, cut: false });
 });
 
 it('a copy that stopped halfway is marked as cut', () => {

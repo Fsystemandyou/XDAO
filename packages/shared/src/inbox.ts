@@ -1,4 +1,4 @@
-import type { RawPost } from './collect';
+import { parseMedia, type RawPost } from './collect';
 import { parsePostUrl, postTimeFromId } from './postUrl';
 
 /**
@@ -18,6 +18,9 @@ export interface InboxParse {
   /** One line per skipped item, saying which and why. */
   errors: string[];
 }
+
+/** From this many views on, zero likes, reposts and replies together are taken as "not counted". */
+const UNCOUNTED_FROM = 1000;
 
 function asNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -41,11 +44,12 @@ const FOOTER = /(?:\n\d{1,2}:\d{2}(?:\s*\/\s*\d{1,2}:\d{2})?)?(?:\nLast edited)?
  * of a fan or parody account, and at
  * the end the date, the counters and "Reply". Only the post's own words are kept. Without the date
  * at the end the copy stopped halfway, so such a text is marked as cut.
+ * The author's name above the handle may be missing: a collector may drop it and keep the rest.
  * A text that does not begin with the author's header is left exactly as it came.
  */
 export function postOwnText(text: string, handle: string): { text: string; cut: boolean } {
   const plain = text.replace(/\r\n/g, '\n');
-  const header = new RegExp(`^\\s*(?:[^\\n]*\\n){1,2}@${handle}\\n(?:Follow(?:ing)?\\n)?(?:(?:Fan|Parody|Commentary) account\\n)?`, 'i').exec(plain);
+  const header = new RegExp(`^\\s*(?:[^\\n]*\\n){0,2}@${handle}\\n(?:Follow(?:ing)?\\n)?(?:(?:Fan|Parody|Commentary) account\\n)?`, 'i').exec(plain);
   if (!header) return { text, cut: false };
   const body = plain.slice(header[0].length);
   // A post of a picture alone begins with the date at once.
@@ -77,8 +81,15 @@ function parseOne(item: unknown, index: number): { post?: RawPost; error?: strin
   if (postedMs === null) return { error: `${where} (${parsed.url}): из ссылки не читается время публикации` };
 
   const mediaUrl = pick(obj, 'media_url', 'mediaUrl', 'image', 'media');
+  // X's own pictures are asked for in a small size, and the cover of a video is known by its address.
   const media =
-    typeof mediaUrl === 'string' && /^https?:\/\//.test(mediaUrl) ? ({ kind: 'image', url: mediaUrl } as const) : null;
+    typeof mediaUrl === 'string' && /^https?:\/\//.test(mediaUrl) ? (parseMedia(mediaUrl, false) ?? ({ kind: 'image', url: mediaUrl } as const)) : null;
+
+  const likes = asNumber(pick(obj, 'likes', 'like_count'));
+  const reposts = asNumber(pick(obj, 'reposts', 'retweets', 'repost_count'));
+  const replies = asNumber(pick(obj, 'replies', 'reply_count'));
+  // A post people have seen a thousand times has some answer to it: three zeros mean nobody counted.
+  const uncounted = views >= UNCOUNTED_FROM && likes === 0 && reposts === 0 && replies === 0;
 
   return {
     post: {
@@ -89,9 +100,9 @@ function parseOne(item: unknown, index: number): { post?: RawPost; error?: strin
       ...(cut ? { textCut: true } : {}),
       postedAt: new Date(postedMs).toISOString(),
       views,
-      likes: asNumber(pick(obj, 'likes', 'like_count')),
-      reposts: asNumber(pick(obj, 'reposts', 'retweets', 'repost_count')),
-      replies: asNumber(pick(obj, 'replies', 'reply_count')),
+      likes: uncounted ? null : likes,
+      reposts: uncounted ? null : reposts,
+      replies: uncounted ? null : replies,
       measuredAt: new Date(measuredMs).toISOString(),
       media,
     },
