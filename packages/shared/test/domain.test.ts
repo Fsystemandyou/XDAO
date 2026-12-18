@@ -25,11 +25,35 @@ import {
   sameName,
   screenCandidate,
   tempoPerHour,
+  gainOver,
   type CandidateFacts,
 } from '../src/index';
 
 const NOW = new Date('2026-12-11T12:00:00Z');
 const at = (hoursBack: number) => new Date(NOW.getTime() - hoursBack * 3_600_000).toISOString();
+
+describe('gainOver', () => {
+  it('is null with fewer than two measurements or a span too short to say', () => {
+    assert.equal(gainOver([]), null);
+    assert.equal(gainOver([{ at: at(0), views: 10 }]), null);
+    assert.equal(gainOver([{ at: at(0.1), views: 10 }, { at: at(0), views: 90 }]), null);
+  });
+
+  it('counts from the oldest measurement of the last day', () => {
+    const known = [
+      { at: at(40), views: 100_000 },
+      { at: at(20), views: 300_000 },
+      { at: at(2.5), views: 650_000 },
+      { at: at(0), views: 700_000 },
+    ];
+    assert.deepEqual(gainOver(known), { views: 400_000, hours: 20 });
+  });
+
+  it('falls back to the measurement before the day and never goes below zero', () => {
+    assert.deepEqual(gainOver([{ at: at(50), views: 900 }, { at: at(0), views: 1900 }]), { views: 1000, hours: 50 });
+    assert.deepEqual(gainOver([{ at: at(3), views: 12_200_000 }, { at: at(0), views: 12_150_000 }]), { views: 0, hours: 3 });
+  });
+});
 
 describe('tempoPerHour', () => {
   it('is null with fewer than two measurements', () => {

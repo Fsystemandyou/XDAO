@@ -55,7 +55,7 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
     <article className="card hero-card" onClick={opensCard(onRead)}>
       <div className="shot-box">
         {ready ? (
-          <CardClip className="hero-video" src={clipUrl(c)} />
+          <CardClip className="hero-video" src={clipUrl(c)} poster={posterUrl(c)} seconds={c.clip!.file.durationS} />
         ) : c.imageUrl ? (
           <img className="hero-video" src={c.imageUrl.replace('?width=160', '?width=640')} alt="" loading="lazy" />
         ) : (
@@ -115,6 +115,7 @@ function ClipNote({ c }: { c: ThreadCandidate }) {
 }
 
 /** The player must not show the old file after the clip was cut anew, so the address changes with the file. */
+export const posterUrl = (c: ThreadCandidate) => `/api/clips/${c.clip!.file.clipId}/poster?v=${c.clip!.startS}-${c.clip!.endS}-${c.clip!.file.bytes ?? 0}`;
 export const clipUrl = (c: ThreadCandidate) => `/api/clips/${c.clip!.file.clipId}/file?v=${c.clip!.startS}-${c.clip!.endS}-${c.clip!.file.bytes ?? 0}`;
 
 interface DetailProps {
@@ -128,6 +129,8 @@ interface DetailProps {
   marks?: ReactNode;
   /** Set where the post can be put away. */
   aside?: ReactNode;
+  /** How the topic and the published post are doing. */
+  numbers?: ReactNode;
   onStep?: (by: 1 | -1) => void;
 }
 
@@ -135,7 +138,7 @@ interface DetailProps {
  * Everything about one hero. Under the name: what it takes to publish, in the order it is done. Below: the text with
  * its own buttons on the left, the clip with its own on the right. Arrows go to the neighbours.
  */
-export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, onStep }: DetailProps) {
+export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, numbers, onStep }: DetailProps) {
   useEffect(() => {
     if (!onStep) return;
     const key = (e: KeyboardEvent) => {
@@ -167,6 +170,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, onS
       </div>
       <h2 className="post-title">{c.name}</h2>
       <Elsewhere c={c} />
+      {numbers}
       {c.postText && (
         <div className="publish">
           <CopyButton text={c.postText} />

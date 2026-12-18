@@ -14,6 +14,7 @@ import {
 } from './collect/overview';
 import { loadAnalytics } from './analytics';
 import { Auth, SESSION_COOKIE, clearedCookie, needsSession, readCookie, sessionCookie, startupProblem } from './auth';
+import { clipPoster, sweepPosters } from './clips/poster';
 import { loadClipStyle, previewStyle, readLogo, saveLogo } from './clips/stylist';
 import { dropOwn, OWN_MAX_BYTES, receive, TooBig } from './clips/own';
 import { config } from './config';
@@ -407,6 +408,16 @@ app.get('/api/clips/:id/file', async (req, reply) => {
   return reply.header('content-length', file.bytes).send(createReadStream(file.path));
 });
 
+/** A still of the cut clip: what a card shows until the clip is played. */
+app.get('/api/clips/:id/poster', async (req, reply) => {
+  const id = Number((req.params as { id: string }).id);
+  const file = Number.isInteger(id) ? await clipFile(id) : null;
+  const poster = file && existsSync(file.path) ? await clipPoster(file) : null;
+  if (!poster) return reply.code(404).send({ error: 'Кадр клипа не получился.' });
+  // The address changes with the file, so the browser may keep the picture.
+  return reply.header('content-type', 'image/jpeg').header('cache-control', 'private, max-age=86400').send(createReadStream(poster));
+});
+
 /** One archive per hero: the clip, the text of the post and a note with the sources. */
 app.get('/api/candidates/:id/package', async (req, reply) => {
   const id = Number((req.params as { id: string }).id);
@@ -462,6 +473,7 @@ try {
   const applied = await migrate();
   if (applied.length) app.log.info(`Применены миграции: ${applied.join(', ')}`);
   await app.listen({ port: config.port, host: config.host });
+  void sweepPosters().then((n) => n > 0 && app.log.info(`Убрано кадров от клипов, которых больше нет: ${n}`));
 } catch (err) {
   app.log.error(err);
   await pool.end();

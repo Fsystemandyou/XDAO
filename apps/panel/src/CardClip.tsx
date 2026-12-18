@@ -1,19 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+
+const length = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
 
 /**
- * A clip on a card. A list may hold dozens of them, so the file is asked for only when the card comes near the screen,
- * and the player's buttons come with the first frame: until then the browser would keep redrawing its "loading" circle.
+ * A clip on a card. A list may hold dozens of them, so a card shows a still, a picture like any other, and the player
+ * with the file itself comes only when the clip is pressed.
  */
-export function CardClip({ src, className }: { src: string; className: string }) {
-  const box = useRef<HTMLVideoElement>(null);
-  const [near, setNear] = useState(false);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    if (near || !box.current) return;
-    const watch = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && setNear(true), { rootMargin: '300px' });
-    watch.observe(box.current);
-    return () => watch.disconnect();
-  }, [near]);
-  const show = () => setReady(true);
-  return <video ref={box} className={className} src={near ? src : undefined} controls={ready} preload="metadata" onLoadedData={show} onLoadedMetadata={show} onError={show} />;
+export function CardClip({ src, poster, seconds, className }: { src: string; poster: string; seconds?: number | null; className: string }) {
+  const [playing, setPlaying] = useState(false);
+  const [broken, setBroken] = useState(false);
+  if (playing) return <video className={className} src={src} controls autoPlay preload="auto" />;
+  return (
+    <button type="button" className={`${className} clip-poster`} aria-label="Включить клип" onClick={() => setPlaying(true)}>
+      {!broken && <img src={poster} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />}
+      <span className="shot-play" aria-hidden="true">
+        ▶
+      </span>
+      {seconds != null && seconds > 0 && <span className="clip-length">{length(seconds)}</span>}
+    </button>
+  );
 }

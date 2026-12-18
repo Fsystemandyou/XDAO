@@ -1,6 +1,7 @@
 import type { PostJob, Remark } from './writing';
 import type { PostMedia } from './collect';
 import type { ClipStyle } from './clipstyle';
+import type { Gain } from './tempo';
 
 /** Colour group of a category chip: "warm" is used for money and divorce topics. */
 export type CategoryTone = 'warm' | 'cool';
@@ -63,6 +64,8 @@ export interface FeedCard {
   hitAt: string | null;
   /** Views gained per hour, null until there are two measurements. */
   tempoPerHour: number | null;
+  /** Views gained over the last day of measurements; null until there are two. */
+  gain: Gain | null;
   /** View counts over time, oldest first. Drawn as a sparkline. */
   spark: number[];
   hero: HeroInfo | null;
@@ -328,6 +331,7 @@ export interface PostTopic {
   author: string;
   views: number;
   tempoPerHour: number | null;
+  gain: Gain | null;
   measuredAt: string;
 }
 
@@ -336,6 +340,7 @@ export interface OwnPost {
   author: string;
   views: number | null;
   tempoPerHour: number | null;
+  gain: Gain | null;
   measuredAt: string | null;
 }
 

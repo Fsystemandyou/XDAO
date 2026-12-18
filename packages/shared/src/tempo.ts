@@ -39,3 +39,27 @@ export function tempoPerHour(
   // View counters can dip slightly between measurements; never report a negative tempo.
   return Math.max(0, Math.round(gained / (spanMs / HOUR_MS)));
 }
+
+/** What a post gained over the hours it was watched, a day at most. */
+export interface Gain {
+  views: number;
+  /** The span the views were gained over, to a tenth of an hour. */
+  hours: number;
+}
+
+/**
+ * Views gained since the oldest measurement of the last `lookbackHours`. A post measured rarely is compared with its
+ * measurement before that, and `hours` says how long ago it was. Null on the same terms as the tempo.
+ */
+export function gainOver(snapshots: Snapshot[], lookbackHours = 24, minSpanMinutes = 10): Gain | null {
+  const sorted = snapshots
+    .map((s) => ({ t: Date.parse(s.at), views: s.views }))
+    .filter((s) => Number.isFinite(s.t))
+    .sort((a, b) => a.t - b.t);
+  const last = sorted.pop();
+  if (!last || sorted.length === 0) return null;
+  const base = sorted.find((s) => s.t >= last.t - lookbackHours * HOUR_MS) ?? sorted[sorted.length - 1]!;
+  const spanMs = last.t - base.t;
+  if (spanMs < minSpanMinutes * 60_000) return null;
+  return { views: Math.max(0, last.views - base.views), hours: Math.round(spanMs / (HOUR_MS / 10)) / 10 };
+}

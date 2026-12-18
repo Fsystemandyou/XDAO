@@ -1,6 +1,7 @@
 import { agoLabel, compactNumber, MINOR_BLOCK_REASON } from '@xdao/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Shot, Story, type AnyCard, type RunState } from './Card';
+import { gainLabel, gainShare, spanLabel } from './Metrics';
 
 const viewsOf = (card: AnyCard) => (card.views === null ? '—' : compactNumber(card.views));
 
@@ -105,6 +106,13 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
               <div>
                 <dt>Темп</dt>
                 <dd>{card.tempoPerHour === null ? '—' : `+${compactNumber(card.tempoPerHour)}/ч`}</dd>
+              </div>
+              <div>
+                <dt>{card.gain ? `Рост ${spanLabel(card.gain.hours)}` : 'Рост'}</dt>
+                <dd>
+                  {gainLabel(card)}
+                  {gainShare(card) && <small> {gainShare(card)}</small>}
+                </dd>
               </div>
               <div>
                 <dt>Повторы</dt>

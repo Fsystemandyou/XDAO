@@ -1,5 +1,6 @@
-import { ageLabel, agoLabel, compactNumber, hoursAgo, initials, isStale, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
+import { ageLabel, agoLabel, compactNumber, hoursAgo, initials, isStale, MINOR_BLOCK_REASON, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
 import { useState } from 'react';
+import { Metrics } from './Metrics';
 import { opensCard } from './motion';
 
 /** A hit, or a post from the "новые" tab, which may have no view count and says when it came in. */
@@ -8,27 +9,6 @@ export type AnyCard = FeedCard | FreshCard;
 export interface RunState {
   kind: 'busy' | 'ok' | 'error';
   text: string;
-}
-
-/** Tiny line of view counts over time. Decorative next to the tempo number, so hidden from screen readers. */
-function Spark({ values }: { values: number[] }) {
-  if (values.length < 2) return null;
-  const w = 44;
-  const h = 14;
-  const min = Math.min(...values);
-  const span = Math.max(1, Math.max(...values) - min);
-  const points = values
-    .map((v, i) => {
-      const x = (i / (values.length - 1)) * w;
-      const y = h - 1 - ((v - min) / span) * (h - 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  return (
-    <svg className="spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
-      <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.25" />
-    </svg>
-  );
 }
 
 const STATE_NOTE: Record<FreshState, string> = {
@@ -124,21 +104,14 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
   // A stopped thread gave nothing to open: offer a new search instead.
   const thread = card.story && card.story.threadStatus !== 'failed' ? card.story : null;
   const stale = isStale(card.measuredAt, new Date());
+  const [whyOpen, setWhyOpen] = useState(false);
 
   return (
     <article className="card feed-card" onClick={opensCard(() => onOpen(card.postId))}>
       <div className="shot-box">
         <Shot card={card} onClick={() => onOpen(card.postId)} label={`Открыть пост: ${card.hero?.name ?? '@' + card.author}`} />
-        <p className="shot-views">
-          <strong>{card.views === null ? '—' : compactNumber(card.views)}</strong> просм.
-        </p>
-        {card.tempoPerHour !== null && (
-          <p className="shot-tempo">
-            темп +{compactNumber(card.tempoPerHour)}/ч
-            <Spark values={card.spark} />
-          </p>
-        )}
       </div>
+      <Metrics n={card} />
 
       <div className="who">
         <h2>{card.hero?.name ?? 'Герой не определён'}</h2>
@@ -200,6 +173,19 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
       )}
 
       <footer className="card-foot">
+        {card.blockedReason && (
+          // The reason is long and the same on many cards: a mark says it, the words come on demand.
+          <button
+            type="button"
+            className={card.blockedReason === MINOR_BLOCK_REASON ? 'fact fact-alert why-btn' : 'fact fact-quiet why-btn'}
+            title={card.blockedReason}
+            aria-expanded={whyOpen}
+            onClick={() => setWhyOpen(!whyOpen)}
+          >
+            {card.blockedReason === MINOR_BLOCK_REASON ? 'нить закрыта' : 'ещё не размечен'} {whyOpen ? '−' : '?'}
+          </button>
+        )}
+        {card.blockedReason && whyOpen && <p className={card.blockedReason === MINOR_BLOCK_REASON ? 'run-note is-error' : 'run-note'}>{card.blockedReason}</p>}
         <div className="post-buttons">
           <button type="button" className="btn" onClick={() => onOpen(card.postId)}>
             О чём история
@@ -214,7 +200,6 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
             </button>
           )}
         </div>
-        {card.blockedReason && <p className="run-note is-error">{card.blockedReason}</p>}
         {run && (
           <p className={`run-note is-${run.kind}`} role="status">
             {run.text}

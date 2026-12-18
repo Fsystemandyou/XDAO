@@ -1,4 +1,4 @@
-import { tempoPerHour } from './tempo';
+import { gainOver, tempoPerHour } from './tempo';
 import type { PostMedia } from './collect';
 import type { CardStory, CategoryCount, CategoryInfo, FeedCard, FreshCard, FreshState, HeroInfo, NicheInfo, Snapshot } from './types';
 
@@ -71,6 +71,7 @@ function anyCard(row: FeedRow, snapshots: Snapshot[], minViews: number): Omit<Fr
     measuredAt: last?.at ?? null,
     hitAt: sorted.find((s) => s.views >= minViews)?.at ?? null,
     tempoPerHour: tempoPerHour(sorted),
+    gain: gainOver(sorted),
     spark: sorted.slice(-SPARK_POINTS).map((s) => s.views),
     hero: row.hero,
     category: row.category,

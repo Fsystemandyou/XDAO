@@ -10,7 +10,7 @@ function draft(threadId: number, tempo: number | null, hero: object = {}, rest: 
     hidden: false,
     plot: null,
     createdAt: now.toISOString(),
-    topic: { url: 'https://x.com/a/status/1', author: 'a', views: 500_000, tempoPerHour: tempo, measuredAt: '2026-12-17T11:00:00Z' },
+    topic: { url: 'https://x.com/a/status/1', author: 'a', views: 500_000, tempoPerHour: tempo, gain: null, measuredAt: '2026-12-17T11:00:00Z' },
     hero: { id: ++id, postText: 'text', postedAt: null, checked: true, remarks: [], job: null, clip: { file: { state: 'ready' } }, xCheck: { state: 'clear', checkedAt: null, posts: [] }, ...hero },
     ...rest,
   } as unknown as PostDraft;
@@ -40,7 +40,7 @@ describe('what to publish today', () => {
       draft(7, 999),
       draft(8, null),
       draft(9, 5000, {}, { topic: null }),
-      draft(10, 5000, {}, { topic: { url: '', author: 'a', views: 1, tempoPerHour: 5000, measuredAt: '2026-12-17T05:00:00Z' } }),
+      draft(10, 5000, {}, { topic: { url: '', author: 'a', views: 1, tempoPerHour: 5000, gain: null, measuredAt: '2026-12-17T05:00:00Z' } }),
     ];
     assert.deepEqual(publishQueue(out, 100_000, now), { ready: [], almost: [] });
   });

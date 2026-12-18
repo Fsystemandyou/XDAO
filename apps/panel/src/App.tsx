@@ -1,5 +1,5 @@
 import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshResponse } from '@xdao/shared';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
 import { Login } from './Login';
 import { Loading, Mark, Wordmark } from './Logo';
@@ -36,6 +36,31 @@ const SECTIONS: { label: string; id: Section }[] = [
   { label: 'Сбор', id: 'accounts' },
   { label: 'Аналитика', id: 'analytics' },
 ];
+
+/** A small list that drops from its name and closes on a press outside or Escape. */
+function Menu({ label, children }: { label: string; children: ReactNode }) {
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const outside = (e: Event) => {
+      if (box.current?.open && e.target instanceof Node && !box.current.contains(e.target)) box.current.open = false;
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && box.current) box.current.open = false;
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+  return (
+    <details className="menu" ref={box}>
+      <summary>{label}</summary>
+      <div className="menu-box">{children}</div>
+    </details>
+  );
+}
 
 const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
 
@@ -226,8 +251,32 @@ export function App() {
         <div className="brand">
           <Mark className="brand-mark" />
           <Wordmark className="brand-name" />
-          {feed && <span className="brand-niche">{feed.niche.name}</span>}
         </div>
+        {/* What is set once and seldom touched: out of the way, under the niche's name. */}
+        <Menu label={feed?.niche.name ?? 'Настройки'}>
+          {feed && (
+            <div className="menu-item">
+              <span className="foot-label">Порог залёта</span>
+              <span>
+                от {compactNumber(feed.niche.minViews)} просмотров за {feed.niche.windowHours} ч
+              </span>
+              {!isDemo && <Rules niche={feed.niche} onChange={load} />}
+            </div>
+          )}
+          <div className="menu-item">
+            <span className="foot-label">Анимации</span>
+            <button type="button" className="link-btn" aria-pressed={motion !== 'off'} onClick={() => setMotion(motion === 'off' ? 'on' : 'off')}>
+              {motion === 'off' ? 'выключены, включить' : 'включены, выключить'}
+            </button>
+          </div>
+          {passwordOn && (
+            <div className="menu-item">
+              <button type="button" className="link-btn" onClick={() => void logout().finally(() => setSession('out'))}>
+                Выйти из панели
+              </button>
+            </div>
+          )}
+        </Menu>
         <nav className="sections" aria-label="Разделы">
           {SECTIONS.map((s) => (
             <button
@@ -241,19 +290,7 @@ export function App() {
             </button>
           ))}
         </nav>
-        <button type="button" className="quiet-btn motion-switch" aria-pressed={motion !== 'off'} onClick={() => setMotion(motion === 'off' ? 'on' : 'off')}>
-          Анимации {motion === 'off' ? 'выкл' : 'вкл'}
-        </button>
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
-        {passwordOn && (
-          <button
-            type="button"
-            className="section logout"
-            onClick={() => void logout().finally(() => setSession('out'))}
-          >
-            Выйти
-          </button>
-        )}
       </header>
 
       {section === 'posts' && <Posts open={idOf(route[1])} view={postsViewOf(route[1])} />}
@@ -268,7 +305,6 @@ export function App() {
               от {compactNumber(feed.niche.minViews)} просмотров за {feed.niche.windowHours} ч: <b>{feed.total}</b>
             </p>
           )}
-          {feed && view !== 'ready' && !isDemo && <Rules niche={feed.niche} onChange={load} />}
         </div>
 
         {loadError && (

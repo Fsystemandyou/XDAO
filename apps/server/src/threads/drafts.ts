@@ -1,5 +1,5 @@
 /** The "Посты" section: every hero whose post is written, from all threads of the niche. */
-import { parsePostUrl, postTimeFromId, tempoPerHour, type OwnPost, type PostDraft, type PostTopic } from '@xdao/shared';
+import { gainOver, parsePostUrl, postTimeFromId, tempoPerHour, type OwnPost, type PostDraft, type PostTopic } from '@xdao/shared';
 import { pool, withTransaction } from '../db';
 import { loadSnapshots } from '../feed';
 import { queryCandidates, toCandidate, type CandidateRow } from './results';
@@ -55,7 +55,7 @@ async function loadTopics(threadIds: number[]): Promise<Map<number, PostTopic>> 
   for (const r of rows) {
     const known = snapshots.get(r.post_id) ?? [];
     const last = known.at(-1);
-    if (last) topics.set(r.thread_id, { url: r.url, author: r.author_handle, views: last.views, tempoPerHour: tempoPerHour(known), measuredAt: last.at });
+    if (last) topics.set(r.thread_id, { url: r.url, author: r.author_handle, views: last.views, tempoPerHour: tempoPerHour(known), gain: gainOver(known), measuredAt: last.at });
   }
   return topics;
 }
@@ -72,7 +72,7 @@ async function loadOwn(candidateIds: number[]): Promise<Map<number, OwnPost>> {
     rows.map((r) => {
       const known = snapshots.get(r.post_id) ?? [];
       const last = known.at(-1);
-      return [r.candidate_id, { url: r.url, author: r.author_handle, views: last?.views ?? null, tempoPerHour: tempoPerHour(known), measuredAt: last?.at ?? null }];
+      return [r.candidate_id, { url: r.url, author: r.author_handle, views: last?.views ?? null, tempoPerHour: tempoPerHour(known), gain: gainOver(known), measuredAt: last?.at ?? null }];
     }),
   );
 }

@@ -1,13 +1,15 @@
 import { agoLabel, compactNumber, countWord, isClipJob, publishQueue, type PostDraft } from '@xdao/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { askAllChecks, askAllWrites, askCheck, fetchPosts, isDemo, setHidden, setPosted, stopQueue } from './api';
-import { ComposeLink, clipUrl, HeroDetail, useCopy } from './Threads';
+import { ComposeLink, clipUrl, HeroDetail, posterUrl, useCopy } from './Threads';
 import { searchOnX } from './links';
 import { go } from './route';
 import { isOpen, StylePicker, useAsk, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
 import { opensCard } from './motion';
 import { CardClip } from './CardClip';
+import { useKept } from './kept';
+import { gainLabel, gainShare, Metrics, spanLabel, Steps, tempoLabel, type Numbers } from './Metrics';
 
 /** The lists of the section in the order of work; each has its own address, #/posts/<id>. */
 const VIEWS = [
@@ -52,17 +54,46 @@ interface ItemProps {
   onCheck?: () => void;
 }
 
-/** How the published post is doing. */
-function Own({ post }: { post: PostDraft }) {
-  const { own } = post;
-  if (!own) return null;
+/** Whose numbers these are and how old: one line, never two. */
+function NumbersCap({ label, url, author, measuredAt }: { label: string; url: string; author: string; measuredAt: string | null }) {
   return (
-    <p className="row-meta">
-      <a href={own.url} target="_blank" rel="noreferrer">
-        ваш пост
-      </a>
-      {own.views === null ? ': просмотры скоро прочитаются' : `: ${compactNumber(own.views)} просмотров${own.tempoPerHour ? ` · +${compactNumber(own.tempoPerHour)}/ч` : ''} · замер ${agoLabel(own.measuredAt!)}`}
+    <p className="metrics-cap">
+      <span>
+        {label}{' '}
+        <a href={url} target="_blank" rel="noreferrer">
+          @{author}
+        </a>
+      </span>
+      <span>{measuredAt ? `замер ${agoLabel(measuredAt)}` : 'ещё не читался'}</span>
     </p>
+  );
+}
+
+/** How the published post is doing, and under it the topic it grew from; for a draft, the topic alone. */
+function PostNumbers({ post }: { post: PostDraft }) {
+  const { own, topic } = post;
+  if (!own && !topic) return null;
+  return (
+    <div className="numbers">
+      {own && (
+        <>
+          <NumbersCap label="ваш пост" url={own.url} author={own.author} measuredAt={own.measuredAt} />
+          <Metrics n={own} />
+        </>
+      )}
+      {topic && (
+        <>
+          <NumbersCap label="тема" url={topic.url} author={topic.author} measuredAt={topic.measuredAt} />
+          {own ? (
+            <p className="metrics-line">
+              {compactNumber(topic.views)} · {tempoLabel(topic)}/ч · {gainLabel(topic)} {topic.gain && spanLabel(topic.gain.hours)}
+            </p>
+          ) : (
+            <Metrics n={topic} />
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -141,7 +172,7 @@ function Marks({ post, busy, onPosted }: Pick<ItemProps, 'post' | 'busy' | 'onPo
 }
 
 function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }: ItemProps & { onChange: () => void }) {
-  const { hero, topic } = post;
+  const { hero } = post;
   const { copied, copy } = useCopy();
   const file = hero.clip?.file;
 
@@ -154,28 +185,20 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
         {hero.postText && <HideButton post={post} busy={busy} onHidden={onHidden} className="quiet-btn" />}
       </div>
       <h2>
-        <button type="button" className="post-name" onClick={onOpen}>
+        <button type="button" className="post-name" title={hero.name} onClick={onOpen}>
           {hero.name}
         </button>
       </h2>
-      <Own post={post} />
-      {topic?.tempoPerHour != null && (
-        <p className="row-meta">
-          тема: <a href={topic.url} target="_blank" rel="noreferrer">@{topic.author}</a> · {compactNumber(topic.views)} · +{compactNumber(topic.tempoPerHour)}/ч · замер {agoLabel(topic.measuredAt)}
-        </p>
-      )}
       {!isDemo && file?.state === 'ready' ? (
-        // The fragment makes the browser show a frame from inside the clip instead of a black box.
-        <CardClip className="post-video" src={`${clipUrl(hero)}#t=0.5`} />
+        <CardClip className="post-video" src={clipUrl(hero)} poster={posterUrl(hero)} seconds={file.durationS} />
       ) : (
         <p className="post-video is-none">{hero.clip ? 'файл клипа не готов' : 'без клипа'}</p>
       )}
+      <PostNumbers post={post} />
+      <Steps c={hero} />
       <p className={hero.postText ? 'post post-lines' : 'post'}>{hero.postText ?? hero.story}</p>
       <div className="facts">
         <Warning post={post} />
-        {hero.remarks.length > 0 && <span className="fact fact-warn">есть замечания: {hero.remarks.length}</span>}
-        {hero.postText && !hero.checked && <span className="fact fact-warn">не сверено с фактами</span>}
-        {hero.postText && isOpen(hero) && <span className="fact">{hero.job!.kind === 'check' ? (hero.job!.state === 'queued' ? 'ждёт сверки' : 'сверяется') : 'идёт работа'}</span>}
       </div>
       {!hero.postText && <WriteBox c={hero} onChange={onChange} onOpenPost={onOpen} />}
       <div className="post-buttons">
@@ -203,6 +226,75 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
       </div>
       {copied === 'failed' && <p className="run-note is-error">Браузер не дал скопировать. Откройте пост и выделите текст вручную.</p>}
     </article>
+  );
+}
+
+/** The numbers a list row shows: of the published post once it is read, of the topic until then. */
+const rowNumbers = (p: PostDraft): Numbers | null => (p.own && p.own.views !== null ? p.own : p.topic);
+
+const SORTS = {
+  views: (p: PostDraft) => rowNumbers(p)?.views ?? -1,
+  tempo: (p: PostDraft) => rowNumbers(p)?.tempoPerHour ?? -1,
+  gain: (p: PostDraft) => rowNumbers(p)?.gain?.views ?? -1,
+};
+type Sort = keyof typeof SORTS;
+
+/** A post in one line: thirty of them fit a screen, and the numbers stand in columns to compare. */
+function PostRow({ post, onOpen }: { post: PostDraft; onOpen: () => void }) {
+  const { hero, topic } = post;
+  const n = rowNumbers(post);
+  const own = n !== null && n === post.own;
+  const [broken, setBroken] = useState(false);
+  return (
+    <li className="row is-link prow" onClick={opensCard(onOpen)}>
+      <span className="prow-shot" aria-hidden="true">
+        {!isDemo && hero.clip?.file.state === 'ready' && !broken && <img src={posterUrl(hero)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />}
+      </span>
+      <div className="prow-who">
+        <button type="button" className="post-name" onClick={onOpen}>
+          {hero.name}
+        </button>
+        <p className="row-meta">
+          нить {post.threadId} · {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)}
+          {topic && <> · {own ? 'ваш пост' : `тема @${topic.author}`}</>}
+        </p>
+      </div>
+      <span className="prow-num is-main" data-label="просмотры">
+        {n?.views == null ? '—' : compactNumber(n.views)}
+      </span>
+      <span className={n?.tempoPerHour === 0 ? 'prow-num is-still' : 'prow-num'} data-label="темп">
+        {n ? tempoLabel(n) : '—'}
+        {n?.tempoPerHour != null && <small>/ч</small>}
+      </span>
+      <span className="prow-num" data-label="рост">
+        {n ? gainLabel(n) : '—'}
+        {n && gainShare(n) && <small>{gainShare(n)}</small>}
+      </span>
+      <Steps c={hero} />
+    </li>
+  );
+}
+
+function PostList({ posts, sort, onSort, onOpen }: { posts: PostDraft[]; sort: Sort | null; onSort: (s: Sort | null) => void; onOpen: (p: PostDraft) => void }) {
+  const head = (id: Sort, label: string, title: string) => (
+    <button type="button" className={sort === id ? 'prow-sort is-on' : 'prow-sort'} title={title} aria-pressed={sort === id} onClick={() => onSort(sort === id ? null : id)}>
+      {label} {sort === id && '↓'}
+    </button>
+  );
+  return (
+    <ul className="rows plist">
+      <li className="prow prow-head">
+        <span />
+        <span>герой</span>
+        {head('views', 'просмотры', 'Сверху те, у кого больше просмотров. Ещё одно нажатие вернёт обычный порядок.')}
+        {head('tempo', 'темп', 'Сверху те, что набирают быстрее. Ещё одно нажатие вернёт обычный порядок.')}
+        {head('gain', 'рост', 'Рост просмотров за последние сутки замеров. Сверху те, что выросли сильнее. Ещё одно нажатие вернёт обычный порядок.')}
+        <span>готовность</span>
+      </li>
+      {posts.map((p) => (
+        <PostRow key={p.hero.id} post={p} onOpen={() => onOpen(p)} />
+      ))}
+    </ul>
   );
 }
 
@@ -236,8 +328,12 @@ function Batch({ posts, ready, label, going, note, send, onChange }: { posts: Po
   );
 }
 
-/** Cards drawn at once: each has a video, and the browser asks for all of them. */
+/** Cards drawn at once: each has a picture and a row of buttons. */
 const PAGE = 16;
+/** Rows are light: several pages of cards fit one screen. */
+const LIST_PAGE = 60;
+/** The lists that are looked through, not worked in: a line per post serves them better than a card. */
+const LISTED = new Set<PostsView>(['drafts', 'posted', 'hidden']);
 
 /** Ready posts of all threads in one place: drafts to publish and what is already published. */
 export function Posts({ open, view: viewInAddress }: { open: number | null; view: PostsView | null }) {
@@ -254,6 +350,9 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
   const [busy, setBusy] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
+  const [layout, setLayout] = useKept('posts-layout', 'list');
+  const [sort, setSort] = useState<Sort | null>(null);
+  const asList = LISTED.has(view) && layout === 'list';
 
   const load = useCallback(
     () =>
@@ -297,8 +396,10 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
       lists[hero.clip?.file.state !== 'ready' ? 'noclip' : hero.checked && hero.remarks.length === 0 ? 'ready' : 'check'].push(p);
     }
   }
-  const found = query.trim() ? lists[view].filter((p) => matches(p, query.trim())) : lists[view];
-  const shown = found.slice(0, limit);
+  const matched = query.trim() ? lists[view].filter((p) => matches(p, query.trim())) : lists[view];
+  const found = asList && sort ? [...matched].sort((a, b) => SORTS[sort](b) - SORTS[sort](a)) : matched;
+  const page = asList ? LIST_PAGE : PAGE;
+  const shown = found.slice(0, asList ? Math.max(limit, LIST_PAGE) : limit);
   const step = (by: 1 | -1) => {
     const at = found.findIndex((p) => p.hero.id === open);
     if (at >= 0) go(['posts', found[(at + by + found.length) % found.length]!.hero.id], { replace: true });
@@ -346,6 +447,12 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
           onStep={found.length > 1 && found.some((p) => p.hero.id === current.hero.id) ? step : undefined}
           marks={<Marks post={current} busy={busy === current.hero.id} onPosted={(posted, url) => mark(current.hero.id, () => setPosted(current.hero.id, posted, url))} />}
           aside={<HideButton className="quiet-btn" post={current} busy={busy === current.hero.id} onHidden={(hidden) => void mark(current.hero.id, () => setHidden(current.hero.id, hidden))} />}
+          numbers={
+            <div className="post-numbers">
+              <PostNumbers post={current} />
+              <Steps c={current.hero} names />
+            </div>
+          }
           extra={
             <span className="links-label">
               {current.hero.postedAt ? `запощено ${agoLabel(current.hero.postedAt)}` : current.hero.postText ? 'черновик' : 'текста ещё нет'} · нить {current.threadId}
@@ -373,6 +480,11 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
                 {v.label} <b>{lists[v.id].length}</b>
               </button>
             ))}
+            {LISTED.has(view) && (
+              <button type="button" className="quiet-btn layout-switch" onClick={() => setLayout(asList ? 'cards' : 'list')}>
+                {asList ? 'показать карточками' : 'показать списком'}
+              </button>
+            )}
             <input className="find" type="search" value={query} placeholder="Найти по имени, тексту или сюжету" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
           </div>
           {view === 'write' && <StylePicker />}
@@ -399,7 +511,9 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
             />
           )}
           {view === 'today' && !query.trim() && found.length > 0 && <p className="story-note queue-note">Факты сверены, клип готов, тема ещё растёт. Сверху та, что растёт быстрее.</p>}
-          {shown.length > 0 ? (
+          {shown.length > 0 && asList ? (
+            <PostList posts={shown} sort={sort} onSort={setSort} onOpen={(p) => go(['posts', p.hero.id])} />
+          ) : shown.length > 0 ? (
             <div className="grid">{shown.map((p) => card(p, view === 'check' && !p.hero.checked))}</div>
           ) : view === 'today' && !query.trim() && queue.almost.length > 0 ? (
             <p className="empty">Полностью готовых постов по растущим темам сейчас нет. Ближайшие ниже.</p>
@@ -414,8 +528,8 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
             </>
           )}
           {found.length > shown.length && (
-            <button type="button" className="btn more-btn" onClick={() => setLimit(limit + PAGE)}>
-              Показать ещё {Math.min(PAGE, found.length - shown.length)}
+            <button type="button" className="btn more-btn" onClick={() => setLimit(shown.length + page)}>
+              Показать ещё {Math.min(page, found.length - shown.length)}
             </button>
           )}
         </>

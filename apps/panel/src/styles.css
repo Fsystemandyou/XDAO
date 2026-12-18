@@ -95,10 +95,6 @@ a:hover {
   height: 30px;
 }
 
-.brand-niche {
-  color: var(--dim);
-}
-
 .brand-name {
   flex: none;
   width: 86px;
@@ -338,9 +334,6 @@ h1 {
     justify-content: space-between;
     gap: 10px;
     height: 44px;
-  }
-  .topbar .logout {
-    min-height: 32px;
   }
   .page {
     padding: 20px 16px 48px;
@@ -996,14 +989,6 @@ button.section.is-current {
   }
 }
 
-.logout {
-  margin-left: auto;
-}
-
-.demo-flag + .logout {
-  margin-left: 0;
-}
-
 /* ---------- hero card: X check, clip file, post text ---------- */
 
 .card-part {
@@ -1337,36 +1322,6 @@ a.quiet-btn {
   color: #000;
   background: var(--bone);
   clip-path: var(--diamond);
-}
-
-.shot-views,
-.shot-tempo {
-  position: absolute;
-  margin: 0;
-  padding: 4px 8px;
-  font-family: var(--sans);
-  font-size: 12px;
-  background: rgba(0, 0, 0, 0.8);
-  pointer-events: none;
-}
-
-.shot-views {
-  left: 1px;
-  bottom: 1px;
-}
-
-.shot-views strong {
-  font-family: var(--display);
-  font-size: 17px;
-  font-weight: 500;
-}
-
-.shot-tempo {
-  top: 1px;
-  left: 1px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
 }
 
 .feed-card .who {
@@ -2235,17 +2190,6 @@ a.fact:hover {
   height: 1080px;
 }
 
-.motion-switch {
-  margin-left: auto;
-  font-size: 12.5px;
-  color: var(--dim);
-}
-
-.motion-switch ~ .logout,
-.motion-switch ~ .demo-flag {
-  margin-left: 0;
-}
-
 .brand-mark {
   transition: transform 0.3s var(--swift);
 }
@@ -2421,4 +2365,590 @@ html[data-motion='off'] *::before,
 html[data-motion='off'] *::after {
   animation: none !important;
   transition: none !important;
+}
+
+/* ---------- the numbers of a post ---------- */
+
+/* Views, pace and gain: the three numbers a post is judged by. They stand in the same place on every card. */
+.metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 1.25fr);
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--line);
+}
+
+.metric {
+  min-width: 0;
+  padding: 7px 9px 8px;
+  border-left: 1px solid var(--line);
+}
+
+.metric:first-child {
+  border-left: 0;
+}
+
+.metric dt {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.metric dt .spark {
+  flex: none;
+  color: var(--muted);
+}
+
+/* The share of the gain stands beside its label: the number below keeps the whole width. */
+.metric dt b {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.metric.is-hot dt,
+.metric.is-hot dt b {
+  color: var(--bone);
+}
+
+.metric dd {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 3px 0 0;
+  overflow: hidden;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.metric dd small,
+.prow-num small {
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.metric.is-main dd {
+  font-size: 20px;
+  line-height: 1;
+  padding-top: 2px;
+  letter-spacing: -0.01em;
+}
+
+/* Grew by a quarter or more in a day: look here first. */
+.metric.is-hot {
+  background: var(--hatch);
+}
+
+.metric.is-still dd,
+.prow-num.is-still {
+  color: var(--dim);
+}
+
+.numbers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.metrics-cap {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.metrics-cap span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metrics-cap span:last-child {
+  flex: none;
+  color: var(--dim);
+}
+
+.metrics-line {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.window-numbers dd small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- how far a post has come ---------- */
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.steps ol {
+  display: flex;
+  flex: 0 0 92px;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  flex: 1;
+  height: 7px;
+  border: 1px solid var(--line-strong);
+}
+
+.step.is-done {
+  background: var(--bone);
+  border-color: var(--bone);
+}
+
+/* Begun and not finished: half. */
+.step.is-going {
+  border-color: var(--bone);
+  background: linear-gradient(90deg, var(--bone) 50%, transparent 50%);
+}
+
+/* Done, but asks for a look. */
+.step.is-warn {
+  border-color: var(--bone);
+  background: repeating-linear-gradient(135deg, var(--bone) 0 2px, transparent 2px 4px);
+}
+
+.steps-next {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.steps-next.is-ready {
+  color: var(--bone);
+  font-weight: 600;
+}
+
+/* On the page of one post every mark is signed. */
+.steps.has-names {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.steps.has-names ol {
+  flex: 1 1 300px;
+  max-width: 440px;
+  gap: 4px;
+}
+
+.steps.has-names .step {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: auto;
+  border: 0;
+  background: none;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.steps.has-names .step::before {
+  content: '';
+  height: 7px;
+  border: 1px solid var(--line-strong);
+}
+
+.steps.has-names .step:not(.is-todo) {
+  color: var(--bone);
+}
+
+.steps.has-names .step.is-done::before {
+  background: var(--bone);
+  border-color: var(--bone);
+}
+
+.steps.has-names .step.is-going::before {
+  border-color: var(--bone);
+  background: linear-gradient(90deg, var(--bone) 50%, transparent 50%);
+}
+
+.steps.has-names .step.is-warn::before {
+  border-color: var(--bone);
+  background: repeating-linear-gradient(135deg, var(--bone) 0 2px, transparent 2px 4px);
+}
+
+.post-numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+  align-items: end;
+  gap: 14px 32px;
+  margin: 0 0 16px;
+}
+
+.post-numbers:not(:has(.numbers)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 760px) {
+  .post-numbers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- the still of a clip ---------- */
+
+.clip-poster {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.clip-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.clip-length {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.2;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+video.post-video {
+  object-fit: contain;
+}
+
+/* ---------- cards of one height ---------- */
+
+.post-card h2 {
+  width: 100%;
+}
+
+.post-card .post-name,
+.prow-who .post-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.post-card .post {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.why-btn {
+  margin-bottom: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.why-btn + .run-note {
+  margin: 0 0 10px;
+}
+
+/* ---------- posts as a list ---------- */
+
+.plist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plist .prow {
+  display: grid;
+  grid-template-areas: none;
+  grid-template-columns: 64px minmax(170px, 1.5fr) 84px 84px 128px minmax(200px, 1fr);
+  column-gap: 18px;
+  align-items: center;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.plist .prow > * {
+  grid-area: auto;
+  min-width: 0;
+}
+
+/* The numbers stand in columns: a row that moved aside under the pointer would break them. */
+.plist .prow.is-link:hover {
+  padding-left: 4px;
+}
+
+.prow-shot {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line);
+}
+
+.prow-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.prow-who .post-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.prow-who .row-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prow-num {
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.prow-num.is-main {
+  font-size: 15px;
+}
+
+.prow-num small {
+  margin-left: 5px;
+}
+
+.plist .prow-head {
+  padding-block: 7px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.prow-sort {
+  justify-self: end;
+  padding: 0;
+  font-size: 12px;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.prow-sort.is-on,
+.prow-sort:hover {
+  color: var(--bone);
+}
+
+.layout-switch {
+  padding: 6px 0;
+}
+
+@media (max-width: 760px) {
+  .plist .prow {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+  .plist .prow-head,
+  .prow-shot {
+    display: none;
+  }
+  .plist .prow-who,
+  .plist .prow > .steps {
+    grid-column: 1 / -1;
+  }
+  .prow-num {
+    text-align: left;
+  }
+  .prow-num::before {
+    content: attr(data-label);
+    display: block;
+    font-family: var(--sans);
+    font-weight: 400;
+    font-size: 11px;
+    color: var(--dim);
+  }
+}
+
+/* ---------- the publishing row stays in sight ---------- */
+
+/* A long text is read to its end with the buttons still at hand. On a phone the row is too tall for that. */
+@media (min-width: 621px) {
+  .publish {
+    position: sticky;
+    top: 64px;
+    z-index: 4;
+  }
+}
+
+@media (min-width: 621px) and (max-width: 960px) {
+  .publish {
+    top: 0;
+  }
+}
+
+/* ---------- the menu under the niche's name ---------- */
+
+.menu {
+  position: relative;
+  margin-left: -22px;
+}
+
+.menu summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  color: var(--dim);
+  list-style: none;
+  cursor: pointer;
+}
+
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  clip-path: var(--diamond);
+}
+
+.menu summary:hover,
+.menu[open] summary {
+  color: var(--bone);
+}
+
+.menu-box {
+  position: absolute;
+  top: calc(100% + 15px);
+  left: 0;
+  z-index: 7;
+  width: 310px;
+  padding: 2px 14px;
+  white-space: normal;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+.menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 12px 0;
+  font-size: 13.5px;
+  border-bottom: 1px solid var(--line);
+}
+
+.menu-item:last-child {
+  border-bottom: 0;
+}
+
+.menu-item .foot-label {
+  margin: 0;
+}
+
+.menu-box .inline-form {
+  margin-top: 6px;
+}
+
+.menu-box .inline-form label {
+  flex: 1 1 120px;
+}
+
+.menu-box .inline-form input[type='number'] {
+  width: 100%;
+}
+
+/* ---------- a phone: the sections under the thumb ---------- */
+
+@media (max-width: 960px) {
+  /* A menu that drops from the bar must not be cut by it. */
+  .topbar:has(.sections) {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar:has(.sections) {
+    position: relative;
+    flex-wrap: nowrap;
+    height: 52px;
+    padding-top: 0;
+  }
+  .topbar .sections {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 6;
+    order: 0;
+    flex: none;
+    gap: 0;
+    height: auto;
+    padding: 0 4px env(safe-area-inset-bottom);
+    background: var(--ink);
+    border-top: 1px solid var(--line);
+  }
+  .topbar .section {
+    flex: 1;
+    justify-content: center;
+    min-height: 54px;
+    margin: 0;
+    font-size: 13px;
+    border-bottom: 0;
+  }
+  .section::after {
+    inset: -1px 24% auto;
+  }
+  .shell {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+  .menu {
+    position: static;
+    margin-left: auto;
+  }
+  .menu-box {
+    top: 52px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+
+@media (hover: hover) {
+  .card .clip-poster img {
+    filter: grayscale(1);
+  }
+  .card:hover .clip-poster img,
+  .card:focus-within .clip-poster img {
+    filter: none;
+  }
 }
