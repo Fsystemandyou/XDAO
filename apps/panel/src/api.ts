@@ -27,6 +27,9 @@ import {
   type ThreadCandidate,
   type ThreadDetail, type ThreadLog,
   type ThreadSummary,
+  type EditLook,
+  type VideoEdit,
+  type VideosResponse,
 } from '@xdao/shared';
 
 /** Demo mode: the panel runs without a server and shows invented data. */
@@ -401,6 +404,54 @@ export async function sendClipFile(candidateId: number, file: File, edges: { sta
   const res = await fetch(`/api/candidates/${candidateId}/clip-file${query}`, { method: 'POST', headers: { 'content-type': 'application/x-clip' }, body: file });
   return res.ok ? null : readError(res);
 }
+
+/* ---------- the tab "Видео" ---------- */
+
+export async function fetchVideos(): Promise<VideosResponse> {
+  if (isDemo) return { videos: [], presets: [], logo: null, canHear: false, canHook: false };
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as VideosResponse;
+}
+
+/** Both give the video's number, or the server's refusal in words. */
+export async function addVideoLink(url: string): Promise<{ id: number } | string> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos/link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+  return res.ok ? ((await res.json()) as { id: number }) : readError(res);
+}
+
+/** `onShare`: per cent of the file sent. Only this older way of sending tells it. */
+export function addVideoFile(file: File, onShare: (percent: number) => void): Promise<{ id: number } | string> {
+  if (isDemo) return Promise.resolve(DEMO_REFUSAL);
+  if (file.size > 2 * 1024 ** 3) return Promise.resolve('Файл больше 2 ГБ. Вырежьте нужную часть и загрузите её.');
+  return new Promise((resolve, reject) => {
+    const sent = new XMLHttpRequest();
+    sent.open('POST', `/api/niches/${encodeURIComponent(nicheSlug)}/videos/file?${new URLSearchParams({ name: file.name })}`);
+    sent.setRequestHeader('content-type', 'application/x-clip');
+    sent.upload.onprogress = (e) => e.lengthComputable && onShare(Math.floor((e.loaded / e.total) * 100));
+    sent.onerror = () => reject(new Error('Сервер панели не отвечает.'));
+    sent.onload = () => {
+      const res = new Response(sent.responseText, { status: sent.status });
+      (res.ok ? (res.json() as Promise<{ id: number }>) : readError(res)).then(resolve, reject);
+    };
+    sent.send(file);
+  });
+}
+
+export const askVideo = (id: number, edit: VideoEdit) => ask(`/api/videos/${id}/make`, edit);
+/** Has the model look at the first seconds and think up a hook by the operator's words. */
+export const askVideoHook = (id: number, want: { ask: string; startS: number; seconds: number; speed: number }) => ask(`/api/videos/${id}/hook`, want);
+export const cancelVideo = (id: number) => ask(`/api/videos/${id}/cancel`);
+export const removeVideo = (id: number) => ask(`/api/videos/${id}/remove`);
+export const saveVideoPreset = (name: string, look: EditLook) => ask(`/api/niches/${encodeURIComponent(nicheSlug)}/video-presets`, { name, look });
+export const dropVideoPreset = (id: number) => ask(`/api/video-presets/${id}/remove`);
+
+/** `name` changes with every new result, so the browser never shows the old file from its memory. */
+export const videoUrl = (id: number, what: 'source' | 'result' | 'poster', name = '') => `/api/videos/${id}/${what}?${new URLSearchParams({ v: name })}`;
+/** One frame of the video as it will look with these settings. */
+export const videoPreviewUrl = (id: number, edit: VideoEdit, atS: number, logo: string | null) =>
+  `/api/videos/${id}/preview?${new URLSearchParams({ at: atS.toFixed(1), edit: JSON.stringify(edit), logo: logo ?? '' })}`;
 
 export async function fetchFacts(candidateId: number): Promise<Dossier> {
   const res = await fetch(`/api/candidates/${candidateId}/facts`);

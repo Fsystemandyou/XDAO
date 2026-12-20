@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
  *   #/threads          the threads       #/threads/14/46         hero 46 of thread 14
  *   #/posts            the posts         #/posts/46              the post about hero 46
  *   #/posts/check        one of its lists, see VIEWS in Posts.tsx
+ *   #/videos            the videos being edited   #/videos/7   one of them
  *   #/ours              our accounts      #/ours/3               account 3 and its posts
  *   #/ours/3/works       what works on it   #/ours/3/<post>       one post and why it did as it did
  *   #/accounts, #/analytics

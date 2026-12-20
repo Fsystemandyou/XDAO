@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { MEASURES, type AccountPost, type Measure, type PeerPost, type PostVerdict } from '@xdao/shared';
 import { buildFacts } from '../src/ours/facts';
 import { choosePeers, sideOf } from '../src/ours/peers';
-import { readPostsAnswer, readProfileAnswer, readSecondAnswer, readStatus, videoCopy } from '../src/ours/profile';
+import { bestVideo, readPostsAnswer, readProfileAnswer, readSecondAnswer, readStatus, videoCopy } from '../src/ours/profile';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 const hoursBack = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -45,6 +45,17 @@ test('the small copy of a video is taken, and only from the server of X', () => 
   assert.equal(videoCopy({ formats: [copy(2_000_000), copy(300_000), copy(800_000)] }), 'https://video.twimg.com/800000.mp4');
   assert.equal(videoCopy({ formats: [copy(300_000)] }), 'https://video.twimg.com/300000.mp4');
   assert.equal(videoCopy({ formats: [copy(800_000, 'example.com')], url: 'https://example.com/a.mp4' }), null);
+});
+
+test('for editing the best copy of the first video is taken, and only from the server of X', () => {
+  const copy = (rate: number, host = 'video.twimg.com') => ({ container: 'mp4', bitrate: rate, url: `https://${host}/${rate}.mp4` });
+  const post = (...all: object[]) => ({ media: { all } });
+  assert.equal(bestVideo(post({ type: 'photo' }, { type: 'video', formats: [copy(2_000_000), copy(9_000_000, 'example.com'), copy(300_000)] })), 'https://video.twimg.com/2000000.mp4');
+  assert.equal(bestVideo(post({ type: 'gif', formats: [], url: 'https://video.twimg.com/g.mp4' })), 'https://video.twimg.com/g.mp4');
+  assert.equal(bestVideo(post({ type: 'video', formats: [copy(25_000_000), copy(10_000_000)] })), 'https://video.twimg.com/10000000.mp4', 'not the 4K one');
+  assert.equal(bestVideo({ media: {}, quote: post({ type: 'video', formats: [copy(800_000)] }) }), 'https://video.twimg.com/800000.mp4', 'the quoted post has it');
+  assert.equal(bestVideo(post({ type: 'photo' })), null);
+  assert.equal(bestVideo(null), null);
 });
 
 test('the second service names only the posts of the account itself', () => {

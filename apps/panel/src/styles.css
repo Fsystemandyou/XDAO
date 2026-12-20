@@ -3998,3 +3998,142 @@ details.learned {
 .niche-of {
   color: var(--bone);
 }
+
+/* ---------- the tab "Видео" ---------- */
+
+.video-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.video-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  text-align: left;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.video-tile:hover {
+  border-color: var(--line-strong);
+}
+
+.video-tile b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.video-still {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.video-still img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.video-back {
+  margin-bottom: 14px;
+}
+
+.video-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  margin-bottom: 14px;
+}
+
+.video-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.video-result video,
+.video-editor .styler-view video {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin-bottom: 8px;
+  background: #000;
+}
+
+.video-editor .styler-view img {
+  max-height: 520px;
+}
+
+.video-editor .styler-view {
+  align-self: start;
+}
+
+.video-editor .foot-label:not(:first-child) {
+  margin: 8px 0 0;
+}
+
+.video-title {
+  width: 100%;
+  padding: 9px 11px;
+  font: 14px var(--sans);
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  resize: vertical;
+}
+
+.video-drop {
+  align-self: flex-start;
+}
+
+.video-hook {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+}
+
+.video-hook-texts summary {
+  cursor: pointer;
+}
+
+.video-hook-texts label {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.video-hook-texts input,
+.video-hook-texts textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  font: 13px var(--sans);
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+/* Six sections under the thumb: each takes as much as its word needs. */
+@media (max-width: 420px) {
+  .topbar .section {
+    flex: 1 1 auto;
+    font-size: 12px;
+  }
+}

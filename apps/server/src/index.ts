@@ -38,6 +38,8 @@ import { loadLearned } from './ours/learned';
 import { askCheck, askAllChecks, askAllWrites, stopQueue, askAllClips, askClip, askOwnClip, clipRefusal, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
 import { listThreads, loadThread } from './threads/results';
 import { stopThread } from './threads/runner';
+import { videoRoutes } from './videos/routes';
+import { runVideos, stopVideos } from './videos/videos';
 
 const unsafe = startupProblem(config.host, config.panelPassword, config.trustProxy);
 if (unsafe) {
@@ -596,6 +598,8 @@ app.get('/api/threads/:id', async (req, reply) => {
   return thread ?? reply.code(404).send({ error: 'Нить не найдена.' });
 });
 
+videoRoutes(app, clipFileOnly);
+
 // In production the same process serves the built panel.
 if (existsSync(config.panelDist)) {
   await app.register(fastifyStatic, {
@@ -616,6 +620,7 @@ if (existsSync(config.panelDist)) {
 
 async function shutdown(signal: string) {
   app.log.info(`${signal}: останавливаюсь`);
+  stopVideos();
   await app.close();
   await pool.end();
   process.exit(0);
@@ -627,6 +632,7 @@ try {
   const applied = await migrate();
   if (applied.length) app.log.info(`Применены миграции: ${applied.join(', ')}`);
   await app.listen({ port: config.port, host: config.host });
+  void runVideos();
   void sweepPosters().then((n) => n > 0 && app.log.info(`Убрано кадров от клипов, которых больше нет: ${n}`));
 } catch (err) {
   app.log.error(err);

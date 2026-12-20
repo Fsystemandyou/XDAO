@@ -56,8 +56,11 @@ export function run(command: string, args: string[], timeoutMs: number, envName:
 
 
 /** Length of the operator's own file in seconds; null when it is not a video. */
-export async function ownLength(id: string): Promise<number | null> {
-  const probed = await run(config.ffprobeCommand, probeArgs(ownPath(id), true), 60_000, 'FFPROBE_COMMAND');
+export const ownLength = (id: string): Promise<number | null> => fileLength(ownPath(id));
+
+/** The same for any file that came from outside. */
+export async function fileLength(path: string): Promise<number | null> {
+  const probed = await run(config.ffprobeCommand, probeArgs(path, true), 60_000, 'FFPROBE_COMMAND');
   try {
     const json = JSON.parse(probed.stdout) as { streams?: { codec_type?: string }[] };
     const probe = parseProbe(json);
@@ -67,7 +70,7 @@ export async function ownLength(id: string): Promise<number | null> {
     return null;
   }
   // A video written by a browser as it was recorded has no length in its head: the time of its last frame is the length.
-  const times = await run(config.ffprobeCommand, lastFrameArgs(ownPath(id)), 60_000, 'FFPROBE_COMMAND');
+  const times = await run(config.ffprobeCommand, lastFrameArgs(path), 60_000, 'FFPROBE_COMMAND');
   const last = Math.max(0, ...times.stdout.split(/\s+/).map(Number).filter(Number.isFinite));
   return last > 0 ? last : null;
 }

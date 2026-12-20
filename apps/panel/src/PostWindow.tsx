@@ -2,6 +2,7 @@ import { agoLabel, compactNumber, MINOR_BLOCK_REASON } from '@xdao/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Shot, Story, type AnyCard, type RunState } from './Card';
 import { gainLabel, gainShare, spanLabel } from './Metrics';
+import { ToVideo } from './Videos';
 
 const viewsOf = (card: AnyCard) => (card.views === null ? '—' : compactNumber(card.views));
 
@@ -174,6 +175,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
               <a className="btn" href={card.url} target="_blank" rel="noreferrer">
                 Открыть в X
               </a>
+              {card.media?.kind === 'video' && <ToVideo key={card.postId} url={card.url} />}
             </div>
             {card.blockedReason && <p className="run-note is-error">{card.blockedReason}</p>}
             {run && (

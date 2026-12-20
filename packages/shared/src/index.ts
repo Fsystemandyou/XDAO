@@ -24,6 +24,8 @@ export * from './whisper';
 export * from './xcheck';
 export * from './clipfile';
 export * from './clipstyle';
+export * from './videoedit';
+export * from './videohook';
 export * from './posttext';
 export * from './look';
 export * from './face';

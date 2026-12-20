@@ -22,10 +22,8 @@ export const ownPath = (id: string, dir = uploadsDir()) => join(dir, basename(id
 
 export class TooBig extends Error {}
 
-/** Writes the file as it comes and returns what to call it. Nothing is left behind when it did not come whole. */
-export async function receive(candidateId: number, body: Readable, dir = uploadsDir(), maxBytes = OWN_MAX_BYTES, source: { youtubeId: string; startS: number } | null = null): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  const id = `${OWN_FILE}${candidateId}-${Date.now()}${source ? recordedFrom(source.youtubeId, source.startS) : ''}.video`;
+/** Writes what comes to the disk as it comes. Nothing is left behind when it did not come whole. */
+export async function writeWhole(body: Readable, path: string, maxBytes: number): Promise<void> {
   let bytes = 0;
   const count = new Transform({
     transform(chunk: Buffer, _encoding, done) {
@@ -35,11 +33,18 @@ export async function receive(candidateId: number, body: Readable, dir = uploads
     },
   });
   try {
-    await pipeline(body, count, createWriteStream(ownPath(id, dir)));
+    await pipeline(body, count, createWriteStream(path));
   } catch (err) {
-    await dropOwn(id, dir);
+    await rm(path, { force: true }).catch(() => undefined);
     throw err;
   }
+}
+
+/** Takes the operator's file for a hero and returns what to call it. */
+export async function receive(candidateId: number, body: Readable, dir = uploadsDir(), maxBytes = OWN_MAX_BYTES, source: { youtubeId: string; startS: number } | null = null): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const id = `${OWN_FILE}${candidateId}-${Date.now()}${source ? recordedFrom(source.youtubeId, source.startS) : ''}.video`;
+  await writeWhole(body, ownPath(id, dir), maxBytes);
   return id;
 }
 

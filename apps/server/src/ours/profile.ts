@@ -50,17 +50,38 @@ export function readProfileAnswer(raw: unknown, handle: string): ProfileReading 
   return { kind: user.protected === true ? 'closed' : 'profile', profile };
 }
 
-/** The smallest copy that still shows faces and captions. Only X's own video server is taken. */
-export function videoCopy(media: Record<string, unknown>): string | null {
-  const ours = (v: unknown): string | null => {
-    const url = str(v);
-    return url && /^https:\/\/video\.twimg\.com\//.test(url) ? url : null;
-  };
-  const copies = (Array.isArray(media.formats) ? media.formats : [])
+/** Only X's own video server is taken. */
+const onVideoServer = (v: unknown): string | null => {
+  const url = str(v);
+  return url && /^https:\/\/video\.twimg\.com\//.test(url) ? url : null;
+};
+
+/** The copies of a video as MP4 files, the smallest first. */
+const copiesOf = (media: Record<string, unknown>) =>
+  (Array.isArray(media.formats) ? media.formats : [])
     .map(obj)
-    .flatMap((f) => (f && f.container === 'mp4' && ours(f.url) ? [{ url: ours(f.url)!, rate: num(f.bitrate) ?? 0 }] : []))
+    .flatMap((f) => (f && f.container === 'mp4' && onVideoServer(f.url) ? [{ url: onVideoServer(f.url)!, rate: num(f.bitrate) ?? 0 }] : []))
     .sort((a, b) => a.rate - b.rate);
-  return (copies.find((c) => c.rate >= 600_000) ?? copies.at(-1))?.url ?? ours(media.url);
+
+/** The smallest copy that still shows faces and captions. */
+export function videoCopy(media: Record<string, unknown>): string | null {
+  const copies = copiesOf(media);
+  return (copies.find((c) => c.rate >= 600_000) ?? copies.at(-1))?.url ?? onVideoServer(media.url);
+}
+
+/** Above this stands the 4K copy: several times the size, and the finished file is never larger than Full HD. */
+const FULL_HD_RATE = 12_000_000;
+
+/** The first video of a post in its best copy, or that of the post it quotes; null when neither has one. */
+export function bestVideo(status: unknown): string | null {
+  const all = obj(obj(status)?.media)?.all;
+  const media = (Array.isArray(all) ? all : []).map(obj).find((m) => m?.type === 'video' || m?.type === 'gif');
+  if (media) {
+    const copies = copiesOf(media);
+    return (copies.filter((c) => c.rate <= FULL_HD_RATE).at(-1) ?? copies[0])?.url ?? onVideoServer(media.url);
+  }
+  const quoted = obj(obj(status)?.quote);
+  return quoted ? bestVideo({ media: quoted.media }) : null;
 }
 
 /** One post as the second version of the service gives it, also inside a profile. Null when it is not a post. */
@@ -154,6 +175,18 @@ export async function askSecond(handle: string): Promise<ReturnType<typeof readS
 export async function askPosts(handle: string, cursor: string | null = null): Promise<PostsReading> {
   const got = await ask(`/2/profile/${encodeURIComponent(handle)}/statuses?count=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
   return 'raw' in got ? readPostsAnswer(got.raw, handle, new Date()) : { kind: 'trouble', ...got };
+}
+
+/** The address of a post's video. Throws with the reason when it cannot be learned. */
+export async function askBestVideo(postId: string): Promise<string> {
+  if (!config.postReadUrl) throw new Error('Чтение постов по ссылке выключено (POST_READ_URL). Загрузите видео файлом.');
+  const got = await ask(`/2/status/${encodeURIComponent(postId)}`);
+  if (!('raw' in got)) throw new Error(`Пост сейчас не читается (${got.reason}). Попробуйте позже или загрузите видео файлом.`);
+  const status = obj(got.raw)?.status;
+  if (str(obj(status)?.id) !== postId) throw new Error('Пост не найден: он удалён, закрыт или сервис его не отдаёт.');
+  const url = bestVideo(status);
+  if (!url) throw new Error('В этом посте нет видео.');
+  return url;
 }
 
 /** One post with its counts and its video. Null when it cannot be read now. */

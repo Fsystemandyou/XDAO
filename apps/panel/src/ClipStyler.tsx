@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { askStyle, fetchClipStyle, logoUrl, previewUrl, uploadLogo } from './api';
 import { FAILED, isOpen, Progress, useAsk } from './Writing';
 
-const PLACES: { id: LogoPlace; name: string }[] = [
+export const PLACES: { id: LogoPlace; name: string }[] = [
   { id: 'none', name: 'нет' },
   { id: 'tl', name: '↖ слева сверху' },
   { id: 'tr', name: '↗ справа сверху' },
@@ -13,7 +13,7 @@ const PLACES: { id: LogoPlace; name: string }[] = [
 ];
 
 /** The last settled value: a slider on the move does not ask for a frame at every step. */
-function useSettled<T>(value: T, ms: number): T {
+export function useSettled<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), ms);
@@ -22,7 +22,7 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-function Slider({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+export function Slider({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
   return (
     <label className="styler-slider">
       <span>{label}</span>

@@ -16,6 +16,7 @@ const PREVIEW_TIMEOUT_MS = 20_000;
 const LOGO_MAX_SIDE = 4000;
 
 const logoDir = () => join(config.mediaDir, 'logo');
+export const logoPath = (name: string) => join(logoDir(), basename(name));
 
 interface CleanClip {
   path: string;
@@ -48,7 +49,7 @@ export async function cleanClip(clipId: number): Promise<CleanClip | null> {
     height: row.height,
     durationS: Number(row.duration_s ?? 0),
     dressed: row.clean_name ? basename(row.file_name) : null,
-    logo: row.logo_name ? join(logoDir(), basename(row.logo_name)) : null,
+    logo: row.logo_name ? logoPath(row.logo_name) : null,
   };
 }
 

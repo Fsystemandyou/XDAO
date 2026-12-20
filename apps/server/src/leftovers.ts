@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Working folders of this project in the temp directory: cuts, frames, subtitles, model calls, previews of a look, copies of the database. */
-const OURS = /^xdao-(cut|look|subs|llm|style|copies|hear)-/;
+const OURS = /^xdao-(cut|look|subs|llm|style|copies|hear|video)-/;
 /** No job runs this long, so an older folder was left by a program that was killed. */
 const OLD_MS = 6 * 3600_000;
 

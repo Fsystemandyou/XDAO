@@ -17,6 +17,7 @@ import { go, idOf, leave, useRoute, type Route } from './route';
 import { Rules } from './Rules';
 import { Threads } from './Threads';
 import { Todo } from './Todo';
+import { Videos } from './Videos';
 
 type View = 'hits' | 'old' | 'new' | 'ready';
 
@@ -32,11 +33,12 @@ const ORDERS: { id: FeedOrder; label: string }[] = [
 /** Before the first "seen" the hits of the last half a day count as new. */
 const FIRST_LOOK_MS = 12 * 3_600_000;
 
-type Section = 'today' | 'posts' | 'ours' | 'accounts' | 'analytics';
+type Section = 'today' | 'posts' | 'videos' | 'ours' | 'accounts' | 'analytics';
 
 const SECTIONS: { label: string; id: Section }[] = [
   { label: 'Сегодня', id: 'today' },
   { label: 'Посты', id: 'posts' },
+  { label: 'Видео', id: 'videos' },
   { label: 'Аккаунты', id: 'ours' },
   { label: 'Сбор', id: 'accounts' },
   { label: 'Аналитика', id: 'analytics' },
@@ -67,7 +69,7 @@ function Menu({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'ours' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
+const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'videos' || route[0] === 'ours' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
 
 function summarize(created: number, rejected: { input: string; reason: string }[]): RunState {
   if (created === 0) {
@@ -373,6 +375,11 @@ export function App() {
       {section === 'posts' && (
         <Guard place={route.join('/')} where="посты">
           <Posts open={idOf(route[1])} view={postsViewOf(route[1])} />
+        </Guard>
+      )}
+      {section === 'videos' && (
+        <Guard place={route.join('/')} where="видео">
+          <Videos route={route} />
         </Guard>
       )}
       {section === 'ours' && (
