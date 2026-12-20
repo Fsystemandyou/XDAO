@@ -1,5 +1,5 @@
 /** The addresses of the tab "Видео". */
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteShorthandOptions } from 'fastify';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import { TooBig } from '../clips/own';
 import { pool } from '../db';
 import { findNiche } from '../feed';
 import { byteRange } from '../range';
+import { clipFile, clipFileName } from '../threads/package';
 import { addFile, addPost, askHook, askMake, cancelVideo, listVideos, previewVideo, removePreset, removeVideo, savePreset, videoFile } from './videos';
 
 const idOf = (req: FastifyRequest): number | null => {
@@ -37,6 +38,16 @@ export function videoRoutes(app: FastifyInstance, fileOnly: RouteShorthandOption
     const body = z.object({ url: z.string().max(500) }).safeParse(req.body);
     const id = body.success ? await addPost(niche.id, body.data.url) : null;
     return id === null ? bad(reply, 'Нужна ссылка на пост в X, например https://x.com/имя/status/123. Ролик с YouTube загрузите файлом.') : { id };
+  });
+
+  /** A hero's ready clip: a copy of it is edited here, the clip itself stays as it is. */
+  app.post('/api/niches/:slug/videos/clip', async (req, reply) => {
+    const niche = await nicheOf(req);
+    if (!niche) return reply.code(404).send(NO_NICHE);
+    const body = z.object({ clipId: z.number().int().positive().max(2_147_483_647) }).safeParse(req.body);
+    const clip = body.success ? await clipFile(body.data.clipId) : null;
+    if (!body.success || !clip || !existsSync(clip.path)) return reply.code(404).send({ error: 'Файл клипа не найден.' });
+    return { id: await addFile(niche.id, tidy(await clipFileName(body.data.clipId)), createReadStream(clip.path)) };
   });
 
   app.post('/api/niches/:slug/videos/file', fileOnly, async (req, reply) => {

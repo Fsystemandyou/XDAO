@@ -12,6 +12,7 @@ import { CardClip } from './CardClip';
 import { Videos } from './Recorder';
 import { ThreadLog } from './ThreadLog';
 import { PostedCover, PostedStrip } from './Posted';
+import { ToVideo } from './Videos';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -299,7 +300,7 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
                 ? 'Отрезок найден. В боте нажмите «✂️ Порезать», вставьте ссылку, а следующим сообщением таймкоды: бот пришлёт готовый кусок. Края проверьте глазами, ИИ может ошибиться на пару секунд.'
                 : c.canWatch
                   ? 'Таймкоды ИИ ищет сам: смотрит ролики и называет отрезок, который надо скачать. Короткий ролик можно брать целиком.'
-                  : 'Ролики найдены. Чтобы панель сама называла отрезок, вставьте ключ Gemini ниже. Без него отрезок можно найти и записать самому: «Записать отрезок».'
+                  : 'Ролики найдены. Чтобы панель сама называла отрезок, вставьте ключ Gemini ниже. Без него отрезок можно выбрать самому: «Скачать отрезок».'
               : c.clipNote && c.clipState !== 'pending'
                 ? `${clipState(c)} ${c.clipNote === clipState(c) ? '' : c.clipNote}`
                 : 'Ссылок на ролики пока нет: панель ищет их на YouTube по очереди. «Найти ролики» поставит этого героя вперёд.'}
@@ -367,6 +368,9 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
       {clip.showsAction === false && <p className="run-note">{clip.seenNote ?? 'Само событие в ролике не показано, о нём только говорят.'}</p>}
       <span className="foot-label">Клип</span>
       <div className="clip-actions">
+        {clip.file.state === 'ready' && <ToVideo from={{ clipId: clip.file.clipId }} />}
+        {/* With a text written the same button stands beside it, at the top. */}
+        {!c.postText && <DownloadClip c={c} />}
         {clip.file.state === 'ready' && <Trim c={c} player={() => player.current} onChange={onChange} />}
         {clip.file.state === 'ready' && <StyleClip key={clip.file.clipId} c={c} player={() => player.current} onChange={onChange} />}
         <FindClip c={c} onChange={onChange} />
@@ -385,7 +389,7 @@ function megabytes(bytes: number): string {
 function ClipFile({ c }: { c: ThreadCandidate }) {
   const file = c.clip?.file;
   if (!file || file.state === 'none') return <p className="story-note">Файл ещё не вырезан, пока доступен только просмотр на YouTube.</p>;
-  if (file.state === 'error' && c.recordOnly) return <p className="story-note">Место в ролике найдено, но файла нет: сервер ролики не скачивает. Запишите его сами кнопкой «Записать отрезок» ниже.</p>;
+  if (file.state === 'error' && c.recordOnly) return <p className="story-note">Место в ролике найдено, но файла нет: сервер ролики не скачивает. Возьмите его кнопкой «Скачать отрезок» ниже.</p>;
   if (file.state === 'error') {
     return <p className="run-note is-error">Вырезать файл не удалось. {file.note} {file.retrying ? 'Попытка повторится сама.' : 'Больше панель не пробует: найдите другой клип или дайте свой ролик.'}</p>;
   }

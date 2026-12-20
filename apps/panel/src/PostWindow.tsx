@@ -175,7 +175,7 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
               <a className="btn" href={card.url} target="_blank" rel="noreferrer">
                 Открыть в X
               </a>
-              {card.media?.kind === 'video' && <ToVideo key={card.postId} url={card.url} />}
+              {card.media?.kind === 'video' && <ToVideo key={card.postId} from={{ url: card.url }} />}
             </div>
             {card.blockedReason && <p className="run-note is-error">{card.blockedReason}</p>}
             {run && (

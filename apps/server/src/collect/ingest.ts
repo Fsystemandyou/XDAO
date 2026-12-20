@@ -53,6 +53,8 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
         await client.query('update x_posts set media_url = $2, media_kind = $3 where id = $1', [post.id, post.media.url, post.media.kind]);
       }
 
+      if (post.videoS) await client.query('update x_posts set video_s = $2 where id = $1', [post.id, post.videoS]);
+
       if (post.views === null) continue;
       // The measurement time is the one given (an inbox file may carry an older reading); now() otherwise.
       const measured = await client.query(

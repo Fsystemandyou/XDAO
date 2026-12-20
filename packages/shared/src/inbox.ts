@@ -127,6 +127,8 @@ function parseOne(item: unknown, index: number, now: number): { post?: RawPost; 
   // Only X's picture servers: the panel shows the picture, and the operator's browser would open any other address by itself.
   const media = typeof mediaUrl === 'string' ? (parseMedia(mediaUrl, false) ?? (X_PICTURE.test(mediaUrl) ? ({ kind: 'image', url: mediaUrl } as const) : null)) : null;
 
+  const videoS = Number(pick(obj, 'video_s', 'videoS'));
+
   const likes = asCount(pick(obj, 'likes', 'like_count'));
   const reposts = asCount(pick(obj, 'reposts', 'retweets', 'repost_count'));
   const replies = asCount(pick(obj, 'replies', 'reply_count'));
@@ -147,6 +149,7 @@ function parseOne(item: unknown, index: number, now: number): { post?: RawPost; 
       replies: uncounted ? null : replies,
       measuredAt,
       media,
+      ...(videoS > 0 && videoS < 86_400 ? { videoS } : {}),
     },
     ...(early ? { error: `${where} (${parsed.url}): время замера просмотров (views_at) из будущего, взято время приёма. Проверьте часы и часовой пояс сборщика` } : {}),
   };

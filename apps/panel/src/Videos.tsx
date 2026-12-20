@@ -4,7 +4,7 @@ import {
   type HookText, type HookTone, type VideoEdit, type VideoItem, type VideosResponse,
 } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addVideoFile, addVideoLink, askVideo, askVideoHook, cancelVideo, dropVideoPreset, fetchVideos, logoUrl, removeVideo, saveVideoPreset, uploadLogo, videoPreviewUrl, videoUrl } from './api';
+import { addVideoClip, addVideoFile, addVideoLink, askVideo, askVideoHook, cancelVideo, dropVideoPreset, fetchVideos, logoUrl, removeVideo, saveVideoPreset, uploadLogo, videoPreviewUrl, videoUrl } from './api';
 import { PLACES, Slider, useSettled } from './ClipStyler';
 import { leaveTyped, useTyped } from './kept';
 import { go, idOf, leave, type Route } from './route';
@@ -38,7 +38,7 @@ export function Videos({ route }: { route: Route }) {
     <main className="page">
       <div className="title-row">
         <h1>Видео</h1>
-        <p className="title-count">Ссылка или файл → отрезок и монтаж → готовый MP4. Хранится месяц.</p>
+        <p className="title-count">Уникализатор: ссылка или файл → отрезок и монтаж → готовый MP4. Хранится месяц.</p>
       </div>
       {problem && <p className="run-note is-error">{problem}</p>}
       {openId !== null && data ? (
@@ -605,12 +605,12 @@ function Logo({ edit, set, logo, onChange }: PartProps & { logo: string | null }
   );
 }
 
-/** Beside a post with a video: takes the video and opens it in the tab. */
-export function ToVideo({ url }: { url: string }) {
+/** Beside a post with a video or a ready clip: takes the video and opens it in the tab. */
+export function ToVideo({ from }: { from: { url: string } | { clipId: number } }) {
   const { busy, problem, ask } = useAsk(() => undefined);
   const take = () =>
     ask(async () => {
-      const got = await addVideoLink(url);
+      const got = await ('url' in from ? addVideoLink(from.url) : addVideoClip(from.clipId));
       if (typeof got === 'string') return got;
       go(['videos', got.id]);
       return null;
@@ -618,7 +618,7 @@ export function ToVideo({ url }: { url: string }) {
   return (
     <>
       <button type="button" className="btn" disabled={busy} onClick={() => void take()}>
-        Скачать в монтаж
+        {'url' in from ? 'Скачать в уникализатор' : 'В уникализатор'}
       </button>
       {problem && <p className="run-note is-error">{problem}</p>}
     </>

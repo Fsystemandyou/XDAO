@@ -458,6 +458,12 @@ export async function addVideoLink(url: string): Promise<{ id: number } | string
   return res.ok ? ((await res.json()) as { id: number }) : readError(res);
 }
 
+export async function addVideoClip(clipId: number): Promise<{ id: number } | string> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos/clip`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clipId }) });
+  return res.ok ? ((await res.json()) as { id: number }) : readError(res);
+}
+
 /** `onShare`: per cent of the file sent. Only this older way of sending tells it. */
 export function addVideoFile(file: File, onShare: (percent: number) => void): Promise<{ id: number } | string> {
   if (isDemo) return Promise.resolve(DEMO_REFUSAL);

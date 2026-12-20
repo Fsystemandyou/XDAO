@@ -219,6 +219,14 @@ describe('which new posts the intake takes', () => {
     media: null,
   });
 
+  it('keeps the length of a video and drops a senseless one', () => {
+    const at = Date.UTC(2026, 11, 20);
+    const url = `https://x.com/a/status/${((BigInt(at - 3_600_000) - 1288834974657n) << 22n).toString()}`;
+    const read = (video_s: unknown) => parseInboxFile([{ url, text: 'words', views: 5000, views_at: new Date(at).toISOString(), video_s }], at).posts[0]!.videoS;
+    assert.equal(read(61.5), 61.5);
+    for (const bad of [0, -3, 'long', null, undefined, 1e9]) assert.equal(read(bad), undefined, String(bad));
+  });
+
   it('leaves out a new post older than the limit', () => {
     const split = splitForIntake([post('1', 500_000, 4), post('2', 500_000, 2.9)], new Set(), rule);
     assert.deepEqual([split.taken.map((p) => p.id), split.old, split.few], [['2'], 1, 0]);

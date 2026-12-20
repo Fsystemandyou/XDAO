@@ -337,7 +337,7 @@ async function linksDuringRest(busy: number[], room: number): Promise<{ id: numb
     if (toldOfRest.has(c.thread_id) && toldOfRest.get(c.thread_id) === until) continue;
     toldOfRest.set(c.thread_id, until);
     if (until === null) {
-      await note('info', `${youtube.searchResting() ? 'YouTube сейчас отказывает в поиске, ссылки на ролики собираю через веб-поиск' : 'Ищу ролики на YouTube'}. ${watchesNow() ? 'Потом ИИ посмотрит их и назовёт отрезок' : 'Отрезок запишете сами: «Записать отрезок» у ролика'}`, c.thread_id);
+      await note('info', `${youtube.searchResting() ? 'YouTube сейчас отказывает в поиске, ссылки на ролики собираю через веб-поиск' : 'Ищу ролики на YouTube'}. ${watchesNow() ? 'Потом ИИ посмотрит их и назовёт отрезок' : 'Отрезок запишете сами: «Скачать отрезок» у ролика'}`, c.thread_id);
       continue;
     }
     await note('wait', `${youtube.searchResting() ? 'YouTube сейчас отказывает серверу и в поиске, ссылки на ролики собираю через веб-поиск' : 'Ищу ролики на YouTube. Скачивать их на сервер YouTube сейчас не даёт'}, вырезать клипы панель попробует через ${Math.max(1, Math.round((until - Date.now()) / 60_000))} мин`, c.thread_id);

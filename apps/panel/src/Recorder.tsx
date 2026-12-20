@@ -1,6 +1,7 @@
 import { clock, compactNumber, isOwnFile, timecodes, TRIM_MAX_S, TRIM_MIN_S, trimProblem, watchUrl, type ThreadCandidate } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { sendClipFile } from './api';
+import { addVideoFile, sendClipFile } from './api';
+import { go } from './route';
 import { useCopy } from './Threads';
 import { VideoKey } from './VideoKey';
 import { WatchVideos } from './Writing';
@@ -98,19 +99,24 @@ interface Marks {
   to: number | null;
 }
 
+/** A file on the operator's disk, or the stretch opened in the tab "Видео" to be edited. */
+type Goal = 'file' | 'edit';
+
 interface Props {
   c: ThreadCandidate;
   youtubeId: string;
   title: string | null;
   from?: number | null;
   to?: number | null;
+  /** What the stretch is wanted for: done by itself as soon as it is recorded. Without it the operator chooses then. */
+  goal?: Goal;
   /** The marks outlive the window: the list under the hero copies them too. */
   onMarks?: (marks: Marks) => void;
   onClose: () => void;
   onChange: () => void;
 }
 
-export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks, onClose, onChange }: Props) {
+export function Recorder({ c, youtubeId, title, from = null, to = null, goal, onMarks, onClose, onChange }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const { frame, now, shown, broken, command } = usePlayer();
@@ -121,6 +127,8 @@ export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks,
   const [rolling, setRolling] = useState(false);
   const [made, setMade] = useState<{ file: File; url: string; stalled: boolean; silent: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Per cent of the recording already sent to be edited. */
+  const [share, setShare] = useState<number | null>(null);
   const cancel = useRef<(() => void) | null>(null);
   const finish = useRef<(() => void) | null>(null);
 
@@ -220,8 +228,17 @@ export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks,
       const type = (mimeType ?? 'video/webm').split(';')[0]!;
       const file = new File(parts, `youtube-${youtubeId}-${Math.round(start)}.${type.endsWith('mp4') ? 'mp4' : 'webm'}`, { type });
       if (file.size === 0) throw new Said('Запись вышла пустой. Попробуйте ещё раз.');
-      setMade({ file, url: URL.createObjectURL(file), stalled, silent: loudest < 0.004 });
+      const url = URL.createObjectURL(file);
+      const silent = loudest < 0.004;
+      setMade({ file, url, stalled, silent });
       setStep('made');
+      // A recording with something wrong in it is looked at first.
+      if (silent || stalled || !goal) return;
+      if (goal === 'edit') return void (await edit(file));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.name;
+      link.click();
     } catch (err) {
       command('pauseVideo');
       setProblem(refusal(err));
@@ -243,6 +260,20 @@ export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks,
     if (refused === null) return dialog.current?.close();
     setProblem(refused);
     setStep('made');
+  };
+
+  /** The recording is opened in the tab "Видео" to be edited; the hero's clip stays as it was. */
+  const edit = async (file: File) => {
+    setStep('sending');
+    setProblem(null);
+    const got = await addVideoFile(file, setShare).catch(() => 'Сервер панели не отвечает. Запись цела, попробуйте ещё раз.');
+    setShare(null);
+    if (typeof got === 'string') {
+      setProblem(got);
+      return setStep('made');
+    }
+    dialog.current?.close();
+    go(['videos', got.id]);
   };
 
   const here = () => Math.round(now.current.time * 10) / 10;
@@ -325,16 +356,24 @@ export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks,
         {!canRecord() && <p className="run-note is-error">Запись работает в Chrome или Edge на компьютере, когда панель открыта по https.</p>}
         {problem && <p className="run-note is-error" role="alert">{problem}</p>}
         {step === 'choose' && !problem && canRecord() && (
-          <p className="story-note">Найдите в плеере нужное место и нажмите «Начать запись», а когда хватит, «Стоп». Режете ботом: отметьте «Начало здесь» и «Конец здесь», потом в боте «✂️ Порезать», ссылка и следующим сообщением таймкоды. Браузер попросит разрешить запись этой вкладки со звуком. Ролик сам отмотается на несколько секунд назад, чтобы не потерять начало. Если идёт реклама, дайте ей закончиться.</p>
+          <p className="story-note">YouTube не отдаёт файл серверу, поэтому отрезок записывает ваш браузер, пока ролик играет. {moment ? 'Нажмите «Записать» выше и разрешите запись этой вкладки со звуком.' : 'Найдите в плеере нужное место и нажмите «Начать запись», а когда хватит, «Стоп».'} {goal === 'edit' ? 'Потом отрезок сам откроется в уникализаторе.' : goal === 'file' ? 'Потом файл скачается сам.' : 'Потом выберете: к посту, файлом или в уникализатор.'} Режете ботом: отметьте «Начало здесь» и «Конец здесь», потом в боте «✂️ Порезать», ссылка и следующим сообщением таймкоды. Браузер попросит разрешить запись этой вкладки со звуком. Ролик сам отмотается на несколько секунд назад, чтобы не потерять начало. Если идёт реклама, дайте ей закончиться.</p>
         )}
         {made && !recording && (
           <div className="recorder-made">
             <video src={made.url} controls />
-            {made.silent && <p className="run-note is-error">В записи тишина, такой клип панель не возьмёт. Включите звук в плеере и у вкладки, в окне разрешения отметьте «звук вкладки» и запишите заново.</p>}
+            {made.silent && <p className="run-note is-error">В записи тишина, клипом к посту панель такой не возьмёт. Включите звук в плеере и у вкладки, в окне разрешения отметьте «звук вкладки» и запишите заново.</p>}
             {made.stalled && <p className="run-note is-error">Во время записи ролик подгружался, в клипе может быть пауза. Посмотрите его перед отправкой.</p>}
-            <button type="button" className="btn btn-solid" disabled={step === 'sending'} onClick={() => void send()}>
-              {step === 'sending' ? 'Отдаю панели…' : 'Взять этот клип'}
-            </button>
+            <div className="post-actions">
+              <a className={goal === 'file' ? 'btn btn-solid' : 'btn'} href={made.url} download={made.file.name}>
+                Скачать отрезок
+              </a>
+              <button type="button" className={goal === 'edit' ? 'btn btn-solid' : 'btn'} disabled={step === 'sending'} onClick={() => void edit(made.file)}>
+                {share !== null ? `Отправляется: ${share}%` : 'В уникализатор'}
+              </button>
+              <button type="button" className={goal ? 'btn' : 'btn btn-solid'} disabled={step === 'sending'} title="Клип встанет рядом с текстом поста, без монтажа" onClick={() => void send()}>
+                {step === 'sending' && share === null ? 'Отдаю панели…' : 'Взять клипом к посту'}
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -343,10 +382,10 @@ export function Recorder({ c, youtubeId, title, from = null, to = null, onMarks,
 }
 
 /** Puts exactly this text in the clipboard, with not a word around it: it goes into another program. */
-function Copy({ text, label, solid = false }: { text: string; label: string; solid?: boolean }) {
+function Copy({ text, label }: { text: string; label: string }) {
   const { copied, copy } = useCopy(text);
   return (
-    <button type="button" className={solid ? 'btn btn-solid' : 'btn'} onClick={() => copy(text)}>
+    <button type="button" className="btn" onClick={() => copy(text)}>
       {copied === 'yes' ? 'Скопировано' : copied === 'failed' ? 'Не скопировалось, выделите сами' : label}
     </button>
   );
@@ -357,8 +396,8 @@ function LinkAndTimes({ youtubeId, from, to }: Marks & { youtubeId: string }) {
   const times = from !== null && to !== null ? timecodes(from, to) : null;
   return (
     <>
-      <Copy text={watchUrl(youtubeId)} label="Скопировать ссылку" solid={times !== null} />
-      {times && <Copy text={times} label={`Скопировать ${times}`} solid />}
+      <Copy text={watchUrl(youtubeId)} label="Скопировать ссылку" />
+      {times && <Copy text={times} label={`Скопировать ${times}`} />}
     </>
   );
 }
@@ -369,7 +408,7 @@ const whole = (v: ThreadCandidate['videos'][number]) => !v.moment && !v.unfit &&
 
 /** The videos found for the hero: what to open, where in it, and a way to take the stretch here. */
 export function Videos({ c, onChange, onOpen }: { c: ThreadCandidate; onChange: () => void; /** The recorder has been opened or closed: whoever shows the hero must not take him away meanwhile. */ onOpen?: (open: boolean) => void }) {
-  const [open, setOpen] = useState<{ youtubeId: string; title: string | null; from: number | null; to: number | null } | null>(null);
+  const [open, setOpen] = useState<{ youtubeId: string; title: string | null; from: number | null; to: number | null; goal: Goal } | null>(null);
   const [marked, setMarked] = useState<Record<string, Marks>>({});
   // The moment is known and only its file is missing: that one comes first, with its edges.
   const moment = c.clip && c.clip.file.state !== 'ready' && !isOwnFile(c.clip.youtubeId) ? c.clip : null;
@@ -411,16 +450,19 @@ export function Videos({ c, onChange, onOpen }: { c: ThreadCandidate; onChange: 
             {v.moment?.reason && <p className="story-note">{v.moment.reason}{v.moment.quote && ` «${v.moment.quote}»`}</p>}
             {(from === null || to === null) && !v.unfit && v.why && <p className="story-note">{v.why}</p>}
             <div className="post-actions">
-              <LinkAndTimes youtubeId={v.youtubeId} from={from} to={to} />
-              <button type="button" className="btn" onClick={() => setOpen({ ...v, from, to })}>
-                Записать отрезок
+              <button type="button" className="btn btn-solid" onClick={() => setOpen({ ...v, from, to, goal: 'file' })}>
+                Скачать отрезок
               </button>
+              <button type="button" className="btn btn-solid" onClick={() => setOpen({ ...v, from, to, goal: 'edit' })}>
+                В уникализатор
+              </button>
+              <LinkAndTimes youtubeId={v.youtubeId} from={from} to={to} />
             </div>
           </li>
           );
         })}
       </ul>
-      {open && <Recorder c={c} youtubeId={open.youtubeId} title={open.title} from={open.from} to={open.to} onMarks={(m) => setMarked((was) => ({ ...was, [open.youtubeId]: m }))} onClose={() => setOpen(null)} onChange={onChange} />}
+      {open && <Recorder c={c} youtubeId={open.youtubeId} title={open.title} from={open.from} to={open.to} goal={open.goal} onMarks={(m) => setMarked((was) => ({ ...was, [open.youtubeId]: m }))} onClose={() => setOpen(null)} onChange={onChange} />}
     </div>
   );
 }

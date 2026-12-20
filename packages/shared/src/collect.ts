@@ -28,6 +28,8 @@ export interface RawPost {
   measuredAt?: string;
   /** Its picture or the still of its video; null when it has none or the page had not loaded it. */
   media?: PostMedia | null;
+  /** Length of its video in seconds, when the collector knows it. */
+  videoS?: number | null;
 }
 
 export interface PostMedia {
