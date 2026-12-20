@@ -47,10 +47,14 @@ export class DiskCache {
   }
 
   private async prune(): Promise<void> {
-    const files = await Promise.all(
-      (await readdir(this.dir)).filter((f) => f.endsWith('.gz')).map(async (f) => ({ path: join(this.dir, f), at: (await stat(join(this.dir, f))).mtimeMs })),
+    // One file that is busy this moment (Windows holds a file that was just written) must not leave the whole folder unpruned: it is skipped.
+    const all = await Promise.all(
+      (await readdir(this.dir)).filter((f) => f.endsWith('.gz')).map(async (f) => ({ path: join(this.dir, f), at: await stat(join(this.dir, f)).then((s) => s.mtimeMs, () => null) })),
     );
+    const files = all.filter((f): f is { path: string; at: number } => f.at !== null);
     files.sort((a, b) => b.at - a.at);
-    for (const [i, f] of files.entries()) if (i >= this.maxFiles || Date.now() - f.at > this.keepMs) await rm(f.path, { force: true });
+    for (const [i, f] of files.entries()) {
+      if (i >= this.maxFiles || Date.now() - f.at > this.keepMs) await rm(f.path, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined);
+    }
   }
 }

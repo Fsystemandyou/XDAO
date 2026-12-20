@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { articlePart, buildVerifyPrompt, parseLeads, parsePhrases, parseSift, parseVerified, periodOf, personHits, searchPeriods, type LeadPages, type SourcePage } from '../src/index';
+import { articlePart, buildVerifyPrompt, parseLeads, parsePhrases, parseSift, parseVerified, siftRefusals, periodOf, personHits, searchPeriods, type LeadPages, type SourcePage } from '../src/index';
 
 const page = (url: string): SourcePage => ({ url, title: `Title of ${url}`, date: '', text: 'Text of the page.' });
 const item = (name: string, urls: string[]) => ({ name, story: 'История.', year_public: 2017, counterpart: null, involves_minor: false, sources: urls.map((url) => ({ url, title: null })) });
@@ -54,6 +54,11 @@ describe('checking the leads', () => {
   it('throws out only a plain "no"', () => {
     assert.deepEqual(parseSift({ people: [{ name: 'Chris Rock', why: '', fits: false }] }, group).map((g) => g.lead.name), ['Kevin Hart']);
     assert.equal(parseSift('not json', group).length, 2);
+  });
+
+  it('says for the log whom it threw out and why', () => {
+    assert.deepEqual(siftRefusals({ people: [{ name: ' Chris  Rock ', why: 'pages tell\nanother story', fits: false }, { name: 'Kevin Hart', why: 'fits', fits: true }, { name: 'No Why', fits: false }, { fits: false }] }), ['Chris Rock: pages tell another story', 'No Why']);
+    assert.deepEqual(siftRefusals('not json'), []);
   });
 
   it('puts the real links back and takes no page shown for another person', () => {

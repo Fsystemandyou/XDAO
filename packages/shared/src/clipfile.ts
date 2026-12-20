@@ -23,7 +23,7 @@ export function downloadArgs(req: { url: string; startS: number; endS: number; o
     // The original language and the full size first, then the streamed (HLS) copy: YouTube slows the
     // reading of a stretch from the ordinary files down to nothing, the streamed copy comes at once.
     '-S', 'lang,res,proto:m3u8,vcodec:h264',
-    '--download-sections', `*${Math.max(0, Math.floor(req.startS))}-${Math.ceil(req.endS)}`,
+    '--download-sections', `*${Math.max(0, Math.round(req.startS * 100) / 100)}-${Math.round(req.endS * 100) / 100}`,
     '--force-keyframes-at-cuts',
     '--merge-output-format', 'mkv',
     '-o', req.outTemplate,
@@ -64,6 +64,11 @@ export function encodeArgs(input: string, output: string, stretch?: { startS: nu
 /** ffprobe arguments that describe the file as JSON. */
 export function probeArgs(input: string, own = false): string[] {
   return ['-v', 'error', ...(own ? ONLY_VIDEO : []), '-print_format', 'json', '-show_format', '-show_streams', input];
+}
+
+/** ffprobe arguments that print the time of every frame of an own file: for one that does not say how long it is. */
+export function lastFrameArgs(input: string): string[] {
+  return ['-v', 'error', ...ONLY_VIDEO, '-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', input];
 }
 
 /** ffmpeg arguments that look for a frozen picture and for silence; the findings go to stderr. */

@@ -49,9 +49,15 @@ function claudeCommand(job: LlmJob): string {
   return env('CLAUDE_CLI_COMMAND', DEFAULT_CLAUDE_CLI);
 }
 
+/** A mistyped number must not become "no time at all": every call would be cut off the moment it starts. */
+const seconds = (name: string, usual: number): number => {
+  const given = Number(env(name, String(usual)));
+  return Number.isFinite(given) && given >= 5 ? given : usual;
+};
+
 export function cliProviderConfigs(job: LlmJob = 'small'): CliProvider[] {
   const search = job === 'search';
-  const timeoutMs = Number(search ? env('LLM_SEARCH_TIMEOUT_SECONDS', '420') : env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000;
+  const timeoutMs = (search ? seconds('LLM_SEARCH_TIMEOUT_SECONDS', 420) : seconds('LLM_CLI_TIMEOUT_SECONDS', 180)) * 1000;
   const known: Record<string, CliProvider> = {
     gemini: {
       name: 'gemini-cli',
@@ -84,7 +90,7 @@ export function visionProviderConfig(glance = false): CliProvider | null {
     name: 'claude-cli',
     command: glance ? env('CLAUDE_CLI_GLANCE_COMMAND', DEFAULT_CLAUDE_GLANCE_CLI) : env('CLAUDE_CLI_VISION_COMMAND', DEFAULT_CLAUDE_VISION_CLI),
     promptVia: 'claude-message',
-    timeoutMs: Number(env('LLM_CLI_TIMEOUT_SECONDS', '180')) * 1000,
+    timeoutMs: seconds('LLM_CLI_TIMEOUT_SECONDS', 180) * 1000,
   };
 }
 

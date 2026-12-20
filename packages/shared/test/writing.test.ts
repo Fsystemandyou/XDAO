@@ -105,7 +105,8 @@ describe('the fact check', () => {
 describe('small things around a post', () => {
   it('refuses edges X or the encoder would not take', () => {
     assert.equal(trimProblem(10, 40), null);
-    for (const [a, b] of [[10, 12], [0, 200], [-1, 30], [1.5, 30], [40, 10]] as const) assert.ok(trimProblem(a, b));
+    assert.equal(trimProblem(19.85, 48.35), null);
+    for (const [a, b] of [[10, 12], [0, 200], [-1, 30], [NaN, 30], [40, 10]] as const) assert.ok(trimProblem(a, b));
   });
 
   it('counts only videos that name the person', () => {
@@ -113,4 +114,14 @@ describe('small things around a post', () => {
     assert.equal(bestViews([video('Mirela Stroud interview', 500), video('Stroud: the truth', 900), video('Cats', 10_000), video('Mirela Stroud', null)], 'Mirela Stroud'), 900);
     assert.equal(bestViews([video('Cats', 10)], 'Mirela Stroud'), null);
   });
+});
+
+it('the writer is told that background, endings and the place of a quote are facts too', () => {
+  const prompt = buildWritePrompt({ name: 'Ann Lee', story: 's', plot: null, pattern: null, style: 'C', ownStyle: '', sample: null, material: 'm', hasClip: false, maxChars: 280 } as unknown as Parameters<typeof buildWritePrompt>[0]);
+  for (const part of ['Add nothing from memory', 'holds for the background too', 'is still remembered', 'do not move it to another interview']) assert.ok(prompt.includes(part), part);
+});
+
+it('asks the reader something at the end in our own styles, and not where the manner is given by a sample or the editor', () => {
+  const ask = (style: 'A' | 'B' | 'C' | 'own') => buildWritePrompt({ heroName: 'Some Body', descriptor: null, story: 'история', yearPublic: null, counterpart: null, style, ownStyle: 'Коротко.', sample: 'A post that did well.', material: 'Facts:\n- x', hasClip: false, maxChars: 2000 });
+  assert.deepEqual((['A', 'B', 'C', 'own'] as const).map((s) => ask(s).includes('one short question to the reader')), [false, true, true, false]);
 });

@@ -74,6 +74,8 @@ export function PostWindow({ cards, all, postId, run, onSelect, onClose, onRun, 
         if (e.target === dialog.current) dialog.current?.close();
       }}
       onKeyDown={(e) => {
+        // Alt+Left is the browser's "back", Ctrl and Shift with arrows select text.
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (e.key === 'ArrowLeft') step(-1);
         if (e.key === 'ArrowRight') step(1);
       }}

@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { Auth, SESSION_COOKIE, clearedCookie, readCookie, sessionCookie, startupProblem, needsSession } from '../src/auth';
+import { Auth, SESSION_COOKIE, askedLocally, clientKey, clearedCookie, fromAnotherOrigin, readCookie, sessionCookie, startupProblem, needsSession } from '../src/auth';
 
 describe('panel login', () => {
   it('is off without a password', () => {
@@ -68,6 +68,61 @@ describe('panel login', () => {
     assert.ok(startupProblem('127.0.0.1', '', true)?.includes('PANEL_PASSWORD не задан'));
     assert.ok(startupProblem('127.0.0.1', 'short', true)?.includes('короче'));
     assert.equal(startupProblem('127.0.0.1', 'long-enough-pass', true), null);
+    // A proxy's word about the visitor is believed only on this machine.
+    assert.ok(startupProblem('0.0.0.0', 'long-enough-pass', true)?.includes('в обход'));
+  });
+});
+
+describe('whom wrong passwords are counted for', () => {
+  it('one network on IPv6 is one visitor, an IPv4 address is itself', () => {
+    assert.equal(clientKey('203.0.113.7'), '203.0.113.7');
+    assert.equal(clientKey('::ffff:203.0.113.7'), '::ffff:203.0.113.7');
+    assert.equal(clientKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), clientKey('2001:DB8:1:2::1'));
+    assert.notEqual(clientKey('2001:db8:1:2::1'), clientKey('2001:db8:1:3::1'));
+    assert.equal(clientKey('2001:db8::1'), '2001:db8:0:0::/64');
+    assert.equal(clientKey('::1'), '0:0:0:0::/64');
+    // The groups after "::" are part of the network when few were left out.
+    assert.equal(clientKey('2001::1:2:3:4:5:6'), '2001:0:1:2::/64');
+    assert.equal(clientKey('2001::1:2:3:4:5:6'), clientKey('2001:0:1:2:ffff:ffff:ffff:ffff'));
+    assert.notEqual(clientKey('2001::1:2:3:4:5:6'), clientKey('2001::9:2:3:4:5:6'));
+  });
+
+  it('the neighbours of a locked address on IPv6 are locked with it', () => {
+    const auth = new Auth('correct horse battery');
+    for (let i = 0; i < 5; i++) auth.login(`2001:db8:1:2::${i + 1}`, 'wrong');
+    assert.ok(auth.login('2001:db8:1:2::99', 'correct horse battery').ok === false);
+    assert.ok(auth.login('2001:db8:1:3::99', 'correct horse battery').ok);
+  });
+
+  it('forgets old records instead of keeping them for ever', () => {
+    let now = 1_000_000;
+    const auth = new Auth('correct horse battery', () => now);
+    for (let i = 0; i < 600; i++) auth.login(`10.${i >> 8}.${i & 255}.1`, 'wrong');
+    now += 25 * 3_600_000;
+    auth.login('10.9.9.9', 'wrong');
+    assert.equal((auth as unknown as { failures: Map<string, unknown> }).failures.size, 1);
+  });
+});
+
+describe('who is asking', () => {
+  it('a panel without a password answers only to the names of this machine', () => {
+    for (const host of ['127.0.0.1:8080', 'localhost:8080', 'LOCALHOST', '[::1]:8080', '127.0.0.1']) assert.equal(askedLocally(host), true, host);
+    for (const host of ['evil.example', 'evil.example:8080', '127.0.0.1.evil.example:8080', 'localhost.evil.example', '10.0.0.5:8080', '', undefined]) assert.equal(askedLocally(host), false, String(host));
+  });
+
+  it('a page of another origin cannot press buttons, a neighbouring subdomain included', () => {
+    assert.equal(fromAnotherOrigin({ 'sec-fetch-site': 'same-origin' }), false);
+    assert.equal(fromAnotherOrigin({ 'sec-fetch-site': 'none' }), false);
+    assert.equal(fromAnotherOrigin({ 'sec-fetch-site': 'cross-site' }), true);
+    assert.equal(fromAnotherOrigin({ 'sec-fetch-site': 'same-site' }), true);
+    // An old browser names only the origin.
+    assert.equal(fromAnotherOrigin({ origin: 'https://panel.example.com', host: 'panel.example.com' }), false);
+    assert.equal(fromAnotherOrigin({ origin: 'http://127.0.0.1:8080', host: '127.0.0.1:8080' }), false);
+    assert.equal(fromAnotherOrigin({ origin: 'http://127.0.0.1:3000', host: '127.0.0.1:8080' }), true);
+    assert.equal(fromAnotherOrigin({ origin: 'https://blog.example.com', host: 'panel.example.com' }), true);
+    assert.equal(fromAnotherOrigin({ origin: 'null', host: 'panel.example.com' }), true);
+    // A program that is no browser has no cookie of the operator to borrow.
+    assert.equal(fromAnotherOrigin({ host: '127.0.0.1:8080' }), false);
   });
 });
 

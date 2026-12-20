@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildPlotPrompt, parsePlot, plotForRound, plotJsonSchema, searchPeriods } from '../src/index';
+import { agentWaves, buildPlotPrompt, parsePlot, plotForRound, plotJsonSchema, searchPeriods } from '../src/index';
 
 describe('plot prompt', () => {
   it('carries the post, its author and the hero, and keeps post text inside one block', () => {
@@ -124,5 +124,12 @@ describe('searchPeriods', () => {
     assert.deepEqual(searchPeriods(new Date('2026-06-01T00:00:00Z'), 2025).map((p) => p.label), ['2025–2026']);
     assert.deepEqual(searchPeriods(new Date('2026-06-01T00:00:00Z'), 2026).map((p) => p.label), ['2026']);
     assert.deepEqual(searchPeriods(new Date('2026-06-01T00:00:00Z'), 2020).map((p) => p.label), ['2020–2023', '2024–2026']);
+  });
+
+  it('sends the agents out in two waves that both span the years, and every period once', () => {
+    const labels = searchPeriods(new Date('2026-12-11T00:00:00Z')).map((p) => p.label);
+    assert.deepEqual(agentWaves(labels), [['2000–2004', '2010–2014', '2020–2023'], ['2005–2009', '2015–2019', '2024–2026']]);
+    assert.deepEqual(agentWaves(['2026']), [['2026']]);
+    assert.deepEqual(agentWaves([]), []);
   });
 });

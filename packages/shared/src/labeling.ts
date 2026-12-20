@@ -34,8 +34,20 @@ export interface PostLabel {
   involvesMinor: boolean;
 }
 
+/** What belongs where, for the categories whose names leave a doubt. */
+const CATEGORY_HINTS: Record<string, string> = {
+  police: 'stops, arrests, body cameras, what officers did or were filmed doing; a murder case or a trial is true-crime',
+  tech: 'AI models and tools, robots, gadgets, games, apps, advertising of them',
+  crypto: 'coins, tokens, blockchains, trading, prediction markets, stocks and what moves them; somebody who got rich or lost everything is money-win or money-loss',
+  politics: 'politicians, elections, governments, wars, what a state decided',
+  sport: 'athletes, matches, clubs, and sports brands',
+  places: 'a city, a street, a party, travel, how people live somewhere',
+  people: 'what happened to somebody nobody knows: family, work, school, strangers',
+  other: 'only when none of the others fits, or the post has no words to go by',
+};
+
 export function buildLabelPrompt(posts: LabelInput[], categories: CategoryInfo[]): string {
-  const categoryLines = categories.map((c) => `- ${c.slug}: ${c.name}`).join('\n');
+  const categoryLines = categories.map((c) => `- ${c.slug}: ${c.name}${CATEGORY_HINTS[c.slug] ? ` (${CATEGORY_HINTS[c.slug]})` : ''}`).join('\n');
   const postBlocks = posts
     .map((p) => `<post id="${p.postId}" author="@${p.author}">\n${p.text.replace(/<\/?post\b[^>]*>/gi, ' ')}\n</post>`)
     .join('\n');

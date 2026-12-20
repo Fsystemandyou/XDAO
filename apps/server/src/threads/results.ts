@@ -1,7 +1,9 @@
 import { CLIP_HEROES, xCheckState, type PostJob,
   type Remark,
   type ThreadCandidate, type ThreadDetail, type ThreadMode, type ThreadStatus, type ThreadSummary } from '@xdao/shared';
-import { youtubeRestUntil } from '../clips/gate';
+import { videosOff, youtubeRestUntil } from '../clips/gate';
+import { canWatch, type Watched } from '../clips/watch';
+import { ASKED } from '../clips/watching';
 import { pool } from '../db';
 
 export type CandidateRow = {
@@ -31,6 +33,13 @@ export type CandidateRow = {
   clip_state: ThreadCandidate['clipState'];
   clip_waiting: boolean;
   clip_note: string | null;
+  found_videos: Omit<ThreadCandidate['videos'][number], 'moment' | 'unfit'>[] | null;
+  /** What the model that watches videos said of each, by the video's id. */
+  watched: Record<string, Watched>;
+  watching: ThreadCandidate['watching'];
+  watch_note: string | null;
+  /** Videos that were opened: "closed" = they were not given to this server, which says nothing against them. */
+  tried_videos: { youtubeId: string; title: string | null; channel: string | null; closed: boolean }[];
   clip: ThreadCandidate['clip'];
   x_checked_at: Date | null;
   mentions: ThreadCandidate['xCheck']['posts'];
@@ -53,6 +62,12 @@ export async function queryCandidates(where: string, order: string, params: unkn
     `select c.id, c.thread_id, a.plot, c.created_at, c.posted_at, c.written_at, c.hidden_at,
             c.name, c.story, c.year_public, c.counterpart, c.round, c.period, c.status, c.reject_reason, c.fame_score,
             h.descriptor, h.birth_year, h.image_url, h.has_wiki, c.clip_state, c.clip_note,
+            c.found_videos->'videos' as found_videos, c.watched, c.watch_note,
+            case when c.watch_started_at > now() - interval '20 minutes' and c.watch_started_at > coalesce(c.watch_done_at, '-infinity') then 'now' when ${ASKED} then 'queued' end as watching,
+            coalesce((select jsonb_agg(jsonb_build_object('youtubeId', k.youtube_id, 'title', k.title, 'channel', k.channel,
+                                                          'closed', coalesce(k.reason, '') like 'Ролик не открылся%'
+                                                                    or (coalesce(k.reason, '') like 'Заменён другим%' and k.file_state <> 'ready')) order by k.id)
+                        from clips k where k.candidate_id = c.id and k.youtube_id not like 'file:%'), '[]'::jsonb) as tried_videos,
             (c.clip_state = 'pending' and (c.clip_started_at > now() - interval '1 hour' or t.status in ('searching', 'clipping')
               and (select count(*) from candidates b
                     where b.thread_id = c.thread_id and b.status = 'accepted'
@@ -87,7 +102,8 @@ export async function queryCandidates(where: string, order: string, params: unkn
             (select count(*)::int from x_posts p
               where p.hero_id = c.hero_id and p.niche_id = t.niche_id) as niche_posts,
             coalesce((select jsonb_agg(jsonb_build_object('url', m.url, 'authorHandle', m.author_handle, 'text', left(m.text, 280),
-                                                          'postedAt', m.posted_at, 'views', m.views, 'sameStory', m.same_story)
+                                                          'postedAt', m.posted_at, 'views', m.views, 'sameStory', m.same_story,
+                                                          'own', exists (select 1 from own_accounts oa where lower(oa.handle) = lower(m.author_handle) and oa.removed_at is null))
                                        order by m.same_story desc nulls last, m.views desc nulls last, m.post_id)
                         from x_mentions m
                        where m.candidate_id = c.id
@@ -106,7 +122,23 @@ export async function queryCandidates(where: string, order: string, params: unkn
   return rows;
 }
 
+/** The picked videos without those that were opened and did not fit (or are the clip itself), and those that would not open. */
+export function openVideos(found: CandidateRow['found_videos'], tried: CandidateRow['tried_videos'], watched: CandidateRow['watched'] = {}): ThreadCandidate['videos'] {
+  const judged = new Set(tried.filter((t) => !t.closed).map((t) => t.youtubeId));
+  const out = new Map<string, ThreadCandidate['videos'][number]>();
+  for (const v of [...(found ?? []), ...tried.filter((t) => t.closed)]) {
+    const seen = watched[v.youtubeId];
+    if ((judged.has(v.youtubeId) && !seen?.moment) || out.has(v.youtubeId)) continue;
+    const f = v as Partial<ThreadCandidate['videos'][number]>;
+    out.set(v.youtubeId, { youtubeId: v.youtubeId, title: v.title, channel: f.channel ?? null, durationS: f.durationS ?? null, views: f.views ?? null, why: f.why ?? null, moment: seen?.moment ? { startS: seen.moment.startS, endS: seen.moment.endS, quote: seen.moment.quote, reason: seen.moment.reason } : null, unfit: seen && !seen.moment ? seen.note : null });
+  }
+  // A known stretch is what the operator came for; a video without one goes last.
+  const rank = (v: ThreadCandidate['videos'][number]) => (v.moment ? 0 : v.unfit ? 2 : 1);
+  return [...out.values()].sort((a, b) => rank(a) - rank(b)).slice(0, 6);
+}
+
 export function toCandidate(c: CandidateRow): ThreadCandidate {
+  const rest = c.clip_state === 'pending' ? youtubeRestUntil() : null;
   return {
     id: c.id,
     name: c.name,
@@ -126,8 +158,15 @@ export function toCandidate(c: CandidateRow): ThreadCandidate {
     nichePosts: c.niche_posts,
     sources: c.sources,
     clipState: c.clip_state,
-    clipWaiting: c.clip_waiting,
+    // With videos switched off nobody looks for a clip but the operator: he need not wait to write.
+    clipWaiting: c.clip_waiting && !videosOff(),
+    recordOnly: videosOff(),
+    canWatch: canWatch(),
+    watching: canWatch() ? c.watching : null,
+    watchNote: c.watch_note,
     clipNote: c.clip_note,
+    clipRestUntil: rest === null ? null : new Date(rest).toISOString(),
+    videos: openVideos(c.found_videos, c.tried_videos, c.watched),
     clip: c.clip,
     xCheck: {
       state: xCheckState({

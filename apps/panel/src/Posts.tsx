@@ -1,21 +1,25 @@
-import { agoLabel, compactNumber, countWord, isClipJob, publishQueue, type PostDraft } from '@xdao/shared';
+import { agoLabel, alreadyPosted, compactNumber, countWord, isClipJob, publishQueue, topicGrows, type PostDraft, type PostsResponse } from '@xdao/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { askAllChecks, askAllWrites, askCheck, fetchPosts, isDemo, setHidden, setPosted, stopQueue } from './api';
 import { ComposeLink, clipUrl, HeroDetail, posterUrl, useCopy } from './Threads';
 import { searchOnX } from './links';
 import { go } from './route';
-import { isOpen, StylePicker, useAsk, useRefresh, WriteBox } from './Writing';
+import { isMoving, isOpen, StylePicker, useAsk, useNewest, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
 import { opensCard } from './motion';
 import { CardClip } from './CardClip';
+import { Publish } from './Publish';
+import { Shoot, YouTubeLine } from './Shoot';
 import { useKept } from './kept';
+import { PostedCover, postedWord } from './Posted';
 import { gainLabel, gainShare, Metrics, spanLabel, Steps, tempoLabel, type Numbers } from './Metrics';
 
 /** The lists of the section in the order of work; each has its own address, #/posts/<id>. */
 const VIEWS = [
-  { id: 'today', label: 'сегодня' },
+  { id: 'today', label: 'выложить сегодня' },
   { id: 'write', label: 'написать' },
   { id: 'check', label: 'сверить' },
+  { id: 'record', label: 'снять клипы' },
   { id: 'noclip', label: 'без клипа' },
   { id: 'ready', label: 'готовы' },
   { id: 'drafts', label: 'все черновики' },
@@ -29,9 +33,10 @@ export const postsViewOf = (part: string | undefined): PostsView | null => VIEWS
 const EMPTY: Record<PostsView, string> = {
   write: 'У всех героев с клипом текст уже есть.',
   check: 'Все посты с клипом сверены с фактами.',
+  record: 'Снимать нечего: у героев либо есть клип, либо ссылки на ролики ещё не собраны.',
   noclip: 'У всех постов есть клип.',
   ready: 'Полностью готовых постов нет: нужны клип и сверка фактов без замечаний.',
-  today: 'Сегодня предложить нечего: нет постов с клипом, у которых тема ещё растёт. Остальные лежат в черновиках.',
+  today: 'Выложить пока нечего: нет постов, где готовы и клип, и текст, и сверка без замечаний.',
   drafts: 'Черновиков нет. Откройте нить и нажмите «Написать» у героя, пост появится здесь.',
   posted: 'Пока ничего не отмечено. Нажмите «Запостил» на черновике, который выложили в X.',
   hidden: 'Убранных постов нет.',
@@ -98,7 +103,7 @@ function PostNumbers({ post }: { post: PostDraft }) {
 }
 
 /** "Already on X" in one line: the thing to know before posting. */
-function Warning({ post }: { post: PostDraft }) {
+export function Warning({ post }: { post: PostDraft }) {
   const same = post.hero.xCheck.posts.filter((p) => p.sameStory === true).length;
   if (post.hero.xCheck.state === 'found') return <span className="fact fact-alert">в X уже постили: {same}</span>;
   if (post.hero.xCheck.state === 'clear') return <span className="fact fact-ours">в X не нашли</span>;
@@ -157,6 +162,7 @@ function Marks({ post, busy, onPosted }: Pick<ItemProps, 'post' | 'busy' | 'onPo
   }
   return (
     <>
+      {posted && post.own?.found && <span className="fact fact-quiet" title="Панель нашла этот текст среди постов ваших аккаунтов. Если это не он, смените ссылку или верните пост в черновики.">пост в X найден сам</span>}
       {posted && (
         <button type="button" className="btn" disabled={busy} onClick={() => setLink(post.own?.url ?? '')}>
           {post.own ? 'Сменить ссылку' : 'Дать ссылку'}
@@ -173,16 +179,18 @@ function Marks({ post, busy, onPosted }: Pick<ItemProps, 'post' | 'busy' | 'onPo
 
 function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }: ItemProps & { onChange: () => void }) {
   const { hero } = post;
-  const { copied, copy } = useCopy();
+  const { copied, copy } = useCopy(hero.postText ?? '');
   const file = hero.clip?.file;
 
   return (
     <article className="card post-card" onClick={opensCard(onOpen)}>
+      {/* In the list of what is out everything is out: there the cover would say nothing. */}
+      {hero.postedAt === null && <PostedCover posted={alreadyPosted(hero)} id={`hero-${hero.id}`} candidateId={hero.id} onChange={onChange} />}
       <div className="post-top">
         <p className="row-meta">
           {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)} · нить {post.threadId}
         </p>
-        {hero.postText && <HideButton post={post} busy={busy} onHidden={onHidden} className="quiet-btn" />}
+        {(hero.postText || post.hidden) && <HideButton post={post} busy={busy} onHidden={onHidden} className="quiet-btn" />}
       </div>
       <h2>
         <button type="button" className="post-name" title={hero.name} onClick={onOpen}>
@@ -245,8 +253,9 @@ function PostRow({ post, onOpen }: { post: PostDraft; onOpen: () => void }) {
   const n = rowNumbers(post);
   const own = n !== null && n === post.own;
   const [broken, setBroken] = useState(false);
+  const out = hero.postedAt === null ? alreadyPosted(hero) : null;
   return (
-    <li className="row is-link prow" onClick={opensCard(onOpen)}>
+    <li className={out ? 'row is-link prow is-out' : 'row is-link prow'} onClick={opensCard(onOpen)}>
       <span className="prow-shot" aria-hidden="true">
         {!isDemo && hero.clip?.file.state === 'ready' && !broken && <img src={posterUrl(hero)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />}
       </span>
@@ -255,7 +264,7 @@ function PostRow({ post, onOpen }: { post: PostDraft; onOpen: () => void }) {
           {hero.name}
         </button>
         <p className="row-meta">
-          нить {post.threadId} · {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)}
+          {out && <span className="fact fact-alert">{postedWord(out)}</span>} нить {post.threadId} · {hero.postedAt ? `запощено ${agoLabel(hero.postedAt)}` : agoLabel(post.createdAt)}
           {topic && <> · {own ? 'ваш пост' : `тема @${topic.author}`}</>}
         </p>
       </div>
@@ -339,6 +348,8 @@ const LISTED = new Set<PostsView>(['drafts', 'posted', 'hidden']);
 export function Posts({ open, view: viewInAddress }: { open: number | null; view: PostsView | null }) {
   const [posts, setPosts] = useState<PostDraft[] | null>(null);
   const [toWrite, setToWrite] = useState<PostDraft[]>([]);
+  const [toRecord, setToRecord] = useState<PostDraft[]>([]);
+  const [youtube, setYoutube] = useState<PostsResponse['youtube'] | null>(null);
   const [minViews, setMinViews] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -354,20 +365,26 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
   const [sort, setSort] = useState<Sort | null>(null);
   const asList = LISTED.has(view) && layout === 'list';
 
+  const newest = useNewest();
   const load = useCallback(
-    () =>
-      fetchPosts()
+    () => {
+      const stillNewest = newest();
+      return fetchPosts()
         .then((p) => {
+          if (!stillNewest()) return;
           setPosts(p.posts);
           setToWrite(p.toWrite);
+          setToRecord(p.toRecord);
+          setYoutube(p.youtube);
           setMinViews(p.minViews);
           setError(null);
         })
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить посты.')),
-    [],
+        .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить посты.'));
+    },
+    [newest],
   );
   useEffect(() => void load(), [load]);
-  useRefresh(() => void load(), [...(posts ?? []), ...toWrite].some((p) => isOpen(p.hero)));
+  useRefresh(load, [...(posts ?? []), ...toWrite, ...toRecord].some((p) => isMoving(p.hero)));
 
   const mark = async (id: number, save: () => Promise<string | null>): Promise<string | null> => {
     setBusy(id);
@@ -386,7 +403,7 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
   };
 
   const queue = publishQueue(posts ?? [], minViews, new Date());
-  const lists: Record<PostsView, PostDraft[]> = { today: queue.ready, write: toWrite, check: [], noclip: [], ready: [], drafts: [], posted: [], hidden: [] };
+  const lists: Record<PostsView, PostDraft[]> = { today: [...queue.ready, ...queue.still], write: toWrite, check: [], record: toRecord.filter((p) => !isOpen(p.hero)), noclip: [], ready: [], drafts: [], posted: [], hidden: [] };
   for (const p of posts ?? []) {
     const { hero } = p;
     if (hero.postedAt !== null) lists.posted.push(p);
@@ -404,7 +421,7 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
     const at = found.findIndex((p) => p.hero.id === open);
     if (at >= 0) go(['posts', found[(at + by + found.length) % found.length]!.hero.id], { replace: true });
   };
-  const current = open === null ? null : ([...(posts ?? []), ...toWrite].find((p) => p.hero.id === open) ?? null);
+  const current = open === null ? null : ([...(posts ?? []), ...toWrite, ...toRecord].find((p) => p.hero.id === open) ?? null);
 
   const card = (p: PostDraft, toCheck = false) => (
     <PostCard
@@ -464,6 +481,11 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
 
       {posts && !current && (
         <>
+          {open !== null && (
+            <p className="run-note" role="status">
+              Поста с номером {open} здесь нет: возможно, он скрыт или старше тех, что показаны. Ниже весь список.
+            </p>
+          )}
           <div className="views" role="tablist" aria-label="Какие посты показать">
             {VIEWS.filter((v) => v.id !== 'hidden' || lists.hidden.length > 0 || view === 'hidden').map((v) => (
               <button
@@ -487,6 +509,7 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
             )}
             <input className="find" type="search" value={query} placeholder="Найти по имени, тексту или сюжету" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
           </div>
+          {(view === 'record' || view === 'noclip') && youtube && <YouTubeLine youtube={youtube} toRecord={lists.record.length} />}
           {view === 'write' && <StylePicker />}
           {view === 'write' && (
             <Batch
@@ -510,13 +533,16 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
               onChange={() => void load()}
             />
           )}
-          {view === 'today' && !query.trim() && found.length > 0 && <p className="story-note queue-note">Факты сверены, клип готов, тема ещё растёт. Сверху та, что растёт быстрее.</p>}
-          {shown.length > 0 && asList ? (
+          {view === 'today' && found.length > 0 ? (
+            <Publish posts={found} grows={(p) => topicGrows(p.topic, minViews, new Date())} busy={busy !== null} onOpen={(id) => go(['posts', id])} onHide={(id) => void mark(id, () => setHidden(id, true))} onPosted={(id, url) => mark(id, () => setPosted(id, true, url))} />
+          ) : view === 'record' && found.length > 0 ? (
+            <Shoot posts={found} onChange={() => void load()} onOpen={(id) => go(['posts', id])} onHide={(id) => void mark(id, () => setHidden(id, true))} />
+          ) : shown.length > 0 && asList ? (
             <PostList posts={shown} sort={sort} onSort={setSort} onOpen={(p) => go(['posts', p.hero.id])} />
           ) : shown.length > 0 ? (
             <div className="grid">{shown.map((p) => card(p, view === 'check' && !p.hero.checked))}</div>
           ) : view === 'today' && !query.trim() && queue.almost.length > 0 ? (
-            <p className="empty">Полностью готовых постов по растущим темам сейчас нет. Ближайшие ниже.</p>
+            <p className="empty">Полностью готовых постов сейчас нет. Ближайшие ниже.</p>
           ) : (
             <p className="empty">{query.trim() && lists[view].length > 0 ? 'По этим словам ничего не нашлось.' : EMPTY[view]}</p>
           )}
@@ -527,7 +553,7 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
               <div className="grid">{queue.almost.map((p) => card(p, !p.hero.checked))}</div>
             </>
           )}
-          {found.length > shown.length && (
+          {view !== 'record' && found.length > shown.length && (
             <button type="button" className="btn more-btn" onClick={() => setLimit(shown.length + page)}>
               Показать ещё {Math.min(page, found.length - shown.length)}
             </button>

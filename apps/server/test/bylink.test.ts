@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { readAnswer, type KnownPost } from '../src/collect/bylink';
+import { OddAnswers, readAnswer, type KnownPost, type LinkReading } from '../src/collect/bylink';
 
 const at = new Date('2026-12-17T12:00:00Z');
 const known: KnownPost = { id: '11', url: 'https://x.com/a/status/11', authorHandle: 'a', postedAt: '2026-12-17T00:00:00.000Z', views: 100, hasMedia: false };
@@ -41,5 +41,30 @@ describe('a post read by its link', () => {
     for (const raw of [null, 'html', { code: 500 }, { code: 429 }]) assert.equal(readAnswer(raw, known, at).kind, 'trouble');
     // Trouble with one post must not stop the reading of the others.
     for (const raw of [{ code: 200 }, { code: 418 }, answer({ id: '12' })]) assert.equal(readAnswer(raw, known, at).kind, 'odd');
+  });
+});
+
+describe('strange answers of the reading service', () => {
+  const odd: LinkReading = { kind: 'odd', reason: 'ответ undefined' };
+  const post = { kind: 'post', post: {} } as unknown as LinkReading;
+
+  it('one or two are the posts\' own trouble, a run of them is the service\'s, and its posts get their misses back', () => {
+    const answers = new OddAnswers();
+    const got = ['a', 'b', 'c', 'd'].map((id) => answers.judge(odd, id));
+    assert.deepEqual(got.map((g) => g.reading.kind), ['odd', 'odd', 'trouble', 'odd']);
+    assert.deepEqual(got.map((g) => g.forgive), [[], [], ['a', 'b'], []]);
+  });
+
+  it('a good answer between them starts the count anew', () => {
+    const answers = new OddAnswers();
+    assert.deepEqual([odd, odd, post, odd, odd, { kind: 'gone' } as LinkReading, odd, odd].map((r, i) => answers.judge(r, String(i)).reading.kind), ['odd', 'odd', 'post', 'odd', 'odd', 'gone', 'odd', 'odd']);
+  });
+
+  it('a post that is odd by itself is not taken for the service every time', () => {
+    const answers = new OddAnswers();
+    for (const id of ['a', 'b', 'c']) answers.judge(odd, id);
+    // After the rest the same post is asked first and is odd again: now it is counted against the post, and the queue moves on.
+    assert.deepEqual(answers.judge(odd, 'c'), { reading: odd, forgive: [] });
+    assert.equal(answers.judge(post, 'd').reading.kind, 'post');
   });
 });

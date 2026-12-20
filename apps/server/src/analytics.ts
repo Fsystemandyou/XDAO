@@ -1,4 +1,4 @@
-import type { Analytics, ThreadStatus } from '@xdao/shared';
+import { POST_STYLES, type Analytics, type ThreadStatus } from '@xdao/shared';
 import { loadFiles } from './collect/inbox';
 import { config } from './config';
 import { pool } from './db';
@@ -47,6 +47,36 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
       where t.niche_id = $1
       order by p.posted_at desc limit 50`,
     [niche.id],
+  );
+
+  const worked = await pool.query<{ by: 'topic' | 'style' | 'clip'; name: string; posts: number; usual: number; best: string }>(
+    `with ours as (
+       select l.views, coalesce(g.name, 'без категории') as topic, j.style,
+              exists (select 1 from clips k where k.candidate_id = c.id and k.verdict = 'ok' and k.file_state = 'ready') as clip
+         from candidates c
+         join threads t on t.id = c.thread_id
+         cross join lateral (select views from post_metrics m where m.post_id = c.posted_post_id order by m.measured_at desc limit 1) l
+         left join x_posts s on s.id = t.source_post_id
+         left join categories g on g.id = s.category_id
+         left join lateral (select style from post_jobs where candidate_id = c.id and kind = 'write' and state = 'done' and finished_at <= c.posted_at order by id desc limit 1) j on true
+        where t.niche_id = $1 and c.posted_post_id is not null
+     )
+     select v.by, v.name, count(*)::int as posts, percentile_cont(0.5) within group (order by o.views) as usual, max(o.views) as best
+       from ours o
+       cross join lateral (values ('topic', o.topic), ('style', coalesce(o.style, '?')), ('clip', case when o.clip then 'yes' else 'no' end)) as v(by, name)
+      group by v.by, v.name
+      order by v.by desc, usual desc`,
+    [niche.id],
+  );
+
+  const hours = await pool.query<{ from: number; posts: number; hits: number }>(
+    `select (floor(extract(hour from x.posted_at at time zone $4) / 3) * 3)::int as "from", count(*)::int as posts, (count(*) filter (where x.hit))::int as hits
+       from (select p.posted_at, bool_or(m.views >= $3::bigint and m.measured_at <= p.posted_at + make_interval(hours => $2::int)) as hit
+               from x_posts p join post_metrics m on m.post_id = p.id
+              where p.niche_id = $1 and p.origin = 'feed' and p.posted_at >= now() - interval '30 days' and p.text !~ '^RT @'
+              group by p.id) x
+      group by 1 order by 1`,
+    [niche.id, niche.windowHours, niche.minViews, config.reportTimeZone],
   );
 
   const heroes = await pool.query<{ name: string; posts: number; best_views: string | null; fame_score: number | null }>(
@@ -132,6 +162,8 @@ export async function loadAnalytics(niche: { id: number; windowHours: number; mi
     authors: authors.rows.map((r) => ({ handle: r.handle, posts: r.posts, hits: r.hits, bestViews: Number(r.best_views) })),
     files: await loadFiles(20),
     own: own.rows.map((r) => ({ name: r.name, plot: r.plot, postedAt: r.posted_at.toISOString(), url: r.url, views: r.views === null ? null : Number(r.views) })),
+    worked: worked.rows.map((r) => ({ by: r.by, name: r.by === 'style' ? (POST_STYLES.find((s) => s.id === r.name)?.name ?? 'не из панели') : r.by === 'clip' ? (r.name === 'yes' ? 'с клипом' : 'без клипа') : r.name, posts: r.posts, usual: Math.round(Number(r.usual)), best: Number(r.best) })),
+    hours: hours.rows,
     heroes: heroes.rows.map((r) => ({ name: r.name, posts: r.posts, bestViews: r.best_views === null ? null : Number(r.best_views), fame: r.fame_score })),
     threads: threads.rows,
     candidates: { ...totals, reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count) },

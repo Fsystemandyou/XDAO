@@ -21,6 +21,10 @@ export const DEMO_CATEGORIES: CategoryInfo[] = [
   { slug: 'money-win', name: 'деньги: успех и богатство', tone: 'warm' },
   { slug: 'money-loss', name: 'деньги: потери и обман', tone: 'warm' },
   { slug: 'people', name: 'обычные люди', tone: 'cool' },
+  { slug: 'police', name: 'полиция и задержания', tone: 'cool' },
+  { slug: 'tech', name: 'ИИ и технологии', tone: 'cool' },
+  { slug: 'politics', name: 'политика', tone: 'cool' },
+  { slug: 'places', name: 'города и образ жизни', tone: 'cool' },
   { slug: 'other', name: 'другое', tone: 'cool' },
 ];
 
@@ -168,7 +172,7 @@ export function demoRow(post: DemoPost, index: number, now: Date): FeedRow {
     continuations: post.bestContinuation ? 1 : 0,
     bestContinuationViews: post.bestContinuation ?? null,
     story: post.bestContinuation
-      ? { threadId: 1, threadStatus: 'done', threadError: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена', heroes: 5, writing: 1, written: 2, posted: 1 }
+      ? { threadId: 1, threadStatus: 'done', threadError: null, startedAt: null, plot: 'громкий поступок ради денег', shockType: 'наглость и крупные суммы', antagonist: 'бывшая жена', heroes: 5, writing: 1, written: 2, posted: 1 }
       : null,
   };
 }
@@ -179,7 +183,7 @@ export function demoFresh(now: Date = new Date()): FreshResponse {
     const row = demoRow(post, i, now);
     return buildFreshCard(row, demoSnapshots(post, now), new Date(Date.parse(row.postedAt) + HOUR_MS / 2).toISOString(), DEMO_NICHE, now);
   }).sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
-  return { niche: DEMO_NICHE, hours: 24, total: cards.length, cards };
+  return { niche: DEMO_NICHE, hours: 24, total: cards.length, empty: 0, cards };
 }
 
 /** The feed exactly as the API would return it, built from the demo posts. */
@@ -189,6 +193,8 @@ export function demoFeed(now: Date = new Date()): FeedResponse {
   );
   return {
     niche: DEMO_NICHE,
+    span: 'today',
+    threadMinutes: { low: 13, high: 40 },
     total: cards.length,
     stalled: null,
     todo: { ready: 1, toCheck: 0, noClip: 1, toWrite: 0 },

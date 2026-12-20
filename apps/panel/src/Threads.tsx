@@ -1,14 +1,17 @@
-import { REJECT_REASON_TEXT, agoLabel, clock, compactNumber, countWord, embedUrl, isOwnFile, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
+import { REJECT_REASON_TEXT, agoLabel, alreadyPosted, compactNumber, countWord, embedUrl, isOwnFile, recordSource, timecodes, watchUrl, type ThreadCandidate, type ThreadDetail, type ThreadSummary } from '@xdao/shared';
 import { isDemo } from './api';
 import { StyleClip } from './ClipStyler';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { askAllClips, fetchThread, fetchThreads, stopThread } from './api';
 import { composeOnX, searchOnX } from './links';
 import { go } from './route';
-import { Facts, FindClip, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useRefresh, WriteBox } from './Writing';
+import { Facts, FindClip, host, isMoving, isOpen, PostEditor, StylePicker, TakeHero, Trim, useAsk, useNewest, useRefresh, WriteBox } from './Writing';
 import { Loading } from './Logo';
 import { opensCard } from './motion';
 import { CardClip } from './CardClip';
+import { Videos } from './Recorder';
+import { ThreadLog } from './ThreadLog';
+import { PostedCover, PostedStrip } from './Posted';
 
 const STATUS: Record<ThreadSummary['status'], string> = {
   queued: 'в очереди',
@@ -53,6 +56,7 @@ function Hero({ c, onChange, onOpenPost, onRead }: { c: ThreadCandidate; onChang
   const ready = !isDemo && c.clip?.file.state === 'ready';
   return (
     <article className="card hero-card" onClick={opensCard(onRead)}>
+      <PostedCover posted={alreadyPosted(c)} id={`hero-${c.id}`} candidateId={c.id} onChange={onChange} />
       <div className="shot-box">
         {ready ? (
           <CardClip className="hero-video" src={clipUrl(c)} poster={posterUrl(c)} seconds={c.clip!.file.durationS} />
@@ -143,7 +147,9 @@ export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, num
     if (!onStep) return;
     const key = (e: KeyboardEvent) => {
       // Arrows inside a field or the player belong to it.
-      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video')) return;
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video, select')) return;
+      // Alt+Left is the browser's "back", Ctrl and Shift with arrows select text.
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === 'ArrowRight') onStep(1);
       if (e.key === 'ArrowLeft') onStep(-1);
     };
@@ -169,6 +175,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, num
         {extra}
       </div>
       <h2 className="post-title">{c.name}</h2>
+      {c.postedAt === null && <PostedStrip posted={alreadyPosted(c)} />}
       <Elsewhere c={c} />
       {numbers}
       {c.postText && (
@@ -208,7 +215,7 @@ export function HeroDetail({ c, back, onBack, onChange, extra, marks, aside, num
               {c.sources.map((s) => (
                 <li key={s.url}>
                   <a href={s.url} target="_blank" rel="noreferrer">
-                    {s.title ?? new URL(s.url).hostname}
+                    {s.title ?? host(s.url)}
                   </a>
                 </li>
               ))}
@@ -260,7 +267,7 @@ export function ComposeLink({ text }: { text: string }) {
 }
 
 export function CopyButton({ text }: { text: string }) {
-  const { copied, copy } = useCopy();
+  const { copied, copy } = useCopy(text);
   return (
     <>
       <button type="button" className="btn btn-solid" onClick={() => copy(text)}>
@@ -285,15 +292,37 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
   if (!c.clip) {
     return (
       <div className="clip">
-        <p className="story-note">
-          {clipState(c)}
-          {c.clipState === 'error' && c.clipNote ? ` ${c.clipNote}` : ''}
-        </p>
+        {c.recordOnly ? (
+          <p className="story-note">
+            {c.videos.length > 0
+              ? c.videos.some((v) => v.moment)
+                ? 'Отрезок найден. В боте нажмите «✂️ Порезать», вставьте ссылку, а следующим сообщением таймкоды: бот пришлёт готовый кусок. Края проверьте глазами, ИИ может ошибиться на пару секунд.'
+                : c.canWatch
+                  ? 'Таймкоды ИИ ищет сам: смотрит ролики и называет отрезок, который надо скачать. Короткий ролик можно брать целиком.'
+                  : 'Ролики найдены. Чтобы панель сама называла отрезок, вставьте ключ Gemini ниже. Без него отрезок можно найти и записать самому: «Записать отрезок».'
+              : c.clipNote && c.clipState !== 'pending'
+                ? `${clipState(c)} ${c.clipNote === clipState(c) ? '' : c.clipNote}`
+                : 'Ссылок на ролики пока нет: панель ищет их на YouTube по очереди. «Найти ролики» поставит этого героя вперёд.'}
+          </p>
+        ) : c.clipRestUntil ? (
+          <p className="story-note">
+            YouTube сейчас отказывает серверу. Панель сама вернётся за клипом в {new Date(c.clipRestUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.{' '}
+            {c.videos.length > 0 ? 'Не хотите ждать: запишите отрезок из ролика ниже.' : 'Не хотите ждать: «Найти клип» найдёт ролики на YouTube и даст ссылки.'}
+          </p>
+        ) : (
+          <p className="story-note">
+            {clipState(c)}
+            {/* While the search goes on, only the word that it waits for YouTube: the trouble of a first attempt is not news yet. */}
+            {c.clipNote && (c.clipState === 'error' || (c.clipState === 'pending' && c.clipNote.startsWith('YouTube пока'))) ? ` ${c.clipNote}` : ''}
+          </p>
+        )}
+        <Videos c={c} onChange={onChange} />
         <FindClip c={c} onChange={onChange} />
       </div>
     );
   }
   const { clip } = c;
+  const recorded = recordSource(clip.youtubeId);
   return (
     <div className="clip">
       {/* The demo clip is invented, so there is nothing to play. */}
@@ -305,12 +334,22 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
           src={embedUrl(clip.youtubeId, clip.startS, clip.endS)}
           title={`Клип: ${c.name}`}
           loading="lazy"
+          // YouTube's player refuses to play ("error 153") when it is not told which site embeds it,
+          // and the proxy in front of the panel (scripts/https.ps1) tells other sites nothing by default.
+          referrerPolicy="strict-origin-when-cross-origin"
           allow="encrypted-media; picture-in-picture"
           allowFullScreen
         />
       )}
       <p className="story-note">
-        {isOwnFile(clip.youtubeId) ? (
+        {recorded ? (
+          <>
+            Записан вами:{' '}
+            <a href={watchUrl(recorded.youtubeId, recorded.startS)} target="_blank" rel="noreferrer">
+              {clip.title ?? 'ролик на YouTube'}
+            </a>
+          </>
+        ) : isOwnFile(clip.youtubeId) ? (
           'Ваш файл'
         ) : (
           <a href={watchUrl(clip.youtubeId, clip.startS)} target="_blank" rel="noreferrer">
@@ -320,7 +359,7 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
         {clip.channel && ` · ${clip.channel}`}
       </p>
       <p className="row-meta">
-        {clock(clip.startS)}–{clock(clip.endS)}
+        {timecodes(clip.startS, clip.endS)}
         {clip.speaker !== 'unknown' && ` · говорит ${clip.speaker === 'hero' ? 'сам герой' : 'вторая сторона'}`}
         {clip.quote && ` · «${clip.quote}»`}
       </p>
@@ -333,6 +372,7 @@ export function Clip({ c, onChange }: { c: ThreadCandidate; onChange: () => void
         <FindClip c={c} onChange={onChange} />
       </div>
       <ClipFile c={c} />
+      <Videos c={c} onChange={onChange} />
     </div>
   );
 }
@@ -345,6 +385,7 @@ function megabytes(bytes: number): string {
 function ClipFile({ c }: { c: ThreadCandidate }) {
   const file = c.clip?.file;
   if (!file || file.state === 'none') return <p className="story-note">Файл ещё не вырезан, пока доступен только просмотр на YouTube.</p>;
+  if (file.state === 'error' && c.recordOnly) return <p className="story-note">Место в ролике найдено, но файла нет: сервер ролики не скачивает. Запишите его сами кнопкой «Записать отрезок» ниже.</p>;
   if (file.state === 'error') {
     return <p className="run-note is-error">Вырезать файл не удалось. {file.note} {file.retrying ? 'Попытка повторится сама.' : 'Больше панель не пробует: найдите другой клип или дайте свой ролик.'}</p>;
   }
@@ -358,7 +399,7 @@ function ClipFile({ c }: { c: ThreadCandidate }) {
         {file.style && ' · оформлен'}
       </p>
       <p className="story-note">
-        Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} {isOwnFile(c.clip?.youtubeId ?? '') ? 'Что в нём говорят, панель не знает: сверка фактов идёт без слов клипа.' : 'Кто говорит, определено по субтитрам, посмотрите клип перед постом.'}
+        Проверено программой: картинка движется, звук есть.{file.note ? ` Замечание: ${file.note}.` : ''} {isOwnFile(c.clip?.youtubeId ?? '') ? 'Слова в нём панель распознаёт сама перед текстом и сверкой фактов.' : 'Кто говорит, определено по субтитрам, посмотрите клип перед постом.'}
       </p>
     </>
   );
@@ -421,15 +462,18 @@ export function XCheck({ c }: { c: ThreadCandidate }) {
   );
 }
 
-export function useCopy() {
-  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+/** "Copied" is said only of the text that is on the screen now: after an edit the clipboard holds the old one. */
+export function useCopy(current: string) {
+  const [done, setDone] = useState<{ text: string; how: 'yes' | 'failed' } | null>(null);
   const copy = (text: string) => {
+    // A page opened by plain http from another computer has no clipboard at all.
+    if (!navigator.clipboard) return setDone({ text, how: 'failed' });
     navigator.clipboard.writeText(text).then(
-      () => setCopied('yes'),
-      () => setCopied('failed'),
+      () => setDone({ text, how: 'yes' }),
+      () => setDone({ text, how: 'failed' }),
     );
   };
-  return { copied, copy };
+  return { copied: done && done.text === current ? done.how : ('no' as const), copy };
 }
 
 function DownloadClip({ c }: { c: ThreadCandidate }) {
@@ -461,7 +505,8 @@ function DownloadAll({ c }: { c: ThreadCandidate }) {
 function AllClips({ thread, onChange }: { thread: ThreadDetail; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const left = thread.candidates.filter((c) => c.status === 'accepted' && c.clipState === 'pending' && !c.clipWaiting);
+  const left = thread.candidates.filter((c) => c.status === 'accepted' && c.clipState === 'pending' && !c.clipWaiting && !(c.recordOnly && c.videos.length > 0 && (!c.canWatch || c.videos.every((v) => v.unfit) || c.videos.some((v) => v.moment))));
+  const recordOnly = left.some((c) => c.recordOnly);
   const asked = left.filter((c) => isOpen(c) && c.job?.kind === 'clip').length;
   const n = left.length - asked;
   if (RUNNING.has(thread.status) || left.length === 0) return null;
@@ -475,12 +520,14 @@ function AllClips({ thread, onChange }: { thread: ThreadDetail; onChange: () => 
     <div className="all-clips">
       {n > 0 && (
         <button type="button" className="btn" disabled={busy} onClick={() => void ask()}>
-          Найти клипы всем: {n}
+          {recordOnly ? (left[0]!.canWatch ? 'Найти таймкоды всем' : 'Найти ролики всем') : 'Найти клипы всем'}: {n}
         </button>
       )}
       <span className="story-note">
-        {asked > 0 && `Ищутся клипы: ${asked}. `}
-        {n > 0 && `У ${n} ${countWord(n, ['героя', 'героев', 'героев'])} клип ещё не искали. Ищутся по одному, по несколько минут на каждого, и тратят подписку Claude.`}
+        {asked > 0 && recordOnly && `Ищутся ролики: ${asked}. `}
+        {asked > 0 && !recordOnly && `Ищутся клипы: ${asked}. `}
+        {n > 0 && recordOnly && `У ${n} ${countWord(n, ['героя', 'героев', 'героев'])} ${left[0]!.canWatch ? 'отрезок ещё не найден. ИИ смотрит ролики по одному, около минуты на каждый; бесплатно до 8 часов роликов в сутки.' : 'ещё нет ссылок на ролики. Это тратит подписку Claude.'}`}
+        {n > 0 && !recordOnly && `У ${n} ${countWord(n, ['героя', 'героев', 'героев'])} клип ещё не искали. Ищутся по одному, по несколько минут на каждого, и тратят подписку Claude.`}
       </span>
       {problem && <p className="run-note is-error">{problem}</p>}
     </div>
@@ -495,7 +542,7 @@ function YouTubeRests({ thread }: { thread: ThreadDetail }) {
   if (!thread.youtubeRestUntil || !waits || !goesOn) return null;
   return (
     <p className="story-note note-row">
-      YouTube сейчас не отдаёт ролики серверу. Панель попробует снова в {new Date(thread.youtubeRestUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}. Текст можно писать и без клипа, а клип дать своим файлом: «Свой ролик».
+      Ролики на YouTube панель ищет, но скачать их серверу YouTube сейчас не даёт. Панель попробует снова в {new Date(thread.youtubeRestUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}. Текст можно писать и без клипа, а клип дать своим файлом: «Свой ролик».
     </p>
   );
 }
@@ -517,21 +564,43 @@ function Running({ thread, onChange }: { thread: ThreadDetail; onChange: () => v
   );
 }
 
+/** Back to the post the thread began with. A thread from a pasted link may have nothing but the link. */
+function SourcePost({ thread }: { thread: ThreadDetail }) {
+  if (thread.sourcePostId) {
+    const postId = thread.sourcePostId;
+    return (
+      <button type="button" className="btn" title="Пост, по которому найдены эти герои" onClick={() => go(['hit', postId], { stay: true })}>
+        К исходному посту
+      </button>
+    );
+  }
+  if (!thread.sourceUrl) return null;
+  return (
+    <a className="btn" href={thread.sourceUrl} target="_blank" rel="noreferrer">
+      Исходный пост в X
+    </a>
+  );
+}
+
 function Detail({ id, hero }: { id: number; hero: number | null }) {
+  const [logOpen, setLogOpen] = useState(false);
   const [thread, setThread] = useState<ThreadDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const newest = useNewest();
   const load = useCallback(() => {
-    fetchThread(id)
+    const stillNewest = newest();
+    return fetchThread(id)
       .then((t) => {
+        if (!stillNewest()) return;
         setThread(t);
         setError(null);
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить нить.'));
-  }, [id]);
-  useEffect(load, [load]);
+  }, [id, newest]);
+  useEffect(() => void load(), [load]);
   // A running thread changes by itself, a post being written changes by the second.
-  useRefresh(load, thread?.candidates.some(isOpen) ?? false, thread !== null && !RUNNING.has(thread.status) ? 60_000 : 5_000);
+  useRefresh(load, thread?.candidates.some(isMoving) ?? false, thread !== null && !RUNNING.has(thread.status) ? 60_000 : 5_000);
   const openHero = (heroId: number) => go(['threads', id, heroId]);
 
   if (error && !thread) return <p className="empty">Нить не загрузилась. {error}</p>;
@@ -551,10 +620,13 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
         onChange={load}
         onStep={accepted.length > 1 ? (by) => go(['threads', id, accepted[(at + by + accepted.length) % accepted.length]!.id], { replace: true }) : undefined}
         extra={
-          <span className="links-label">
-            герой {at + 1} из {accepted.length} · нить {thread.id}
-            {thread.plot && ` · ${thread.plot.plot}`}
-          </span>
+          <>
+            <SourcePost thread={thread} />
+            <span className="links-label">
+              герой {at + 1} из {accepted.length} · нить {thread.id}
+              {thread.plot && ` · ${thread.plot.plot}`}
+            </span>
+          </>
         }
       />
     );
@@ -566,6 +638,11 @@ function Detail({ id, hero }: { id: number; hero: number | null }) {
         <button type="button" className="btn" onClick={() => go(['threads'])}>
           К списку нитей
         </button>
+        <SourcePost thread={thread} />
+        <button type="button" className="btn" onClick={() => setLogOpen(true)}>
+          Ход поиска
+        </button>
+        {logOpen && <ThreadLog id={id} onClose={() => setLogOpen(false)} />}
         <span className={`state state-thread-${thread.status}`}>{STATUS[thread.status]}</span>
         <span className="links-label">
           нить {thread.id} · раунд {thread.round} из 3 · годных героев {accepted.length}
@@ -658,18 +735,16 @@ export function Threads({ open, hero }: { open: number | null; hero: number | nu
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    fetchThreads()
+    return fetchThreads()
       .then((t) => {
         setThreads(t);
         setError(null);
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Не удалось загрузить нити.'));
   }, []);
-  useEffect(() => {
-    load();
-    const timer = setInterval(load, 15_000);
-    return () => clearInterval(timer);
-  }, [load]);
+  useEffect(() => void load(), [load]);
+  // Not while nobody is looking: a tab left open for the night asked the server six thousand times.
+  useRefresh(load, false);
 
   if (open !== null) return <Detail key={open} id={open} hero={hero} />;
   if (error) return <p className="empty">Нити не загрузились. {error}</p>;

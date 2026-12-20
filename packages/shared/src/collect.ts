@@ -19,6 +19,9 @@ export interface RawPost {
   likes: number | null;
   reposts: number | null;
   replies: number | null;
+  /** Only a post read by its link or from its author's page has these two. */
+  quotes?: number | null;
+  bookmarks?: number | null;
   /** True when the page showed only the beginning of the text (a long post in a feed). */
   textCut?: boolean;
   /** When the views were measured (ISO). Defaults to the moment of ingest when omitted. */

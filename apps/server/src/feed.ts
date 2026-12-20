@@ -2,18 +2,24 @@ import {
   buildCard,
   buildFreshCard,
   collectStalled,
+  nicheMark,
+  type AccountNiche,
   countCategories,
   sortByViews,
   type CategoryTone,
   type FeedCard,
   type FeedResponse,
   type FeedRow,
+  type FeedSpan,
+  type FreshCard,
   type FreshResponse,
   type NicheInfo,
   type Snapshot,
   type ThreadStatus,
 } from '@xdao/shared';
+import { USUAL_MIN_POSTS } from '@xdao/shared';
 import type { Db } from './db';
+import { accountNiches } from './collect/niches';
 
 type NicheRow = {
   id: number;
@@ -84,6 +90,7 @@ type PostRow = {
   thread_id: number | null;
   thread_status: ThreadStatus | null;
   thread_error: string | null;
+  thread_started_at: Date | null;
   plot: string | null;
   shock_type: string | null;
   story_antagonist: string | null;
@@ -91,9 +98,16 @@ type PostRow = {
   story_writing: number | null;
   story_written: number | null;
   story_posted: number | null;
+  ours_at: Date | null;
+  ours_url: string | null;
+  ours_author: string | null;
+  ours_views: string | null;
 }
 
 // A post with everything its card shows. The latest view count is null for a post that was never measured.
+/** A hero the team wrote about longer ago than this may be written about again. */
+const OURS_DAYS = 60;
+
 const CARD_SQL = `
 with latest as (
   select distinct on (post_id) post_id, views
@@ -113,14 +127,15 @@ select
      join thread_posts tp on tp.thread_id = t.id
      join latest l2 on l2.post_id = tp.post_id
     where t.source_post_id = p.id) as best_continuation_views,
-  st.thread_id, st.thread_status, st.thread_error, st.plot, st.shock_type, st.story_antagonist,
-  st.story_heroes, st.story_writing, st.story_written, st.story_posted
+  st.thread_id, st.thread_status, st.thread_error, st.thread_started_at, st.plot, st.shock_type, st.story_antagonist,
+  st.story_heroes, st.story_writing, st.story_written, st.story_posted,
+  ours.at as ours_at, ours.url as ours_url, ours.author as ours_author, ours.views as ours_views
 from x_posts p
 left join latest l on l.post_id = p.id
 left join heroes h on h.id = p.hero_id
 left join categories c on c.id = p.category_id
 left join lateral (
-  select t.id as thread_id, t.status as thread_status, t.error as thread_error,
+  select t.id as thread_id, t.status as thread_status, t.error as thread_error, t.started_at as thread_started_at,
          a.plot, a.shock_type, a.antagonist as story_antagonist,
          (select count(*)::int from candidates k where k.thread_id = t.id and k.status = 'accepted') as story_heroes,
          (select count(*)::int from candidates k where k.thread_id = t.id and exists (
@@ -132,6 +147,15 @@ left join lateral (
    where t.source_post_id = p.id
    order by t.created_at desc, t.id desc
    limit 1) st on true
+-- What the team has posted about the same person: read from its accounts, or marked as posted in the panel.
+left join lateral (
+  select * from (
+    select o.posted_at as at, o.url, o.author_handle as author, (select ol.views from latest ol where ol.post_id = o.id) as views
+      from x_posts o where o.hero_id = p.hero_id and o.niche_id = p.niche_id and o.own_account_id is not null
+    union all
+    select k.posted_at, kp.url, kp.author_handle, (select kl.views from latest kl where kl.post_id = kp.id)
+      from candidates k left join x_posts kp on kp.id = k.posted_post_id where k.hero_id = p.hero_id and k.posted_at is not null
+  ) u where u.at > now() - interval '${OURS_DAYS} days' order by (u.url is not null) desc, u.at desc limit 1) ours on true
 where p.niche_id = $1
   and p.origin = 'feed'
 `;
@@ -142,20 +166,56 @@ const FEED_SQL = `${CARD_SQL}
   and l.views >= $3::bigint
 `;
 
+/** "Вчера": the hits that have just left the window, this many hours of them. */
+const YESTERDAY_HOURS = 48;
+
+// The same hits, posted in the hours before the window: a strong plot is still worth a thread a day later.
+const YESTERDAY_SQL = `${CARD_SQL}
+  and p.posted_at < now() - make_interval(hours => $2::int)
+  and p.posted_at >= now() - make_interval(hours => $2::int + ${YESTERDAY_HOURS})
+  and l.views >= $3::bigint
+`;
+
+/** Fewer finished threads than this say nothing about how long one takes. */
+const TIMED_THREADS_MIN = 5;
+
 /** How long a received post stays in the "новые" tab, and how many are shown at most. */
 const FRESH_HOURS = 24;
 const FRESH_LIMIT = 200;
 
 // Everything received lately, whatever its views. A post known only as a pasted link has no text yet.
-const FRESH_WHERE = `p.text <> '' and p.first_seen_at >= now() - make_interval(hours => $2::int)`;
+const RECEIVED_WHERE = `p.text <> '' and p.first_seen_at >= now() - make_interval(hours => $2::int)`;
+// A repost, "via @somebody", a smile: nothing to make a story of. A hit is shown whatever its words.
+const EMPTY_POST = String.raw`((p.text ~ '^RT @' or length(p.text) < 160 and length(regexp_replace(p.text, '(https?://\S+|@\w+|\m(via|ft|rt|cc|powered by|by|with)\M|[^[:alpha:]]+)', '', 'gi')) < 12)
+  and coalesce((select m.views from post_metrics m where m.post_id = p.id order by m.measured_at desc limit 1), 0) < (select min_views from niches where id = $1))`;
+const FRESH_WHERE = `${RECEIVED_WHERE} and not ${EMPTY_POST}`;
 const FRESH_SQL = `${CARD_SQL}
   and ${FRESH_WHERE}
 order by p.first_seen_at desc, p.posted_at desc
 limit $3
 `;
 
-function toFeedRow(r: PostRow): FeedRow {
+/** What the authors' posts of the last month usually gather, by the middle one; only posts whose count had time to grow. */
+async function loadUsual(db: Db, nicheId: number, authors: string[]): Promise<Map<string, number>> {
+  if (authors.length === 0) return new Map();
+  const { rows } = await db.query<{ author: string; usual: number }>(
+    `select p.author_handle as author, percentile_cont(0.5) within group (order by l.views) as usual
+       from x_posts p
+       cross join lateral (select views, measured_at from post_metrics m where m.post_id = p.id order by measured_at desc limit 1) l
+      where p.niche_id = $1 and p.origin = 'feed' and p.author_handle = any($2::text[]) and p.text !~ '^RT @'
+        and p.posted_at > now() - interval '30 days' and l.measured_at - p.posted_at >= interval '12 hours'
+      group by p.author_handle
+     having count(*) >= ${USUAL_MIN_POSTS}`,
+    [nicheId, [...new Set(authors)]],
+  );
+  return new Map(rows.map((r) => [r.author, Number(r.usual)]));
+}
+
+function toFeedRow(r: PostRow, usual: Map<string, number>, niches: Map<string, AccountNiche>): FeedRow {
   return {
+    authorNiche: nicheMark(niches.get(r.author_handle.toLowerCase())),
+    posted: r.ours_at ? { by: 'hero', at: r.ours_at.toISOString(), url: r.ours_url, author: r.ours_author, views: r.ours_views === null ? null : Number(r.ours_views), count: 1 } : null,
+    usualViews: usual.get(r.author_handle) ?? null,
     postId: r.id,
     url: r.url,
     author: r.author_handle,
@@ -184,7 +244,7 @@ function toFeedRow(r: PostRow): FeedRow {
     continuations: r.continuations,
     bestContinuationViews: r.best_continuation_views === null ? null : Number(r.best_continuation_views),
     story: r.thread_id !== null && r.thread_status
-      ? { threadId: r.thread_id, threadStatus: r.thread_status, threadError: r.thread_error, plot: r.plot, shockType: r.shock_type, antagonist: r.story_antagonist,
+      ? { threadId: r.thread_id, threadStatus: r.thread_status, threadError: r.thread_error, startedAt: r.thread_started_at?.toISOString() ?? null, plot: r.plot, shockType: r.shock_type, antagonist: r.story_antagonist,
           heroes: r.story_heroes ?? 0, writing: r.story_writing ?? 0, written: r.story_written ?? 0, posted: r.story_posted ?? 0 }
       : null,
   };
@@ -212,33 +272,47 @@ export async function loadSnapshots(db: Db, postIds: string[]): Promise<Map<stri
 /** Posts received in the last day, the last received first. */
 export async function loadFresh(db: Db, niche: NicheInfo & { id: number }): Promise<FreshResponse> {
   const posts = await db.query<PostRow>(FRESH_SQL, [niche.id, FRESH_HOURS, FRESH_LIMIT]);
-  const total = await db.query<{ n: number }>(
-    `select count(*)::int as n from x_posts p where p.niche_id = $1 and p.origin = 'feed' and ${FRESH_WHERE}`,
+  const total = await db.query<{ n: number; empty: number }>(
+    `select (count(*) filter (where not ${EMPTY_POST}))::int as n, (count(*) filter (where ${EMPTY_POST}))::int as empty from x_posts p where p.niche_id = $1 and p.origin = 'feed' and ${RECEIVED_WHERE}`,
     [niche.id, FRESH_HOURS],
   );
   const snapshots = await loadSnapshots(
     db,
     posts.rows.map((r) => r.id),
   );
+  const usual = await loadUsual(db, niche.id, posts.rows.map((r) => r.author_handle));
+  const niches = await accountNiches(niche.id);
   const now = new Date();
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
     hours: FRESH_HOURS,
     total: total.rows[0]?.n ?? 0,
-    cards: posts.rows.map((r) => buildFreshCard(toFeedRow(r), snapshots.get(r.id) ?? [], r.first_seen_at.toISOString(), niche, now)),
+    empty: total.rows[0]?.empty ?? 0,
+    cards: posts.rows.map((r) => buildFreshCard(toFeedRow(r, usual, niches), snapshots.get(r.id) ?? [], r.first_seen_at.toISOString(), niche, now)),
   };
 }
 
-export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promise<FeedResponse> {
-  const posts = await db.query<PostRow>(FEED_SQL, [niche.id, niche.windowHours, niche.minViews]);
+/** One post whatever its age and views: a thread leads back to the post it began with, long after that one has left the feed. */
+export async function loadPost(db: Db, niche: NicheInfo & { id: number }, postId: string): Promise<FreshCard | null> {
+  const { rows } = await db.query<PostRow>(`${CARD_SQL} and p.id = $2`, [niche.id, postId]);
+  const row = rows[0];
+  if (!row) return null;
+  const [snapshots, usual, niches] = await Promise.all([loadSnapshots(db, [row.id]), loadUsual(db, niche.id, [row.author_handle]), accountNiches(niche.id)]);
+  return buildFreshCard(toFeedRow(row, usual, niches), snapshots.get(row.id) ?? [], row.first_seen_at.toISOString(), niche, new Date());
+}
+
+export async function loadFeed(db: Db, niche: NicheInfo & { id: number }, span: FeedSpan = 'today'): Promise<FeedResponse> {
+  const posts = await db.query<PostRow>(span === 'yesterday' ? YESTERDAY_SQL : FEED_SQL, [niche.id, niche.windowHours, niche.minViews]);
   const snapshots = await loadSnapshots(
     db,
     posts.rows.map((r) => r.id),
   );
 
+  const usual = await loadUsual(db, niche.id, posts.rows.map((r) => r.author_handle));
+  const niches = await accountNiches(niche.id);
   const cards: FeedCard[] = [];
   for (const row of posts.rows) {
-    const card = buildCard(toFeedRow(row), snapshots.get(row.id) ?? [], niche.minViews);
+    const card = buildCard(toFeedRow(row, usual, niches), snapshots.get(row.id) ?? [], niche.minViews);
     if (card) cards.push(card);
   }
 
@@ -276,8 +350,27 @@ export async function loadFeed(db: Db, niche: NicheInfo & { id: number }): Promi
   );
   const a = agents.rows[0];
 
+  // The last finished threads: how long they ran is what the next one may be expected to take.
+  const timed = await db.query<{ n: number; low: number | null; high: number | null }>(
+    `select count(*)::int as n,
+            percentile_cont(0.25) within group (order by minutes) as low,
+            percentile_cont(0.75) within group (order by minutes) as high
+       from (select extract(epoch from finished_at - started_at) / 60 as minutes
+               from threads
+              where niche_id = $1 and status = 'done' and started_at is not null and finished_at > started_at
+              order by finished_at desc
+              limit 40) t`,
+    [niche.id],
+  );
+  const tm = timed.rows[0];
+
   return {
     niche: { slug: niche.slug, name: niche.name, minViews: niche.minViews, windowHours: niche.windowHours },
+    span,
+    threadMinutes:
+      tm && tm.n >= TIMED_THREADS_MIN && tm.low !== null && tm.high !== null
+        ? { low: Math.max(1, Math.round(Number(tm.low))), high: Math.max(1, Math.round(Number(tm.high))) }
+        : null,
     stalled: !(await dispatcherWorks(db)) ? DISPATCHER_OFF : collectStalled({ active: a?.active ?? 0, seenAt: a?.seen_at?.toISOString() ?? null, dataAt: a?.data_at?.toISOString() ?? null }, new Date()),
     todo: { ready: todo.rows[0]?.ready ?? 0, toCheck: todo.rows[0]?.to_check ?? 0, noClip: todo.rows[0]?.no_clip ?? 0, toWrite: todo.rows[0]?.to_write ?? 0 },
     total: cards.length,

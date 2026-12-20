@@ -11,11 +11,12 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, isOwnFile, parseAnalysis, parseProbe, probeArgs, watchUrl, type Probe } from '@xdao/shared';
+import { analyzeArgs, clipFileVerdict, downloadArgs, encodeArgs, isOwnFile, lastFrameArgs, parseAnalysis, parseProbe, probeArgs, watchUrl, type Probe } from '@xdao/shared';
+import { toolEnv } from '../childenv';
 import { config } from '../config';
 import { pool } from '../db';
 import { killTree } from '../killtree';
-import { refusedHere, youtube, YouTubeRests } from './gate';
+import { refusedHere, videosOff, youtube, YouTubeRests } from './gate';
 import { ownPath } from './own';
 import { fromPage } from './youtube';
 import { lastLine } from './lastline';
@@ -36,7 +37,7 @@ interface RunResult {
 /** Runs a program without a shell. Arguments are passed as a list, so nothing in them is ever interpreted. */
 export function run(command: string, args: string[], timeoutMs: number, envName: string): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true });
+    const child = spawn(command, args, { windowsHide: true, env: toolEnv() });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => killTree(child), timeoutMs);
@@ -58,11 +59,17 @@ export function run(command: string, args: string[], timeoutMs: number, envName:
 export async function ownLength(id: string): Promise<number | null> {
   const probed = await run(config.ffprobeCommand, probeArgs(ownPath(id), true), 60_000, 'FFPROBE_COMMAND');
   try {
-    const probe = parseProbe(JSON.parse(probed.stdout));
-    return probe?.hasVideo && probe.durationS > 0 ? probe.durationS : null;
+    const json = JSON.parse(probed.stdout) as { streams?: { codec_type?: string }[] };
+    const probe = parseProbe(json);
+    if (probe) return probe.hasVideo && probe.durationS > 0 ? probe.durationS : null;
+    if (!json.streams?.some((s) => s.codec_type === 'video')) return null;
   } catch {
     return null;
   }
+  // A video written by a browser as it was recorded has no length in its head: the time of its last frame is the length.
+  const times = await run(config.ffprobeCommand, lastFrameArgs(ownPath(id)), 60_000, 'FFPROBE_COMMAND');
+  const last = Math.max(0, ...times.stdout.split(/\s+/).map(Number).filter(Number.isFinite));
+  return last > 0 ? last : null;
 }
 
 export type FileOutcome = { state: 'ready' } | { state: 'rejected'; reason: string } | { state: 'error'; note: string };
@@ -77,7 +84,8 @@ async function cut(clip: { youtubeId: string; startS: number; endS: number }, di
   const args = await fromPage(clip.youtubeId, downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation }));
   const download = await youtube.through(() => run(
     config.ytdlpCommand,
-    [...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...args],
+    // Only the arguments given here count: yt-dlp would also read a settings file from the folder it is started in.
+    ['--ignore-config', ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...args],
     DOWNLOAD_TIMEOUT_MS,
     'YTDLP_COMMAND',
   ));
@@ -129,8 +137,15 @@ async function keep(clipId: number, stretch: { startS: number; endS: number }, m
   }
 }
 
-/** Cuts a clip anew by the operator's edges. Null on success; otherwise the reason, and the old clip stays as it was. */
-export async function recutClip(clipId: number, startS: number, endS: number): Promise<string | null> {
+/** What the work on a file answers when the operator took the request back while the file was being made. */
+export const TAKEN_BACK = 'Работа отменена.';
+
+/**
+ * Cuts a clip anew by the operator's edges. Null on success; otherwise the reason, and the old clip stays as it was.
+ * `dropped` says whether the request was taken back meanwhile: the cut takes minutes, and a file that nobody waits
+ * for any more must not replace the clip, least of all the one a later request has just made.
+ */
+export async function recutClip(clipId: number, startS: number, endS: number, dropped?: () => Promise<boolean>): Promise<string | null> {
   const { rows } = await pool.query<{ youtube_id: string }>('select youtube_id from clips where id = $1', [clipId]);
   if (!rows[0]) return 'Клип не найден.';
   if (isOwnFile(rows[0].youtube_id) && !existsSync(ownPath(rows[0].youtube_id))) return 'Ваш исходный файл уже удалён: он хранится 30 дней. Дайте его ещё раз кнопкой «Свой ролик».';
@@ -138,6 +153,7 @@ export async function recutClip(clipId: number, startS: number, endS: number): P
   try {
     const made = await cut({ youtubeId: rows[0].youtube_id, startS, endS }, dir);
     if (made.state === 'rejected') return made.reason;
+    if (await dropped?.()) return TAKEN_BACK;
     await keep(clipId, { startS, endS }, made);
     return null;
   } catch (err) {
@@ -169,7 +185,7 @@ export async function prepareClipFile(clip: { id: number; youtubeId: string; sta
     let note = err instanceof Error ? err.message.slice(0, 400) : 'Неизвестная ошибка.';
     // A refusal says nothing about this clip: it is tried again later and does not count.
     const refused = err instanceof YouTubeRests || refusedHere(note);
-    if (refused) note = 'YouTube временно не отдаёт ролики этому серверу. Панель скачает файл сама, когда он снова ответит.';
+    if (refused) note = videosOff() ? new YouTubeRests().message : 'YouTube временно не отдаёт ролики этому серверу. Панель скачает файл сама, когда он снова ответит.';
     await pool.query(`update clips set file_state = 'error', file_note = $2, file_attempts = greatest(file_attempts - $3, 0) where id = $1`, [clip.id, note, refused ? 1 : 0]);
     return { state: 'error', note };
   } finally {
@@ -181,6 +197,24 @@ const MAX_FILE_ATTEMPTS = 3;
 /** The same file is not asked for again sooner: YouTube seldom changes its mind within a minute. */
 const FILE_PAUSE_MS = 20 * 60_000;
 const lastTry = new Map<number, number>();
+
+/**
+ * Clips the database calls ready whose file is not on the disk: after the database was brought back from a
+ * copy (the files are not in it), or after somebody cleaned the folder. They are marked as not made, so that
+ * the card says so and the fresh ones are made again, instead of a player that plays nothing.
+ * Without the folder itself nothing is touched: a disk that is not there yet is no reason to make everything anew.
+ */
+export async function markLostFiles(): Promise<number> {
+  if (!existsSync(clipsDir())) return 0;
+  const { rows } = await pool.query<{ id: number; file_name: string }>(`select id, file_name from clips where verdict = 'ok' and file_state = 'ready' and file_name is not null`);
+  const lost = rows.filter((r) => !existsSync(join(clipsDir(), basename(r.file_name)))).map((r) => r.id);
+  if (lost.length === 0) return 0;
+  await pool.query(
+    `update clips set file_state = 'error', file_attempts = 0, file_note = 'Файла клипа нет на диске. Свежий клип будет сделан заново (оформление нужно наложить ещё раз); для старого нажмите «Найти другой клип» или обрежьте его ещё раз.' where id = any($1::int[]) and file_state = 'ready'`,
+    [lost],
+  );
+  return lost.length;
+}
 
 /**
  * Tries again for clips whose file could not be made (YouTube refused, a tool

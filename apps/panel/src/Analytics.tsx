@@ -51,6 +51,8 @@ function Table({ title, note, head, rows, empty }: { title: string; note?: strin
   );
 }
 
+const WORKED = { topic: 'тема', style: 'стиль', clip: 'видео' } as const;
+
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2).replace('.', ',')}`;
 
 const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '—');
@@ -103,6 +105,20 @@ export function AnalyticsView() {
             empty="Пока пусто. Выложив пост, нажмите на нём «Запостил» и вставьте ссылку: здесь появится, сколько он набрал."
           />
           <Table
+            title="Что сработало"
+            note="Те же посты вместе: по теме исходного поста, по стилю текста, с клипом и без. Обычно: столько набрал средний из них. По одному-двум постам выводов не делайте."
+            head={['Что', 'Постов', 'Обычно', 'Лучший']}
+            rows={data.worked.map((w) => [`${WORKED[w.by]}: ${w.name}`, w.posts, compactNumber(w.usual), compactNumber(w.best)])}
+            empty="Появится, когда у выложенных постов будут ссылки и первые замеры."
+          />
+          <Table
+            title="Когда выходят залёты"
+            note="Посты ниши за 30 дней по времени выхода, без репостов. Доля: сколько из вышедших в эти часы набрали порог."
+            head={['Часы', 'Постов', 'Залётов', 'Доля']}
+            rows={data.hours.map((h) => [`${String(h.from).padStart(2, '0')}:00–${String((h.from + 3) % 24).padStart(2, '0')}:00`, h.posts, h.hits, share(h.hits, h.posts)])}
+            empty="Замеров просмотров пока нет."
+          />
+          <Table
             title="Категории сейчас"
             note={`Посты ниши за последние ${data.windowHours} ч. Залёт: пост, набравший порог просмотров.`}
             head={['Категория', 'Постов', 'Залётов', 'Просмотры залётов']}
@@ -118,12 +134,13 @@ export function AnalyticsView() {
           />
           <Table
             title="Файлы парсера"
-            note="Последние 20 файлов из папки inbox. Без картинки карточка пустая, а по обрезанному тексту не делается пересказ."
-            head={['Пришёл', 'Постов', 'Новых', 'Замеров', 'Без картинки', 'Обрезан текст', 'Пропущено']}
+            note="Последние 20 файлов из папки inbox. Отсеяно: новые посты, которые панель не взяла, слишком старые или почти без просмотров. Без картинки карточка пустая, а по обрезанному тексту не делается пересказ."
+            head={['Пришёл', 'Постов', 'Новых', 'Отсеяно', 'Замеров', 'Без картинки', 'Обрезан текст', 'Пропущено']}
             rows={data.files.map((f) => [
               new Date(f.receivedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
               f.broken ? 'файл сломан' : f.posts,
               f.created ?? '—',
+              f.filtered,
               f.measured ?? '—',
               f.noPicture,
               f.textCut,

@@ -42,13 +42,33 @@ if ($Off) {
 
 if ($Domain -notmatch '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$') { throw 'Give the domain without https:// and slashes, for example panel.example.com' }
 if (-not (Test-Path $caddy)) { throw "No $caddy" }
-$password = [regex]::Match([IO.File]::ReadAllText($envFile), '(?m)^PANEL_PASSWORD=([^\r\n]*)').Groups[1].Value.Trim()
+# A value of .env as the panel will read it: without the quotes around it and without a note after " #".
+# When a name is written twice, the panel takes the last line, and so does this.
+function Read-Setting([string]$name) {
+  $found = [regex]::Matches([IO.File]::ReadAllText($envFile), "(?m)^$name=([^\r\n]*)")
+  $raw = if ($found.Count) { $found[$found.Count - 1].Groups[1].Value.Trim() } else { '' }
+  if ($raw -match '^"([^"]*)"' -or $raw -match "^'([^']*)'") { return $Matches[1] }
+  return ($raw -replace '\s+#.*$', '').Trim()
+}
+$password = Read-Setting 'PANEL_PASSWORD'
 if ($password.Length -lt 12) { throw 'PANEL_PASSWORD in .env is missing or shorter than 12 characters.' }
 $password = $null
+# Behind Caddy the panel must listen on this server only; with another HOST it refuses to start once TRUST_PROXY is on.
+$listens = Read-Setting 'HOST'
+if ($listens -and $listens -notin '127.0.0.1', 'localhost', '::1') { throw "HOST in .env is $listens. Remove that line (the panel then listens on this server only) and run this again." }
 
 $mine = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' }).IPAddress
 $leads = @(Resolve-DnsName $Domain -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'A' } | ForEach-Object { $_.IPAddress })
 if (-not ($leads | Where-Object { $mine -contains $_ })) { throw "$Domain does not lead to this server yet (leads to: $($leads -join ', '); needed: $($mine -join ', ')). A new DNS record may take an hour." }
+
+# As it was before this run, to put back if the run does not get through: on a server where HTTPS already works
+# (the script is run again for another name) "back" is not "off".
+$proxyWas = Read-Setting 'TRUST_PROXY'
+$caddyWas = if (Test-Path $caddyfile) { [IO.File]::ReadAllText($caddyfile) } else { $null }
+function Restore-Caddyfile {
+  if ($null -ne $caddyWas) { [IO.File]::WriteAllText($caddyfile, $caddyWas, $utf8) }
+  else { Remove-Item $caddyfile -Force -ErrorAction SilentlyContinue }
+}
 
 # The certificates lie beside Caddy, not in the profile of whoever runs the task.
 [IO.File]::WriteAllText($caddyfile, @"
@@ -73,16 +93,29 @@ $ErrorActionPreference = 'Continue'
 & cmd.exe /d /c "`"$caddy`" validate --config `"$caddyfile`" --adapter caddyfile > `"$root\logs\https-check.log`" 2>&1"
 $valid = $LASTEXITCODE -eq 0
 $ErrorActionPreference = 'Stop'
-if (-not $valid) { throw "Caddy does not accept its settings, see logs\https-check.log" }
-
-Set-Proxy '1'
-& (Join-Path $PSScriptRoot 'autostart.ps1') -Restart | Out-Null
-$asks = $false
-for ($i = 0; $i -lt 30 -and -not $asks; $i++) {
-  Start-Sleep -Seconds 1
-  try { $asks = (Invoke-RestMethod -UseBasicParsing 'http://127.0.0.1:8080/api/session').required -eq $true } catch { }
+if (-not $valid) {
+  Restore-Caddyfile
+  throw "Caddy does not accept its settings, see logs\https-check.log. Its settings file is back as it was."
 }
-if (-not $asks) { throw 'The panel does not ask for the password, so nothing was opened. See logs\panel-task.log' }
+
+$asks = $false
+try {
+  Set-Proxy '1'
+  & (Join-Path $PSScriptRoot 'autostart.ps1') -Restart | Out-Null
+  for ($i = 0; $i -lt 30 -and -not $asks; $i++) {
+    Start-Sleep -Seconds 1
+    try { $asks = (Invoke-RestMethod -UseBasicParsing 'http://127.0.0.1:8080/api/session').required -eq $true } catch { }
+  }
+} finally {
+  # Put back as it was: a panel that worked before this script must not be left unable to start. Also when the
+  # restart itself fails or the script is stopped while it waits.
+  if (-not $asks) {
+    Set-Proxy $(if ($proxyWas) { $proxyWas } else { '0' })
+    Restore-Caddyfile
+    try { & (Join-Path $PSScriptRoot 'autostart.ps1') -Restart | Out-Null } catch { Write-Warning "The panel was not restarted: $_" }
+  }
+}
+if (-not $asks) { throw 'The panel does not ask for the password, so nothing was opened and the settings are back as they were. See logs\panel-task.prev.log' }
 
 Stop-Caddy
 if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {

@@ -2,6 +2,9 @@ import type { PostJob, Remark } from './writing';
 import type { PostMedia } from './collect';
 import type { ClipStyle } from './clipstyle';
 import type { Gain } from './tempo';
+import type { CollectorState } from './collector';
+import type { AlreadyPosted } from './alreadyposted';
+import type { NicheMark } from './accountniche';
 
 /** Colour group of a category chip: "warm" is used for money and divorce topics. */
 export type CategoryTone = 'warm' | 'cool';
@@ -36,6 +39,8 @@ export interface CardStory {
   threadId: number;
   threadStatus: ThreadStatus;
   threadError: string | null;
+  /** When the thread's work began; null while it waits in the queue. */
+  startedAt: string | null;
   plot: string | null;
   shockType: string | null;
   antagonist: string | null;
@@ -68,8 +73,14 @@ export interface FeedCard {
   gain: Gain | null;
   /** View counts over time, oldest first. Drawn as a sparkline. */
   spark: number[];
+  /** How many times more views than the author's posts usually get; null when it is nothing special or too few of them are known. */
+  timesUsual: number | null;
   hero: HeroInfo | null;
   category: CategoryInfo | null;
+  /** What the author usually writes about; null while too few of the posts are known. */
+  authorNiche: NicheMark | null;
+  /** The team's own post about this hero, if there was one lately. */
+  posted: AlreadyPosted | null;
   /** How many other posts in the niche are about the same hero. */
   repeats: number;
   /** How many threads were started from this post. */
@@ -106,6 +117,8 @@ export interface FreshResponse {
   niche: NicheInfo;
   hours: number;
   total: number;
+  /** Reposts and posts without a word of their own, left out of the list. */
+  empty: number;
   cards: FreshCard[];
 }
 
@@ -121,8 +134,14 @@ export interface TodoCounts {
   toWrite: number;
 }
 
+/** Which hits a feed holds: those inside the niche's window, or the two days before it. */
+export type FeedSpan = 'today' | 'yesterday';
+
 export interface FeedResponse {
   niche: NicheInfo;
+  span: FeedSpan;
+  /** How long the niche's finished threads usually took, in minutes (the middle half of them); null before there are enough. */
+  threadMinutes: { low: number; high: number } | null;
   total: number;
   readyThreads: number;
   /** Why no new posts come in, in words for the operator; null while the agents work. */
@@ -156,6 +175,23 @@ export interface CreateThreadRequest {
 export interface CreateThreadResponse {
   threads: { id: number; sourcePostId: string | null; sourceUrl: string | null; status: ThreadStatus }[];
   rejected: { input: string; reason: string }[];
+}
+
+/** step = a new stage, info = what it found, good = a hero or a clip, drop = turned down and why, wait = it has to wait. */
+export type ThreadEventKind = 'step' | 'info' | 'good' | 'drop' | 'wait';
+
+/** The journal of a thread, for the window that shows the search as it goes. */
+export interface ThreadLog {
+  status: ThreadStatus;
+  error: string | null;
+  startedAt: string | null;
+  plot: string | null;
+  heroes: number;
+  /** Minutes a whole thread and its first hero usually take; null while there is too little to judge by. */
+  usually: { low: number; high: number } | null;
+  firstHero: { low: number; high: number } | null;
+  youtubeRestUntil: string | null;
+  events: { id: number; at: string; kind: ThreadEventKind; text: string }[];
 }
 
 export type AccountStatus = 'active' | 'paused' | 'logged_out' | 'limited' | 'suspended';
@@ -198,6 +234,7 @@ export interface CollectOverview {
   intake: {
     /** The last files of the outside collector, newest first. */
     files: IntakeFile[];
+    collector: CollectorState;
     /** New posts of the last two days, and how many of them were already too old to become a hit. */
     fresh48h: number;
     old48h: number;
@@ -212,18 +249,30 @@ export interface CollectOverview {
     offsiteOn: boolean;
     /** Clips found but not downloaded yet: YouTube turned the server away or a tool failed. */
     clipsWaiting: number;
+    /** The server takes no videos from YouTube: clips are recorded by the operator. */
+    recordOnly: boolean;
+    /** The key the videos are watched with is there. Its value never leaves the server. */
+    canWatch: boolean;
+    /** Until when YouTube is left alone after it refused this server, or null. */
+    youtubeRestUntil: string | null;
+    /** A key of the YouTube Data API is set: searches go through it. Its value never leaves the server. */
+    youtubeKey: boolean;
     /** When a model last answered, and how many calls have failed since. */
     ai: { answeredAt: string | null; failedSince: number };
   };
 }
 
 export interface IntakeFile {
+  /** An account or a search the collector read. */
+  source: string;
   receivedAt: string;
   broken: string | null;
   posts: number;
   created: number | null;
   measured: number | null;
   skipped: number;
+  /** New posts not taken: too old or with too few views. */
+  filtered: number;
   noPicture: number;
   textCut: number;
 }
@@ -251,7 +300,30 @@ export interface ThreadCandidate {
   clipState: 'pending' | 'found' | 'none' | 'error';
   /** The thread is still going to look for a clip by itself. */
   clipWaiting: boolean;
+  /** The server takes no videos from YouTube (YOUTUBE_DOWNLOADS): it finds the links, the operator records the stretch. */
+  recordOnly: boolean;
+  /** The panel can have the videos watched and name the stretch by itself: a key for that is there. */
+  canWatch: boolean;
+  /** The videos are being watched for the times, or stand next in line because the hero is open on somebody's screen. */
+  watching: 'now' | 'queued' | null;
+  /** What stood in the way of the last look. */
+  watchNote: string | null;
   clipNote: string | null;
+  /** YouTube refuses this server until then, and the hero still waits for a clip. */
+  clipRestUntil: string | null;
+  /** Videos picked for this hero that nobody has found unfit: those with a known stretch first, then the likeliest. */
+  videos: {
+    youtubeId: string;
+    title: string | null;
+    channel: string | null;
+    durationS: number | null;
+    views: number | null;
+    why: string | null;
+    /** The stretch to take, named by the model that watched the video. */
+    moment: { startS: number; endS: number; quote: string | null; reason: string | null } | null;
+    /** It was watched and has no such stretch: why. */
+    unfit: string | null;
+  }[];
   clip: {
     youtubeId: string;
     title: string | null;
@@ -288,7 +360,7 @@ export interface ThreadCandidate {
     state: 'waiting' | 'clear' | 'found' | 'unsorted';
     checkedAt: string | null;
     /** Posts that mention the hero inside the repeat window, biggest first. */
-    posts: { url: string; authorHandle: string; text: string; postedAt: string; views: number | null; sameStory: boolean | null }[];
+    posts: { url: string; authorHandle: string; text: string; postedAt: string; views: number | null; sameStory: boolean | null; /** Of one of the team's own accounts. */ own: boolean }[];
   };
   /** Text of the post, or null when nobody asked to write it yet. */
   postText: string | null;
@@ -342,12 +414,18 @@ export interface OwnPost {
   tempoPerHour: number | null;
   gain: Gain | null;
   measuredAt: string | null;
+  /** Recognised by the panel itself among the posts of our accounts. */
+  found: boolean;
 }
 
 export interface PostsResponse {
   posts: PostDraft[];
   /** Heroes of finished searches who have a clip and no text yet, the best known first. */
   toWrite: PostDraft[];
+  /** Heroes without a clip whose videos are known: the operator can record the stretch himself. */
+  toRecord: PostDraft[];
+  /** 'unsure': a rest is over and YouTube has not given a single video since. */
+  youtube: { state: 'works' | 'rests' | 'unsure' | 'off'; until: string | null; withoutLinks: number };
   /** The niche's threshold, the measure of whether a topic still grows. */
   minViews: number;
 }
@@ -412,6 +490,10 @@ export interface Analytics {
   files: IntakeFile[];
   /** What the team has published and given the link of, the latest first. */
   own: { name: string; plot: string | null; postedAt: string; url: string; views: number | null }[];
+  /** The same published posts put together by what they have in common. Only those whose views are known. */
+  worked: { by: 'topic' | 'style' | 'clip'; name: string; posts: number; usual: number; best: number }[];
+  /** When the niche's posts come out and how many of them fly, by three hours of the team's day, over 30 days. */
+  hours: { from: number; posts: number; hits: number }[];
   /** Heroes the niche posted about most in the last 30 days. */
   heroes: { name: string; posts: number; /** Null: the views of these posts were never measured. */ bestViews: number | null; fame: number | null }[];
   /** Threads of the last 30 days. */

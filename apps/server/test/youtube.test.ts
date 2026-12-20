@@ -3,10 +3,44 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { Gate, refusedHere, YouTubeRests } from '../src/clips/gate';
-import { englishTrack } from '../src/clips/youtube';
+import { Gate, RefusedVideos, refusedHere, videosOff, YouTubeRests, youtubeRestUntil, youtubeState } from '../src/clips/gate';
+import { bestHeight, englishTrack } from '../src/clips/youtube';
 
 const NO = "ERROR: [youtube] abc: Sign in to confirm you're not a bot. This helps protect our community.";
+
+describe('downloads switched off', () => {
+  it('asks for no video and goes on searching', async () => {
+    let off = true;
+    let asked = 0;
+    const request = async () => ((asked += 1), { stderr: '' });
+    const gate = new Gate(0, Date.now, null, () => off);
+    await assert.rejects(gate.through(request), /выключено/);
+    assert.equal(asked, 0);
+    await gate.through(request, true);
+    assert.equal(asked, 1);
+    assert.equal(gate.resting(), true);
+    off = false;
+    await gate.through(request);
+    assert.equal(asked, 2);
+    assert.equal(gate.resting(), false);
+  });
+
+  it('is off until .env says "on"', () => {
+    const was = process.env.YOUTUBE_DOWNLOADS;
+    try {
+      delete process.env.YOUTUBE_DOWNLOADS;
+      assert.equal(videosOff(), true);
+      assert.deepEqual(youtubeState(), { state: 'off', until: null });
+      assert.equal(youtubeRestUntil(), null);
+      process.env.YOUTUBE_DOWNLOADS = 'on';
+      assert.equal(videosOff(), false);
+      assert.notEqual(youtubeState().state, 'off');
+    } finally {
+      if (was === undefined) delete process.env.YOUTUBE_DOWNLOADS;
+      else process.env.YOUTUBE_DOWNLOADS = was;
+    }
+  });
+});
 
 describe('the subtitles to take', () => {
   it('prefers the words heard in the video, then uploaded ones, never a translation', () => {
@@ -17,11 +51,24 @@ describe('the subtitles to take', () => {
   });
 });
 
+describe('the best picture of a video', () => {
+  it('is the tallest entry that has a picture', () => {
+    const page = { formats: [{ format_id: 'sb0', vcodec: 'none', height: 90 }, { vcodec: 'none', acodec: 'opus' }, { vcodec: 'avc1.4d400c', height: 144 }, { vcodec: 'vp9', height: 240 }, { vcodec: 'none', height: 1080 }] };
+    assert.equal(bestHeight(page), 240);
+  });
+
+  it('is unknown when the page does not say', () => {
+    for (const page of [null, {}, { formats: 'x' }, { formats: [] }, { formats: [{ vcodec: 'none', height: 90 }, null, 5] }, { formats: [{ vcodec: 'vp9' }] }]) assert.equal(bestHeight(page), null);
+  });
+});
+
 describe('the door to YouTube', () => {
   it('knows a refusal of this address from trouble with one video', () => {
     assert.ok(refusedHere(NO));
     assert.ok(refusedHere('ERROR: [youtube] abc: Sign in to confirm you’re not a bot.'));
     assert.ok(refusedHere('Sign in to confirm you\uFFFDre not a bot'));
+    assert.ok(refusedHere("ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests"));
+    assert.ok(!refusedHere('ERROR: unable to download video data: HTTP Error 403: Forbidden'));
     assert.ok(!refusedHere('ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.'));
     assert.ok(!refusedHere('ERROR: [youtube] abc: Join this channel to get access to members-only content'));
   });
@@ -94,9 +141,91 @@ describe('the door to YouTube', () => {
     assert.ok(started[2]! - started[1]! >= 90);
   });
 
+  it('goes on searching while the videos rest, until searches are refused too, also after a restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xdao-gate-'));
+    const file = join(dir, 'rest');
+    const kept = console.error;
+    console.error = () => undefined;
+    try {
+      let now = 1_000_000_000;
+      const gate = new Gate(0, () => now, file);
+      const ask = (g: Gate, stderr: string, isSearch: boolean) => g.through(async () => ({ stderr }), isSearch);
+      for (let i = 0; i < 3; i++) await ask(gate, NO, false);
+      assert.ok(gate.resting() && !gate.searchResting());
+      await ask(gate, '', true);
+      await assert.rejects(ask(gate, '', false), YouTubeRests);
+      // One refusal between good answers is not enough.
+      for (const stderr of [NO, '', NO]) await ask(gate, stderr, true);
+      assert.ok(!gate.searchResting());
+      await ask(gate, NO, true);
+      assert.ok(gate.searchResting());
+      await assert.rejects(ask(gate, '', true), YouTubeRests);
+      const restarted = new Gate(0, () => now, file);
+      assert.ok(restarted.searchResting() && restarted.resting());
+      now += 2 * 3_600_000;
+      await ask(restarted, '', true);
+    } finally {
+      console.error = kept;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('goes on after a request that failed', async () => {
     const gate = new Gate(0);
     await assert.rejects(gate.through(async () => Promise.reject(new Error('no program'))));
     assert.equal((await gate.through(async () => ({ stderr: '' }))).stderr, '');
+  });
+});
+
+describe('a video YouTube refused to give', () => {
+  const HOUR = 3_600_000;
+
+  it('is left alone for an hour, then asked for again', () => {
+    let now = 1_000_000;
+    const videos = new RefusedVideos(() => now);
+    assert.equal(videos.waits('a'), false);
+    assert.equal(videos.refused('a'), false);
+    assert.equal(videos.waits('a'), true);
+    assert.equal(videos.waits('b'), false);
+    now += HOUR - 1;
+    assert.equal(videos.waits('a'), true);
+    now += 1;
+    assert.equal(videos.waits('a'), false);
+  });
+
+  it('is given up on after the third refusal, so that the search can end', () => {
+    let now = 0;
+    const videos = new RefusedVideos(() => now);
+    assert.equal(videos.refused('a'), false);
+    now += HOUR;
+    assert.equal(videos.refused('a'), false);
+    now += HOUR;
+    assert.equal(videos.refused('a'), true);
+    // Not waited for any more: it is written down as a video that does not open.
+    assert.equal(videos.waits('a'), false);
+  });
+
+  it('counts one refusal once, whoever else asked for the video at that moment, and forgets it after a day', () => {
+    let now = 0;
+    const videos = new RefusedVideos(() => now);
+    videos.refused('a');
+    assert.equal(videos.refused('a'), false);
+    now += HOUR;
+    assert.equal(videos.refused('a'), false); // the second
+    now += HOUR;
+    assert.equal(videos.refused('a'), true); // the third
+    now += 24 * HOUR;
+    assert.equal(videos.waits('a'), false);
+    assert.equal(videos.refused('a'), false); // the first again
+    assert.equal(videos.waits('a'), true);
+  });
+
+  it('starts anew once it has opened', () => {
+    const videos = new RefusedVideos(() => 0);
+    videos.refused('a');
+    videos.refused('a');
+    videos.opened('a');
+    assert.equal(videos.waits('a'), false);
+    assert.equal(videos.refused('a'), false);
   });
 });

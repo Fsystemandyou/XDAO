@@ -7,6 +7,9 @@ const style = (s: Partial<ClipStyle>): ClipStyle => ({ ...PLAIN_STYLE, ...s });
 
 test('settings from outside are read only when every one is in its limits', () => {
   assert.deepEqual(parseClipStyle({ ...PLAIN_STYLE, extra: 1 }), PLAIN_STYLE);
+  assert.deepEqual(parseClipStyle({ ...PLAIN_STYLE, byFace: false }), PLAIN_STYLE);
+  assert.equal(parseClipStyle({ ...PLAIN_STYLE, byFace: true })?.byFace, true);
+  assert.equal(parseClipStyle({ ...PLAIN_STYLE, byFace: 'yes' }), null);
   for (const bad of [null, 'x', {}, { ...PLAIN_STYLE, frame: 'square' }, { ...PLAIN_STYLE, logo: 'x;y' }, { ...PLAIN_STYLE, shift: 101 }, { ...PLAIN_STYLE, shift: 1.5 }, { ...PLAIN_STYLE, contrast: '10' }, { ...PLAIN_STYLE, brightness: NaN }, { ...PLAIN_STYLE, logoSize: 90 }]) {
     assert.equal(parseClipStyle(bad), null, JSON.stringify(bad));
   }

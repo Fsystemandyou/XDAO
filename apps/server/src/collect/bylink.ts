@@ -1,8 +1,8 @@
 /**
  * Reads a public post again by its link: the full text, the picture and the current view count.
  *
- * The collector's files give a post as the feed showed it, and only while it stays in the feed. What
- * has become a залёт, or is close to it, is asked for here one post at a time through a public
+ * The collector's files give a post as the feed showed it, and only while it stays in the feed. Every
+ * post of the window is asked for again here, the young and the big ones more often, one at a time through a public
  * reading service (FxTwitter). So are a post a thread was asked for by its link, and the posts the
  * team has published itself. No account and no sign-in is involved, only the post's number is
  * sent. When the service says no, it is left alone for a while.
@@ -19,7 +19,7 @@ const BATCH = 20;
 /** After a refusal of the service; a lost connection or a slow answer is worth only a short rest. */
 const REST_MS = 30 * 60_000;
 const SHORT_REST_MS = 5 * 60_000;
-/** The share of the threshold from which a post is worth watching. */
+/** The share of the threshold from which a post is watched every hour. */
 const NEAR = 0.3;
 
 export interface KnownPost {
@@ -68,6 +68,8 @@ export function readAnswer(raw: unknown, known: KnownPost, at: Date): LinkReadin
       likes: num(tweet.likes),
       reposts: num(tweet.retweets),
       replies: num(tweet.replies),
+      quotes: num(tweet.quotes),
+      bookmarks: num(tweet.bookmarks),
       measuredAt: at.toISOString(),
       media: known.hasMedia ? null : parseMedia(typeof picture === 'string' ? picture : null, moving),
     },
@@ -111,7 +113,9 @@ async function ownPosts(): Promise<DuePost[]> {
     `select p.id, p.url, p.author_handle, p.posted_at, p.niche_id, p.text_cut, (p.media_url is not null) as has_media,
             (select m.views from post_metrics m where m.post_id = p.id order by m.measured_at desc limit 1) as views
        from x_posts p
-      where p.origin = 'own' and p.link_misses < 3 and p.posted_at > now() - interval '30 days'
+      where p.origin = 'own' and p.link_misses < 3
+        -- The posts of the accounts in the "Аккаунты" tab come with their account, all at once: see ours/reader.ts.
+        and not exists (select 1 from own_accounts a where a.id = p.own_account_id and a.removed_at is null and a.state = 'active' and p.link_read_at > now() - interval '25 hours') and p.posted_at > now() - interval '30 days'
         and (p.link_read_at is null
              or p.link_read_at < now() - case when p.posted_at > now() - interval '3 days' then interval '2 hours' else interval '1 day' end)
       order by p.link_read_at nulls first
@@ -122,7 +126,9 @@ async function ownPosts(): Promise<DuePost[]> {
 }
 
 /**
- * Залёты are read again every two hours, posts close to the threshold every hour. A cut text or a
+ * Залёты are read again every two hours, posts close to the threshold every hour, the rest by age: a post
+ * arrives hours old with a few thousand views, and of forty such posts ten had passed 100k unseen
+ * (measured 20.12.2026) while only those close to the threshold were read again. A cut text or a
  * missing picture is asked for at once, but only once: a post may simply have no picture.
  */
 async function duePosts(): Promise<DuePost[]> {
@@ -133,10 +139,14 @@ async function duePosts(): Promise<DuePost[]> {
        cross join lateral (
          select m.views, m.measured_at from post_metrics m where m.post_id = p.id order by m.measured_at desc limit 1) l
        cross join lateral (
-         select now() - case when l.views >= n.min_views then interval '2 hours' else interval '1 hour' end as before) due
+         select now() - case
+                  when l.views >= n.min_views then interval '2 hours'
+                  when l.views >= n.min_views * $1::float8 then interval '1 hour'
+                  when p.posted_at > now() - interval '12 hours' then interval '2 hours'
+                  when p.posted_at > now() - interval '36 hours' then interval '4 hours'
+                  else interval '8 hours' end as before) due
       where p.origin = 'feed' and p.text <> ''
         and p.posted_at >= now() - make_interval(hours => n.window_hours)
-        and l.views >= n.min_views * $1::float8
         and p.link_misses < 3
         and ((p.link_read_at is null and (p.text_cut or p.media_url is null))
              or (l.measured_at < due.before and (p.link_read_at is null or p.link_read_at < due.before)))
@@ -159,11 +169,47 @@ export interface LinkPass {
 
 let restingUntil = 0;
 
+/** The service is left alone after a refusal, whoever of us it has refused. */
+export const serviceRests = (): boolean => Date.now() < restingUntil;
+export function leaveService(refused: boolean): void {
+  restingUntil = Math.max(restingUntil, Date.now() + (refused ? REST_MS : SHORT_REST_MS));
+}
+
+/** So many posts in a row answered strangely, with no good answer between them, is no longer their trouble. */
+const ODD_IN_A_ROW = 3;
+
+/**
+ * A strange answer about one post is that post's trouble and counts against it. Strange answers about
+ * several posts in a row mean the service has changed how it answers: counted against the posts, that
+ * would stop every watched post from being read ever again within hours.
+ */
+export class OddAnswers {
+  private row: string[] = [];
+  /**
+   * What a reading really is, given the readings before it. `forgive`: the posts of the run that were
+   * already counted a miss each, to be given back. After that the count starts anew: one post that is
+   * odd for its own reasons must not be taken for the service every time it is asked.
+   */
+  judge(reading: LinkReading, postId: string): { reading: LinkReading; forgive: string[] } {
+    if (reading.kind === 'post' || reading.kind === 'gone') this.row = [];
+    if (reading.kind !== 'odd') return { reading, forgive: [] };
+    if (this.row.length + 1 < ODD_IN_A_ROW) {
+      this.row.push(postId);
+      return { reading, forgive: [] };
+    }
+    const forgive = this.row;
+    this.row = [];
+    return { reading: { kind: 'trouble', reason: `сервис отвечает непонятно на все посты подряд (${reading.reason})`, refused: true }, forgive };
+  }
+}
+const oddAnswers = new OddAnswers();
+
 /** Asks for one post and stores what came. */
 async function readOne(known: DuePost): Promise<LinkReading> {
-  const reading = await ask(known);
+  const { reading, forgive } = oddAnswers.judge(await ask(known), known.id);
+  if (forgive.length > 0) await pool.query('update x_posts set link_misses = greatest(link_misses - 1, 0), link_read_at = null where id = any($1::text[])', [forgive]);
   if (reading.kind === 'trouble') {
-    restingUntil = Date.now() + (reading.refused ? REST_MS : SHORT_REST_MS);
+    leaveService(reading.refused ?? false);
     return reading;
   }
   if (reading.kind === 'post') await ingestPosts(known.nicheId, null, [reading.post]);

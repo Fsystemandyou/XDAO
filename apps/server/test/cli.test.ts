@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { readUsage, runCli, stdinFor, unwrapCliOutput } from '../src/llm/cli';
+import { readUsage, runCli, stdinFor, unwrapCliOutput, saysQuota } from '../src/llm/cli';
 
 describe('answers of the command-line tools', () => {
   it('reads the Claude Code envelope', () => {
@@ -67,5 +67,21 @@ describe('answers of the command-line tools', () => {
     assert.deepEqual(JSON.parse(line), { event: 'user', message: { content: hostile } });
     assert.equal(stdinFor('stdin', hostile), hostile);
     assert.equal(stdinFor('file', hostile), '');
+  });
+});
+
+describe('the words of a used-up limit', () => {
+  it('knows what Claude says, and does not take an ordinary failure for it', () => {
+    for (const words of [
+      "You've hit your session limit · resets 3am",
+      "You've hit your limit · resets 9pm",
+      "You've hit your weekly Sonnet limit",
+      "You've reached your monthly spend limit",
+      "You're out of usage credits",
+      "You're out of extra usage",
+      'Individual quota reached. Please upgrade your subscription',
+      'HTTP 429 Too Many Requests',
+    ]) assert.ok(saysQuota(words), words);
+    for (const words of ['The answer is not JSON', 'Timed out after 180 s', 'The limit of 280 characters applies to the post', 'spawn claude ENOENT']) assert.ok(!saysQuota(words), words);
   });
 });

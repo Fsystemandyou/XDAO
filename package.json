@@ -7,10 +7,10 @@
     "apps/*"
   ],
   "engines": {
-    "node": ">=22.2"
+    "node": ">=22.3"
   },
   "scripts": {
-    "test": "node --import tsx --import ./scripts/test-env.mjs --test \"packages/shared/test/*.test.ts\" \"apps/server/test/*.test.ts\"",
+    "test": "node --import tsx --import ./scripts/test-env.mjs --experimental-test-module-mocks --test \"packages/shared/test/*.test.ts\" \"apps/server/test/*.test.ts\"",
     "check": "npm run check --workspaces --if-present",
     "dev:server": "npm run dev -w @xdao/server",
     "dev:panel": "npm run dev -w @xdao/panel",

@@ -22,16 +22,20 @@ import { runClips, runQueuedThreads, runSearchingThreads } from './threads/runne
 import { migrate } from './migrate';
 import { labelPending } from './collect/labeler';
 import { readByLinks, readForThreads } from './collect/bylink';
+import { watchNext } from './clips/watching';
 import { sweepInbox } from './collect/inbox';
 import { retellHits } from './collect/reteller';
 import { planNiche } from './collect/planner';
 import { requeueStaleTasks, retireUnclaimed } from './collect/tasks';
 import { judgeMentions, planXChecks } from './collect/xcheck';
-import { retryClipFiles } from './clips/cutter';
+import { noticeRepeats } from './collect/repeats';
+import { markLostFiles, retryClipFiles } from './clips/cutter';
 import { forgetUnfinished } from './clips/finder';
 import { runPostJobs } from './threads/writer';
 import { measureYouTube } from './enrich/youtube';
 import { settleUnknown } from './threads/search';
+import { runAnalyses } from './ours/analyst';
+import { readOwnAccounts } from './ours/reader';
 import { enrichPendingHeroes } from './enrich/wikidata';
 
 const TICK_MS = 60_000;
@@ -92,23 +96,41 @@ async function statusLine(): Promise<string> {
   return `состояние: ${parts.join('; ')}`;
 }
 
+const SWEEP_EVERY_MS = 3_600_000;
+let sweptAt = Date.now();
+
+/** One step of the round. Its trouble is said and the round goes on: a failed step must not leave the copy of the database unmade. */
+async function step(name: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    log(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function tick(): Promise<void> {
-  const stale = await requeueStaleTasks();
-  if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
-  const retired = await retireUnclaimed();
-  if (retired > 0) log(`снял заданий сбора, которые некому выполнять: ${retired}`);
+  await step('задания сбора', async () => {
+    const stale = await requeueStaleTasks();
+    if (stale > 0) log(`вернул в очередь зависших заданий: ${stale}`);
+    const retired = await retireUnclaimed();
+    if (retired > 0) log(`снял заданий сбора, которые некому выполнять: ${retired}`);
+  });
 
   const niches = await pool.query<{ id: number; slug: string; window_hours: number; min_views: string }>(
     'select id, slug, window_hours, min_views from niches order by id',
   );
   for (const n of niches.rows) {
-    const plan = await planNiche({ id: n.id, windowHours: n.window_hours, minViews: Number(n.min_views) });
-    if (plan.sourceReads > 0 || plan.remeasureTasks > 0) {
-      log(`${n.slug}: чтений источников ${plan.sourceReads}, заданий на перемер ${plan.remeasureTasks}`);
-    }
+    await step(`${n.slug}: план сбора`, async () => {
+      const plan = await planNiche({ id: n.id, windowHours: n.window_hours, minViews: Number(n.min_views) });
+      if (plan.sourceReads > 0 || plan.remeasureTasks > 0) {
+        log(`${n.slug}: чтений источников ${plan.sourceReads}, заданий на перемер ${plan.remeasureTasks}`);
+      }
 
-    const searches = await planXChecks(n.id);
-    if (searches > 0) log(`${n.slug}: поисков в X поставлено ${searches}`);
+      const searches = await planXChecks(n.id);
+      if (searches > 0) log(`${n.slug}: поисков в X поставлено ${searches}`);
+      const repeats = await noticeRepeats(n.id);
+      if (repeats > 0) log(`${n.slug}: постов, где уже есть наши герои: ${repeats}, ИИ сверит, та же ли это история`);
+    });
 
     if (!llmConfigured()) continue;
     try {
@@ -150,11 +172,25 @@ async function tick(): Promise<void> {
     log(`копии базы не отправлены, попробую через час: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  // Not only at the start: a dispatcher may work for months, and a video given from a computer weighs up to two gigabytes.
+  if (Date.now() - sweptAt > SWEEP_EVERY_MS) {
+    sweptAt = Date.now();
+    await step('уборка', async () => {
+      const swept = await sweepLeftovers();
+      await sweepOwn();
+      if (swept) log(`убрал временные папки прерванных работ: ${swept}`);
+    });
+  }
+
   // New heroes found by labelling get their Wikidata facts: birth year, photo, fame.
-  const heroes = await enrichPendingHeroes();
-  const settled = await settleUnknown();
-  if (settled.accepted + settled.rejected > 0) log(`нити: проверены герои, по которым молчала Wikidata: годных ${settled.accepted}, отсеяно ${settled.rejected}`);
-  if (heroes.checked > 0) log(`герои: проверено в Wikidata ${heroes.checked}, найдено ${heroes.linked}`);
+  await step('герои', async () => {
+    const heroes = await enrichPendingHeroes();
+    if (heroes.checked > 0) log(`герои: проверено в Wikidata ${heroes.checked}, найдено ${heroes.linked}`);
+  });
+  await step('нити', async () => {
+    const settled = await settleUnknown();
+    if (settled.accepted + settled.rejected > 0) log(`нити: проверены герои, по которым молчала Wikidata: годных ${settled.accepted}, отсеяно ${settled.rejected}`);
+  });
 }
 
 /** Whatever waits for YouTube. Apart from the rest: its slow line must not hold up the labelling of new posts. */
@@ -204,6 +240,18 @@ async function linksPass(): Promise<{ wait: boolean }> {
   return { wait: true };
 }
 
+/** The team's own accounts: followers and the counts of their posts. A new account is read within seconds. */
+async function ownPass(): Promise<{ wait: boolean }> {
+  for (const line of await readOwnAccounts(() => stopping)) log(`наши аккаунты: ${line}`);
+  return { wait: false };
+}
+
+/** The times of the stretch for the heroes nobody has watched the videos of yet. */
+async function watchingPass(): Promise<{ wait: boolean }> {
+  while (!stopping && (await watchNext(log))) { /* the next hero */ }
+  return { wait: false };
+}
+
 /** A thread asked for by a link starts as soon as its post is read, without waiting for a file or an agent. */
 async function wantedPass(): Promise<{ wait: boolean }> {
   const read = await readForThreads();
@@ -241,6 +289,8 @@ async function pickUpUnfinished(): Promise<void> {
       where c.clip_state = 'pending' and exists (select 1 from clips k where k.candidate_id = c.id and k.verdict = 'ok')`,
   );
   if (clips.rowCount) log(`продолжаю прерванное: файлов клипов ${clips.rowCount}`);
+  const lost = await markLostFiles();
+  if (lost) log(`в базе есть клипы, файлов которых нет на диске: ${lost}. Помечены как несделанные`);
 }
 
 let lockClient: PoolClient | null = null;
@@ -290,9 +340,9 @@ async function main(): Promise<void> {
 
   // What the operator waits for goes beside the ticks, not in turn with them: reading sources and
   // labelling can take minutes, and so can a thread.
-  const beside = [loop('входящие', INBOX_MS, inboxPass), loop('по ссылкам', TICK_MS, linksPass), loop('посты для нитей', INBOX_MS, wantedPass), loop('ролики', TICK_MS, youtubePass)];
+  const beside = [loop('входящие', INBOX_MS, inboxPass), loop('по ссылкам', TICK_MS, linksPass), loop('посты для нитей', INBOX_MS, wantedPass), loop('наши аккаунты', 5000, ownPass), loop('ролики', TICK_MS, youtubePass), loop('таймкоды', 5000, watchingPass)];
   await forgetUnfinished();
-  if (llmConfigured()) beside.push(runPostJobs(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log));
+  if (llmConfigured()) beside.push(runPostJobs(() => stopping), runAnalyses(() => stopping), loop('нити', 3000, threadsPass), runClips(() => stopping, log));
 
   let ticks = 0;
   while (!stopping) {
@@ -325,5 +375,12 @@ main()
   .catch((err) => {
     console.error(err);
     process.exitCode = 1;
+    // The loops, if they are going, stop asking a pool that is about to be closed.
+    stopping = true;
+    // A failure while starting (the database restarted in that very second) leaves the lock's connection out and,
+    // perhaps, the loops already going: pool.end() would wait for them for ever, and the dispatcher would stand
+    // "running", doing nothing and holding the lock, so that the keeper never starts another. It goes out by itself.
+    (lockClient as PoolClient | null)?.release(true);
+    setTimeout(() => process.exit(1), 5000);
   })
   .finally(() => pool.end());

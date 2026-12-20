@@ -11,6 +11,8 @@ profiles/
 .DS_Store
 Thumbs.db
 
+# whisper.cpp and its model, see clips/speech.ts
+/tools/
 # Cut clips
 media/
 # Daily copies of the database

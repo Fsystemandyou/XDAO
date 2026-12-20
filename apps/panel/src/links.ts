@@ -4,5 +4,8 @@ export function searchOnX(name: string): string {
   return `https://x.com/search?${new URLSearchParams({ q: `"${name}" since:${since}`, f: 'top' })}`;
 }
 
+/** YouTube's own search for the hero and the other side of the story, for the person at the screen. */
+export const searchOnYouTube = (name: string, counterpart: string | null) => `https://www.youtube.com/results?${new URLSearchParams({ search_query: [name, counterpart, 'interview'].filter(Boolean).join(' ') })}`;
+
 /** X's own "new post" window with the text already in it. The clip is attached and the post is sent by the person. */
 export const composeOnX = (text: string) => `https://x.com/intent/post?${new URLSearchParams({ text })}`;

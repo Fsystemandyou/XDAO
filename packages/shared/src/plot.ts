@@ -188,3 +188,12 @@ export function searchPeriods(now: Date, minYear = 2000): SearchPeriod[] {
   add(recentFrom, thisYear);
   return periods;
 }
+
+/**
+ * The search agents go out in two waves, every other period in each, so that both cover the whole span of years.
+ * One agent costs about as much as a whole round of the panel's own search, and the first wave usually
+ * brings the heroes a thread needs: the second one goes out only when it did not.
+ */
+export function agentWaves<T>(periods: T[]): T[][] {
+  return [periods.filter((_, i) => i % 2 === 0), periods.filter((_, i) => i % 2 === 1)].filter((wave) => wave.length > 0);
+}

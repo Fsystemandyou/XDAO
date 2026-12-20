@@ -12,6 +12,8 @@ export interface ClipStyle {
   frame: 'source' | 'vertical';
   /** Which part of a wide frame the upright one takes: 0 = the left edge, 50 = the middle, 100 = the right edge. */
   shift: number;
+  /** The upright frame is placed by the face when the clip is made; "shift" then gets the place that was found. */
+  byFace?: boolean;
   /** The corner the logo stands in. */
   logo: LogoPlace;
   /** Width of the logo, per cent of the frame's width. */
@@ -37,11 +39,12 @@ export function parseClipStyle(raw: unknown): ClipStyle | null {
   const r = raw as Record<string, unknown>;
   const within = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
   if (r.frame !== 'source' && r.frame !== 'vertical') return null;
+  if (r.byFace !== undefined && typeof r.byFace !== 'boolean') return null;
   if (!LOGO_PLACES.includes(r.logo as LogoPlace)) return null;
   if (!within(r.shift, 0, 100) || !within(r.logoSize, LOGO_SIZE.min, LOGO_SIZE.max)) return null;
   const { brightness, contrast, saturation } = r;
   if (!within(brightness, -COLOUR_LIMIT, COLOUR_LIMIT) || !within(contrast, -COLOUR_LIMIT, COLOUR_LIMIT) || !within(saturation, -COLOUR_LIMIT, COLOUR_LIMIT)) return null;
-  return { frame: r.frame, shift: r.shift, logo: r.logo as LogoPlace, logoSize: r.logoSize, brightness, contrast, saturation };
+  return { frame: r.frame, shift: r.shift, logo: r.logo as LogoPlace, logoSize: r.logoSize, brightness, contrast, saturation, ...(r.byFace === true ? { byFace: true } : {}) };
 }
 
 /** Nothing to do: the clean cut is what the operator wants. */

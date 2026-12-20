@@ -39,7 +39,7 @@ const DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 const SHEETS_TIMEOUT_MS = 3 * 60_000;
 
 /** A font for the seconds on the frames: ffmpeg on Windows does not find one by itself. */
-const FONTS = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/System/Library/Fonts/Supplemental/Arial.ttf'];
+export const FONTS = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/System/Library/Fonts/Supplemental/Arial.ttf'];
 
 export interface LookTarget {
   youtubeId: string;
@@ -78,6 +78,7 @@ export async function lookForAction(target: LookTarget): Promise<LookResult> {
     const download = await youtube.through(() => run(
       config.ytdlpCommand,
       [
+        '--ignore-config',
         ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []),
         ...args,
       ],

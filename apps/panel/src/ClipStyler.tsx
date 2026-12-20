@@ -120,11 +120,22 @@ function Editor({ c, style, setStyle, logo, setLogo, at, busy, problem, takeFram
           <button type="button" className={style.frame === 'source' ? 'chip is-on' : 'chip'} aria-pressed={style.frame === 'source'} onClick={() => set({ frame: 'source' })}>
             как в ролике
           </button>
-          <button type="button" className={style.frame === 'vertical' ? 'chip is-on' : 'chip'} aria-pressed={style.frame === 'vertical'} onClick={() => set({ frame: 'vertical' })}>
+          <button type="button" className={style.frame === 'vertical' ? 'chip is-on' : 'chip'} aria-pressed={style.frame === 'vertical'} onClick={() => style.frame !== 'vertical' && set({ frame: 'vertical', byFace: true })}>
             вертикальный 9:16
           </button>
         </div>
-        {style.frame === 'vertical' && wide && <Slider label="Левее / правее" value={style.shift} min={0} max={100} onChange={(shift) => set({ shift })} />}
+        {style.frame === 'vertical' && wide && (
+          <div className="views">
+            <button type="button" className={style.byFace ? 'chip is-on' : 'chip'} aria-pressed={Boolean(style.byFace)} onClick={() => set({ byFace: true })}>
+              по лицу, само
+            </button>
+            <button type="button" className={style.byFace ? 'chip' : 'chip is-on'} aria-pressed={!style.byFace} onClick={() => set({ byFace: false })}>
+              место вручную
+            </button>
+          </div>
+        )}
+        {style.frame === 'vertical' && wide && style.byFace && <p className="story-note">Пока показана середина кадра. Где стоит лицо, панель посмотрит после «Применить»; потом место можно поправить вручную.</p>}
+        {style.frame === 'vertical' && wide && !style.byFace && <Slider label="Левее / правее" value={style.shift} min={0} max={100} onChange={(shift) => set({ shift })} />}
         {style.frame === 'vertical' && height > 0 && height < 720 && <p className="run-note is-warn">Исходник {height}p: вертикальный кадр будет нерезким.</p>}
 
         <span className="foot-label">Логотип</span>

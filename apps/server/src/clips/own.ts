@@ -8,7 +8,7 @@ import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { OWN_FILE } from '@xdao/shared';
+import { OWN_FILE, recordedFrom } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
 
@@ -23,9 +23,9 @@ export const ownPath = (id: string, dir = uploadsDir()) => join(dir, basename(id
 export class TooBig extends Error {}
 
 /** Writes the file as it comes and returns what to call it. Nothing is left behind when it did not come whole. */
-export async function receive(candidateId: number, body: Readable, dir = uploadsDir(), maxBytes = OWN_MAX_BYTES): Promise<string> {
+export async function receive(candidateId: number, body: Readable, dir = uploadsDir(), maxBytes = OWN_MAX_BYTES, source: { youtubeId: string; startS: number } | null = null): Promise<string> {
   await mkdir(dir, { recursive: true });
-  const id = `${OWN_FILE}${candidateId}-${Date.now()}.video`;
+  const id = `${OWN_FILE}${candidateId}-${Date.now()}${source ? recordedFrom(source.youtubeId, source.startS) : ''}.video`;
   let bytes = 0;
   const count = new Transform({
     transform(chunk: Buffer, _encoding, done) {

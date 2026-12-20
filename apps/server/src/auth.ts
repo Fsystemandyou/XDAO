@@ -13,9 +13,33 @@ export const MIN_PASSWORD_LENGTH = 12;
 
 export type LoginResult = { ok: true; token: string } | { ok: false; error: string; retryAfterS?: number };
 
+/**
+ * Whom wrong passwords are counted for. A home or a server on IPv6 has billions of addresses of its own,
+ * all beginning alike: counted one by one, each would get its five tries.
+ */
+export function clientKey(address: string): string {
+  const a = address.trim().toLowerCase();
+  if (!a.includes(':') || a.startsWith('::ffff:')) return a;
+  const [head = '', tail = ''] = a.split('::');
+  const groups = head.split(':').filter(Boolean);
+  // "::" stands for the zero groups left out.
+  const last = tail.split(':').filter(Boolean);
+  const missing = 8 - groups.length - last.length;
+  return [...groups, ...Array<string>(Math.max(0, a.includes('::') ? missing : 0)).fill('0'), ...last].slice(0, 4).join(':') + '::/64';
+}
+
+/** Records of wrong passwords are forgotten this long after the last of them. */
+const FORGET_MS = 24 * 3_600_000;
+
 export class Auth {
   private readonly sessions = new Map<string, number>();
-  private readonly failures = new Map<string, { count: number; lockedUntil: number }>();
+  private readonly failures = new Map<string, { count: number; lockedUntil: number; at: number }>();
+
+  /** Sessions that ran out and old records of wrong passwords: without this both lists only grow. */
+  private forget(now: number): void {
+    for (const [token, expires] of this.sessions) if (expires <= now) this.sessions.delete(token);
+    for (const [client, record] of this.failures) if (record.lockedUntil <= now && now - record.at > FORGET_MS) this.failures.delete(client);
+  }
 
   constructor(
     private readonly password: string,
@@ -34,9 +58,11 @@ export class Auth {
     return timingSafeEqual(a, b);
   }
 
-  /** `client` is the caller's address: wrong passwords are counted per address. */
-  login(client: string, input: string): LoginResult {
+  /** `address` is the caller's address: wrong passwords are counted per address, an IPv6 one by its /64 (see clientKey). */
+  login(address: string, input: string): LoginResult {
     const now = this.now();
+    const client = clientKey(address);
+    if (this.failures.size + this.sessions.size > 500) this.forget(now);
     const record = this.failures.get(client);
     if (record && record.lockedUntil > now) {
       const retryAfterS = Math.ceil((record.lockedUntil - now) / 1000);
@@ -45,7 +71,7 @@ export class Auth {
 
     if (!this.matches(input)) {
       const count = (record && record.lockedUntil <= now && record.count >= MAX_FAILURES ? 0 : (record?.count ?? 0)) + 1;
-      this.failures.set(client, { count, lockedUntil: count >= MAX_FAILURES ? now + LOCK_MS : 0 });
+      this.failures.set(client, { count, lockedUntil: count >= MAX_FAILURES ? now + LOCK_MS : 0, at: now });
       return { ok: false, error: 'Неверный пароль.' };
     }
 
@@ -70,6 +96,32 @@ export class Auth {
     if (token) this.sessions.delete(token);
   }
 }
+
+/**
+ * What every answer tells the browser. The panel loads its code and styles only from itself, shows pictures
+ * from anywhere (posts, Wikipedia), embeds only the players of YouTube and X, and cannot itself be put into
+ * a frame of another site (a hidden frame is how a click is stolen). A link out names the panel's site at most,
+ * never the page: YouTube's player refuses to play when it is told nothing at all.
+ */
+export const PAGE_HEADERS: Record<string, string> = {
+  'content-security-policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    'frame-src https://www.youtube.com https://www.youtube-nocookie.com https://platform.twitter.com',
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+};
 
 export function readCookie(header: string | undefined, name: string): string | undefined {
   for (const part of (header ?? '').split(';')) {
@@ -99,10 +151,49 @@ export function isLoopback(host: string): boolean {
 export function startupProblem(host: string, password: string, behindProxy = false): string | null {
   // Behind Caddy the panel listens on the machine itself and is open to the whole internet all the same.
   if (isLoopback(host) && !behindProxy) return null;
+  // The addresses a proxy writes into a request are believed only from this machine: on an open port anybody could write them.
+  if (behindProxy && !isLoopback(host)) return `TRUST_PROXY=1 значит, что перед панелью стоит Caddy на этой же машине, а HOST=${host} открывает её в обход него. Верните HOST=127.0.0.1 или TRUST_PROXY=0.`;
   if (!password && behindProxy) return 'TRUST_PROXY=1 открывает панель через домен, но PANEL_PASSWORD не задан. Задайте пароль в .env или верните TRUST_PROXY=0.';
   if (!password) return `HOST=${host} открывает панель для других компьютеров, но PANEL_PASSWORD не задан. Задайте пароль в .env или верните HOST=127.0.0.1.`;
   if (password.length < MIN_PASSWORD_LENGTH) return `PANEL_PASSWORD короче ${MIN_PASSWORD_LENGTH} знаков. Для панели, открытой наружу, нужен пароль длиннее.`;
   return null;
+}
+
+const one = (value: string | string[] | undefined): string | undefined => (Array.isArray(value) ? value[0] : value);
+
+/** The name in a Host header or an address, without the port: "[::1]:8080" gives "::1". */
+function hostName(value: string): string {
+  const v = value.trim().toLowerCase();
+  if (v.startsWith('[')) return v.slice(1, v.indexOf(']') === -1 ? undefined : v.indexOf(']'));
+  return v.replace(/:\d+$/, '');
+}
+
+/**
+ * A panel without a password is for the browser of this very machine, opened by the machine's own name.
+ * A page of another site can point a name of its own at 127.0.0.1 and so become "the same site" for the
+ * browser; it cannot make the browser say that the name is localhost.
+ */
+export function askedLocally(host: string | string[] | undefined): boolean {
+  const name = one(host);
+  return name !== undefined && isLoopback(hostName(name));
+}
+
+/**
+ * Is a request that changes something sent by a page of another origin? Browsers say where a request
+ * comes from themselves, a page cannot forge it. "same-site" is another origin too: a page on a
+ * neighbouring subdomain, or another program on this machine's own address. A program that is not a
+ * browser sends neither header and is let through: it has no cookie of the operator to borrow.
+ */
+export function fromAnotherOrigin(headers: { 'sec-fetch-site'?: string | string[]; origin?: string | string[]; host?: string | string[] }): boolean {
+  const site = one(headers['sec-fetch-site']);
+  if (site !== undefined) return site !== 'same-origin' && site !== 'none';
+  const origin = one(headers.origin);
+  if (origin === undefined) return false;
+  try {
+    return new URL(origin).host.toLowerCase() !== (one(headers.host) ?? '').trim().toLowerCase();
+  } catch {
+    return true;
+  }
 }
 
 /** Open without a session: signing in itself and the question "am I signed in". */

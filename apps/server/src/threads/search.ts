@@ -3,6 +3,7 @@
  * candidates, then plain code decides which of them may go on.
  */
 import {
+  agentWaves,
   buildSearchPrompt,
   mergeCandidates,
   normalizeName,
@@ -11,7 +12,10 @@ import {
   screenCandidate,
   searchJsonSchema,
   searchPeriods,
+  REJECT_REASON_TEXT,
   THREAD_MAX_ROUNDS,
+  THREAD_TARGET_HEROES,
+  type SearchPeriod,
   type FoundCandidate,
   type PlotAnalysis,
   type PlotLevel,
@@ -20,7 +24,8 @@ import {
 import { pool } from '../db';
 import { heroFor, whoIsWho, type Identity } from '../enrich/identity';
 import { generateSearchJson, QuotaError } from '../llm';
-import { searchByLeads } from './leads';
+import { note } from './journal';
+import { searchByLeads, type Repeat } from './leads';
 
 const PER_AGENT = 6;
 /** With fewer heroes than this after the last round, the search agents are sent out after all: they cost ten times more, but find the rare ones. */
@@ -46,16 +51,22 @@ export interface RoundResult {
   quotaHit: boolean;
 }
 
-/** The panel's own search; when it cannot serve, one agent per period searches the web, all at the same time. */
-async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[], recent: string[], agents: boolean): Promise<{ candidates: (FoundCandidate & { period: string })[]; quotaHit: boolean; byAgents: boolean }> {
-  const periods = searchPeriods(new Date(), ctx.minStoryYear);
+type Found = FoundCandidate & { period: string };
+
+/** The panel's own search. Null when it cannot serve this round: the agents then search the web, as before. */
+async function ownRound(ctx: ThreadContext, plot: PlotLevel, periods: SearchPeriod[], exclude: string[], recent: string[]): Promise<{ candidates: Found[]; quotaHit: boolean } | null> {
   try {
-    const own = agents ? null : await searchByLeads({ plot, periods, mode: ctx.mode, heroName: ctx.heroName, exclude, recent });
-    if (own) return { candidates: own, quotaHit: false, byAgents: false };
+    const own = await searchByLeads({ plot, periods, mode: ctx.mode, heroName: ctx.heroName, exclude, recent }, (names) => repeats(ctx, names));
+    return own && { candidates: own, quotaHit: false };
   } catch (err) {
-    if (err instanceof QuotaError) return { candidates: [], quotaHit: true, byAgents: false };
+    if (err instanceof QuotaError) return { candidates: [], quotaHit: true };
     console.error(`[thread ${ctx.id}] свой поиск не удался, ищет ИИ: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
   }
+}
+
+/** One agent per period searches the web, all of them at the same time. */
+async function agentsRound(ctx: ThreadContext, plot: PlotLevel, periods: SearchPeriod[], exclude: string[], recent: string[]): Promise<{ candidates: Found[]; quotaHit: boolean }> {
   const answers = await Promise.allSettled(
     periods.map(async (period) => {
       const { text } = await generateSearchJson(
@@ -68,15 +79,15 @@ async function searchRound(ctx: ThreadContext, plot: PlotLevel, exclude: string[
     }),
   );
 
-  const lists: (FoundCandidate & { period: string })[][] = [];
+  const lists: Found[][] = [];
   let quota = 0;
   for (const answer of answers) {
     if (answer.status === 'fulfilled') lists.push(answer.value);
     else if (answer.reason instanceof QuotaError) quota++;
     else console.error(`[thread ${ctx.id}] поисковый агент: ${answer.reason instanceof Error ? answer.reason.message : String(answer.reason)}`);
   }
-  const merged = ctx.mode === 'same_hero' ? lists.flat() : (mergeCandidates(lists) as (FoundCandidate & { period: string })[]);
-  return { candidates: merged, quotaHit: lists.length === 0 && quota > 0, byAgents: true };
+  const merged = ctx.mode === 'same_hero' ? lists.flat() : (mergeCandidates(lists) as Found[]);
+  return { candidates: merged, quotaHit: lists.length === 0 && quota > 0 };
 }
 
 /** How many names of recent heroes the search agents are told. The best known: those are the ones an agent would bring. */
@@ -94,10 +105,41 @@ async function recentHeroes(ctx: ThreadContext): Promise<string[]> {
   return rows.map((r) => r.name);
 }
 
+/** The biggest recent post of the niche about each of these people: the filter would turn them down after all the reading. */
+async function repeats(ctx: ThreadContext, names: string[]): Promise<Repeat[]> {
+  if (ctx.mode === 'same_hero' || names.length === 0) return [];
+  const { rows } = await pool.query<Repeat>(
+    `select distinct on (h.name_norm) h.name_norm as key, p.author_handle as author, p.posted_at as "postedAt",
+            (select max(m.views)::float8 from post_metrics m where m.post_id = p.id) as views
+       from heroes h join x_posts p on p.hero_id = h.id
+      where h.name_norm = any($1::text[]) and p.niche_id = $2 and p.posted_at > now() - make_interval(days => $3::int) and ($4::text is null or p.id <> $4)
+      order by h.name_norm, views desc nulls last`,
+    [names.map(normalizeName), ctx.nicheId, ctx.repeatWindowDays, ctx.sourcePostId],
+  );
+  return rows;
+}
+
+/**
+ * Rounds whose own search has been made, and whether it had anything to read. When the agents then find their quota
+ * used up and nobody is found, the round is made anew every minute until the quota is back or the thread's time is up:
+ * only the agents are asked again, the own search is not paid for sixty times.
+ */
+const ownSearched = new Map<string, 'read' | 'nothing'>();
+
 /** One search round followed by the filters. Stores every candidate with the verdict and its reason. */
 export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
   const known = await pool.query<{ name: string; round: number; ok: boolean }>(`select name, round, bool_or(status = 'accepted') as ok from candidates where thread_id = $1 group by name, round`, [ctx.id]);
-  const exclude = [...(ctx.heroName ? [ctx.heroName] : []), ...known.rows.map((r) => r.name)];
+  // A second thread for the same post: the heroes the earlier ones have taken are not looked for, judged and given
+  // a clip again. On 17.12.2026 two such threads shared five heroes, four of them with a clip search in each.
+  // Only the taken ones: who was turned down then may pass now, and a long list would leave the search nobody to find.
+  const earlier = ctx.sourcePostId
+    ? await pool.query<{ name: string }>(
+        `select distinct c.name from candidates c join threads t on t.id = c.thread_id
+          where t.source_post_id = $1 and t.niche_id = $2 and t.mode = $3 and t.id <> $4 and c.status = 'accepted'`,
+        [ctx.sourcePostId, ctx.nicheId, ctx.mode, ctx.id],
+      )
+    : { rows: [] };
+  const exclude = [...new Set([...(ctx.heroName ? [ctx.heroName] : []), ...known.rows.map((r) => r.name), ...earlier.rows.map((r) => r.name)])];
 
   const foundBefore = Array.from({ length: ctx.round - 1 }, (_, i) => known.rows.filter((r) => r.round === i + 1).length);
   const plot = plotForRound(ctx.plot, foundBefore);
@@ -107,32 +149,67 @@ export async function runSearchRound(ctx: ThreadContext): Promise<RoundResult> {
   const last = ctx.round >= THREAD_MAX_ROUNDS;
   const usedUp = last && before < TOO_FEW && foundBefore.at(-1)! < TOO_FEW && plotForRound(ctx.plot, foundBefore.slice(0, -1)).plot === plot.plot;
   const searched = usedUp ? [] : [plot.plot];
-  let { candidates, quotaHit, byAgents } = usedUp ? { candidates: [], quotaHit: false, byAgents: false } : await searchRound(ctx, plot, exclude, recent, false);
-  if (last && !byAgents && !quotaHit && before + candidates.length < TOO_FEW) {
-    // The agents read other pages than we do: they take the pattern of the round before, not the vaguest one.
-    const closer = plotForRound(ctx.plot, foundBefore.slice(0, -1));
-    const more = await searchRound(ctx, closer, [...exclude, ...candidates.map((c) => c.name)], recent, true);
-    candidates = [...candidates, ...more.candidates];
-    quotaHit = more.quotaHit && candidates.length === 0;
-    searched.push(closer.plot);
-  }
+  const periods = searchPeriods(new Date(), ctx.minStoryYear);
+  if (!ownSearched.has(`${ctx.id}:${ctx.round}`)) await note('step', `Раунд ${ctx.round}. Ищу людей с похожей историей: ${plot.plot}`, ctx.id);
+  const names: string[] = [];
   let accepted = 0;
+  let agents = 0;
 
-  const identities = await whoIsWho(candidates);
-  for (const [i, candidate] of candidates.entries()) {
-    // The search is the expensive part and is already paid for: one candidate that cannot be
-    // stored must not throw the whole round away.
-    try {
-      if (await storeCandidate(ctx, candidate, identities[i]!)) accepted++;
-    } catch (err) {
-      console.error(`[thread ${ctx.id}] герой «${candidate.name}» не сохранён: ${err instanceof Error ? err.message : String(err)}`);
+  /** The filters, at once: how many heroes are good decides whether more agents go out. */
+  const keep = async (candidates: Found[]): Promise<void> => {
+    names.push(...candidates.map((c) => c.name));
+    const identities = await whoIsWho(candidates);
+    for (const [i, candidate] of candidates.entries()) {
+      // The search is the expensive part and is already paid for: one candidate that cannot be
+      // stored must not throw the whole round away.
+      try {
+        if (await storeCandidate(ctx, candidate, identities[i]!)) accepted++;
+      } catch (err) {
+        console.error(`[thread ${ctx.id}] герой «${candidate.name}» не сохранён: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+  /** The agents, wave after wave, until the thread has its heroes. True when a quota ran out and nobody answered. */
+  const sendAgents = async (pattern: PlotLevel): Promise<boolean> => {
+    for (const wave of agentWaves(periods)) {
+      if (before + accepted >= THREAD_TARGET_HEROES) break;
+      // Stopped by the operator meanwhile: the wave under way is paid for, the next one is not sent.
+      if (!(await pool.query(`select 1 from threads where id = $1 and status = 'searching'`, [ctx.id])).rowCount) break;
+      await note('info', `Своих находок мало: ищут ещё ${wave.length} агентов в интернете`, ctx.id);
+      const more = await agentsRound(ctx, pattern, wave, [...new Set([...exclude, ...names])], recent);
+      agents += wave.length;
+      await keep(more.candidates);
+      if (more.quotaHit) return true;
+    }
+    return false;
+  };
+
+  let quotaHit = false;
+  const round = `${ctx.id}:${ctx.round}`;
+  const made = ownSearched.get(round);
+  const own = usedUp || made === 'read' ? { candidates: [], quotaHit: false } : made === 'nothing' ? null : await ownRound(ctx, plot, periods, exclude, recent);
+  if (!made && !own?.quotaHit) ownSearched.set(round, own ? 'read' : 'nothing');
+  if (!own) quotaHit = await sendAgents(plot);
+  else {
+    quotaHit = own.quotaHit;
+    await keep(own.candidates);
+    // Counted by the heroes taken, not by the names found: three names that all failed the checks are nobody.
+    if (last && !quotaHit && before + accepted < TOO_FEW) {
+      // The agents read other pages than we do: they take the pattern of the round before, not the vaguest one.
+      const closer = plotForRound(ctx.plot, foundBefore.slice(0, -1));
+      quotaHit = await sendAgents(closer);
+      searched.push(closer.plot);
     }
   }
+  // What is found is kept: only a round that brought nobody is made anew when the quota is back.
+  quotaHit = quotaHit && names.length === 0;
+  if (quotaHit) await note('wait', 'Лимит ИИ исчерпан. Поиск продолжится, когда он вернётся.', ctx.id);
   if (!quotaHit) {
+    await note('info', `Раунд ${ctx.round} закончен: подошли ${accepted}, всего у нити героев ${before + accepted}`, ctx.id);
     await pool.query('update threads set searched = searched || $2::text[] where id = $1', [ctx.id, searched]);
-    console.log(`${new Date().toISOString()} [нить ${ctx.id}] раунд ${ctx.round}, искали «${searched.join('», «')}» (ширина ${plot.level + 1}, проверок ${plot.mustHave.length}): найдено героев ${candidates.length}, годных ${accepted}`);
+    console.log(`${new Date().toISOString()} [нить ${ctx.id}] раунд ${ctx.round}, искали «${searched.join('», «')}» (ширина ${plot.level + 1}, проверок ${plot.mustHave.length}${agents ? `, агентов ${agents}` : ''}): найдено героев ${names.length}, годных ${accepted}`);
   }
-  return { found: candidates.length, accepted, quotaHit };
+  return { found: names.length, accepted, quotaHit };
 }
 
 /** Checks one found hero against the filters and stores it with the verdict. Returns true if accepted. */
@@ -168,6 +245,10 @@ async function storeCandidate(ctx: ThreadContext, candidate: FoundCandidate & { 
       status = 'rejected';
       reason = 'low_fame';
     }
+
+    const fame = hero.checked ? ` · известность ${Math.round(hero.fame)} из 100` : '';
+    if (status === 'accepted') await note('good', `${candidate.name}: подходит${candidate.yearPublic ? ` · ${candidate.yearPublic}` : ''}${fame}`, ctx.id);
+    else await note('drop', `${candidate.name}: ${REJECT_REASON_TEXT[reason ?? ''] ?? reason ?? 'не прошёл отсев'}${reason === 'low_fame' ? `${fame}, нужно от ${ctx.minFame}` : ''}`, ctx.id);
 
     const inserted = await pool.query<{ id: number }>(
       `insert into candidates (thread_id, hero_id, name, story, year_public, counterpart, round, period, status, reject_reason, fame_score, involves_minor)

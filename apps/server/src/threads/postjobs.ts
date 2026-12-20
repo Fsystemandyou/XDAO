@@ -1,6 +1,8 @@
 /** What the panel may ask for about one hero's post. Records the request; threads/writer.ts does the work. */
 import { codeRemarks, isPlain, material, OWN_STYLE_MAX, parseYouTubeId, trimProblem, type Dossier, type ClipStyle, type Remark, type StyleSettings } from '@xdao/shared';
 import { screenCandidate } from '@xdao/shared';
+import { videosOff } from '../clips/gate';
+import { canWatch } from '../clips/watch';
 import { pool } from '../db';
 import { checkPerson } from './search';
 
@@ -152,11 +154,13 @@ export async function askAllClips(threadId: number): Promise<Problem> {
     `insert into post_jobs (candidate_id, kind)
      select c.id, 'clip' from candidates c
       where c.thread_id = $1 and c.status = 'accepted' and c.clip_state = 'pending' and (c.clip_started_at is null or c.clip_started_at < now() - interval '1 hour')
+        -- With videos switched off only links can be found, and the stretches in them when there is a key for that.
+        and not ($2 and coalesce(jsonb_array_length(c.found_videos->'videos'), 0) > 0 and (not $3 or jsonb_path_exists(c.watched, '$.*.moment.startS')))
       order by c.fame_score desc nulls last, c.id
      on conflict (candidate_id) where state in ('queued', 'running') do nothing`,
-    [threadId],
+    [threadId, videosOff(), canWatch()],
   );
-  return rowCount ? null : 'Искать нечего: клипы уже искали или ищут для всех героев.';
+  return rowCount ? null : videosOff() ? 'Искать нечего: ролики уже найдены или ищутся для всех героев.' : 'Искать нечего: клипы уже искали или ищут для всех героев.';
 }
 
 /** Why this hero cannot take a clip now; asked before a big file is sent. */
@@ -179,10 +183,23 @@ export const askOwnClip = (candidateId: number, file: string, edges: { startS: n
 export async function askTrim(clipId: number, startS: number, endS: number): Promise<Problem> {
   const problem = trimProblem(startS, endS);
   if (problem) return problem;
-  const { rows } = await pool.query<{ candidate_id: number; style: ClipStyle | null }>(`select candidate_id, style from clips where id = $1 and verdict = 'ok'`, [clipId]);
+  // A clip in the middle of a trim has no look for a moment (the new cut is dressed after it is made). A trim asked
+  // for right then takes the look the clip was last given, or that moment would undress it for good. A look that
+  // was asked for and never put on (cancelled, refused by ffmpeg) is not one the clip had.
+  const { rows } = await pool.query<{ candidate_id: number; style: ClipStyle | null }>(
+    `select candidate_id,
+            coalesce(style, (select j.clip_style from post_jobs j
+                              where j.clip_id = clips.id and j.clip_style is not null
+                                and (j.kind = 'trim' and j.state <> 'error' or j.kind = 'style' and j.state = 'done')
+                              order by j.id desc limit 1)) as style
+       from clips where id = $1 and verdict = 'ok'`,
+    [clipId],
+  );
   if (!rows[0]) return 'Клип не найден.';
   // The look goes with the request: the new cut is dressed the way the old one was.
-  return enqueue(rows[0].candidate_id, { kind: 'trim', clipId, startS, endS, clipStyle: rows[0].style });
+  // A look taken off on purpose (the plain one was the last asked for) stays off.
+  const look = rows[0].style && !isPlain(rows[0].style) ? rows[0].style : null;
+  return enqueue(rows[0].candidate_id, { kind: 'trim', clipId, startS, endS, clipStyle: look });
 }
 
 export async function askStyle(clipId: number, style: ClipStyle): Promise<Problem> {

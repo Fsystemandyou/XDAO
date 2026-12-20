@@ -13,6 +13,7 @@ export const PURPOSE_NAMES: Record<string, string> = {
   video_pick: 'выбор роликов',
   video_web: 'поиск роликов в интернете',
   clip_moment: 'момент в клипе',
+  clip_watch: 'отрезок в ролике',
   clip_look: 'просмотр кадров',
   clip_glance: 'первый просмотр кадров',
   x_same_story: 'та же история в X',
@@ -20,4 +21,7 @@ export const PURPOSE_NAMES: Record<string, string> = {
   post_facts: 'факты для поста',
   post_check: 'сверка фактов',
   post_edit: 'правка поста',
+  post_peers: 'похожие посты для разбора',
+  post_causes: 'причины в разборе поста',
+  post_better: 'вариант поста сильнее',
 };

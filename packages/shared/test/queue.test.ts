@@ -42,11 +42,16 @@ describe('what to publish today', () => {
       draft(9, 5000, {}, { topic: null }),
       draft(10, 5000, {}, { topic: { url: '', author: 'a', views: 1, tempoPerHour: 5000, gain: null, measuredAt: '2026-12-17T05:00:00Z' } }),
     ];
-    assert.deepEqual(publishQueue(out, 100_000, now), { ready: [], almost: [] });
+    const q = publishQueue(out, 100_000, now);
+    assert.deepEqual([q.ready, q.almost], [[], []]);
+    // Ready in everything but the topic: kept for a day without anything better.
+    assert.deepEqual(q.still.map((p) => p.threadId), [7, 8, 9, 10]);
   });
 
   it('gives at most two posts of a thread and five in all', () => {
     const q = publishQueue([1, 1, 1, 2, 2, 3, 4, 5].map((t) => draft(t, 10_000 - t)), 100_000, now);
     assert.deepEqual(q.ready.map((p) => p.threadId), [1, 1, 2, 2, 3]);
+    // The rest is not lost: a post somebody is publishing leaves the list only when it is done.
+    assert.deepEqual(q.still.map((p) => p.threadId).sort(), [1, 4, 5]);
   });
 });

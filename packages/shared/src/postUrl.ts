@@ -37,6 +37,9 @@ export function parsePostUrls(text: string): { valid: ParsedPostUrl[]; invalid: 
   return { valid, invalid };
 }
 
+/** The last moment a JavaScript Date can hold. */
+const LAST_DATE_MS = 8.64e15;
+
 /** First millisecond of X's own clock: post ids count time from here. */
 const X_EPOCH_MS = 1288834974657n;
 
@@ -47,5 +50,6 @@ const X_EPOCH_MS = 1288834974657n;
 export function postTimeFromId(id: string): number | null {
   if (!/^\d{15,25}$/.test(id)) return null;
   const ms = Number((BigInt(id) >> 22n) + X_EPOCH_MS);
-  return Number.isSafeInteger(ms) ? ms : null;
+  // Beyond this a Date cannot hold the moment, and turning it into text throws.
+  return Number.isSafeInteger(ms) && ms <= LAST_DATE_MS ? ms : null;
 }

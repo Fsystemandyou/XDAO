@@ -56,22 +56,23 @@ export async function ingestPosts(nicheId: number, accountId: number | null, pos
       if (post.views === null) continue;
       // The measurement time is the one given (an inbox file may carry an older reading); now() otherwise.
       const measured = await client.query(
-        `insert into post_metrics (post_id, measured_at, views, likes, reposts, replies)
-         select $1, coalesce($6::timestamptz, now()), $2::bigint, $3::bigint, $4::bigint, $5::bigint
+        `insert into post_metrics (post_id, measured_at, views, likes, reposts, replies, quotes, bookmarks)
+         select $1, coalesce($6::timestamptz, now()), $2::bigint, $3::bigint, $4::bigint, $5::bigint, $7::bigint, $8::bigint
           where exists (select 1 from x_posts where id = $1)
             and not exists (
               select 1 from post_metrics m
                where m.post_id = $1
                  and m.measured_at >  coalesce($6::timestamptz, now()) - interval '5 minutes'
                  and m.measured_at <  coalesce($6::timestamptz, now()) + interval '5 minutes')
-            -- A feed rounds ("4.8M"): a count a little under an earlier exact one is not a fall in views.
+            -- A feed rounds down ("1.2M" stands for anything up to 1.3M, "1M" for anything up to 1.1M): a count
+            -- up to a tenth under an earlier one is not a fall in views. Views do not fall.
             and not exists (
               select 1 from post_metrics m
                where m.post_id = $1
                  and m.measured_at < coalesce($6::timestamptz, now())
-                 and m.views > $2::bigint and m.views * 0.95 <= $2::bigint)
+                 and m.views > $2::bigint and m.views * 0.90 <= $2::bigint)
          on conflict (post_id, measured_at) do nothing`,
-        [post.id, post.views, post.likes, post.reposts, post.replies, post.measuredAt ?? null],
+        [post.id, post.views, post.likes, post.reposts, post.replies, post.measuredAt ?? null, post.quotes ?? null, post.bookmarks ?? null],
       );
       result.measured += measured.rowCount ?? 0;
     }

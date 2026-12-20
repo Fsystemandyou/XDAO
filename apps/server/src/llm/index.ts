@@ -7,6 +7,7 @@
  * LLM_MODE=api: Gemini REST API with GEMINI_API_KEY.
  */
 import { currentThread } from './account';
+import { noteAnswer, noteFailure } from './blame';
 import { PURPOSE_NAMES } from './purposes';
 import { pool } from '../db';
 import { ProviderChain, type ChainEvent } from './chain';
@@ -22,6 +23,8 @@ function logEvent(purpose: string) {
   const threadId = currentThread();
   return (event: ChainEvent) => {
     // One line per call in the window of whoever made it, so a slow or failing tool is visible at once.
+    if (event.status === 'ok') noteAnswer(event.provider);
+    else if (event.status === 'error') noteFailure(purpose, event.provider);
     const outcome = event.status === 'ok' ? 'ответил' : event.status === 'quota' ? 'лимит исчерпан' : 'не ответил';
     const why = event.status === 'ok' ? '' : `: ${(event.error ?? '').replace(/\s+/g, ' ').slice(0, 220)}`;
     console.log(
@@ -58,7 +61,7 @@ const chain = new ProviderChain(
 );
 
 // The plot of the source post and the posts themselves go to a stronger model, see providers.ts.
-const STRONGER = new Set(['plot_analysis', 'hero_leads', 'hero_check', 'post_text', 'post_check', 'post_edit']);
+const STRONGER = new Set(['plot_analysis', 'hero_leads', 'hero_check', 'post_text', 'post_check', 'post_edit', 'post_causes', 'post_better']);
 const plotChain = new ProviderChain(
   cliProviders('plot'),
   Number(env('LLM_QUOTA_COOLDOWN_MINUTES', '30')) * 60_000,
@@ -86,6 +89,18 @@ const NO_TOOLS =
 const WEB_ONLY =
   'You may search the web and open web pages; use nothing else. Do not run shell commands and do not read or write files: they are unavailable here, and attempting one ends the run with no answer. Compose the answer yourself, without scripts.';
 
+/** A call through the key, noted like the calls of the tools are: who answered, and who failed what. */
+async function viaApi(purpose: string, call: () => Promise<string>): Promise<string> {
+  try {
+    const text = await call();
+    noteAnswer('gemini-api');
+    return text;
+  } catch (err) {
+    if (!(err instanceof QuotaError)) noteFailure(purpose, 'gemini-api');
+    throw err;
+  }
+}
+
 /**
  * Asks for a JSON answer described by `schema`. Returns the raw answer text and
  * who answered; the caller validates the content.
@@ -96,7 +111,7 @@ export async function generateJson(
   purpose: string,
 ): Promise<{ text: string; provider: string }> {
   if (llmMode() === 'api') {
-    return { text: await geminiApiJson(prompt, schema, purpose), provider: 'gemini-api' };
+    return { text: await viaApi(purpose, () => geminiApiJson(prompt, schema, purpose)), provider: 'gemini-api' };
   }
   // Command-line tools cannot be given a schema, so it goes into the prompt.
   const full = `${prompt}
@@ -121,7 +136,7 @@ const searchChain = new ProviderChain(
 /** Like generateJson, but the model is allowed to search the web. Several calls may run at once. */
 export async function generateSearchJson(prompt: string, schema: Record<string, unknown>, purpose = 'hero_search'): Promise<{ text: string; provider: string }> {
   if (llmMode() === 'api') {
-    return { text: await geminiApiJson(prompt, schema, purpose, true), provider: 'gemini-api' };
+    return { text: await viaApi(purpose, () => geminiApiJson(prompt, schema, purpose, true)), provider: 'gemini-api' };
   }
   const full = `${prompt}
 

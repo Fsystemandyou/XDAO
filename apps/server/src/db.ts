@@ -1,7 +1,14 @@
 import pg from 'pg';
 import { config } from './config';
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+/**
+ * Nothing here asks the database for longer than a moment: a question that hangs (a lock nobody releases,
+ * a database that went away without closing the connection) must end with an error, not hold the
+ * dispatcher's round of work or a page of the panel for ever.
+ */
+const LIMITS = { statement_timeout: 120_000, idle_in_transaction_session_timeout: 120_000, connectionTimeoutMillis: 20_000 };
+
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10, ...LIMITS });
 
 pool.on('error', (err) => {
   // An idle client failed (database restart, network drop). The pool replaces it.

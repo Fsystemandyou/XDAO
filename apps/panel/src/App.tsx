@@ -1,20 +1,24 @@
-import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshResponse } from '@xdao/shared';
+import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshCard, type FreshResponse, type RisingPost } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createThread, fetchFeed, fetchFresh, fetchSession, isDemo, logout, SIGNED_OUT } from './api';
-import { Login } from './Login';
+import { RisingPosts } from './Rising';
+import { ThreadLog } from './ThreadLog';
+import { createThread, fetchFeed, fetchFresh, fetchPost, fetchRising, fetchSession, isDemo, logout, SIGNED_OUT, stopThread } from './api';
+import { Login, LoginAgain } from './Login';
 import { Loading, Mark, Wordmark } from './Logo';
 import { Accounts } from './Accounts';
+import { Guard } from './Guard';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
 import { useKept } from './kept';
+import { Ours } from './Ours';
 import { PostWindow } from './PostWindow';
 import { Posts, postsViewOf } from './Posts';
-import { go, idOf, useRoute, type Route } from './route';
+import { go, idOf, leave, useRoute, type Route } from './route';
 import { Rules } from './Rules';
 import { Threads } from './Threads';
 import { Todo } from './Todo';
 
-type View = 'hits' | 'new' | 'ready';
+type View = 'hits' | 'old' | 'new' | 'ready';
 
 /** The feed changes on the server by itself: new hits, new measurements. */
 const FEED_REFRESH_MS = 10_000;
@@ -28,11 +32,12 @@ const ORDERS: { id: FeedOrder; label: string }[] = [
 /** Before the first "seen" the hits of the last half a day count as new. */
 const FIRST_LOOK_MS = 12 * 3_600_000;
 
-type Section = 'today' | 'posts' | 'accounts' | 'analytics';
+type Section = 'today' | 'posts' | 'ours' | 'accounts' | 'analytics';
 
 const SECTIONS: { label: string; id: Section }[] = [
   { label: 'Сегодня', id: 'today' },
   { label: 'Посты', id: 'posts' },
+  { label: 'Аккаунты', id: 'ours' },
   { label: 'Сбор', id: 'accounts' },
   { label: 'Аналитика', id: 'analytics' },
 ];
@@ -62,7 +67,7 @@ function Menu({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
+const sectionOf = (route: Route): Section => (route[0] === 'posts' || route[0] === 'ours' || route[0] === 'accounts' || route[0] === 'analytics' ? route[0] : 'today');
 
 function summarize(created: number, rejected: { input: string; reason: string }[]): RunState {
   if (created === 0) {
@@ -75,15 +80,21 @@ function summarize(created: number, rejected: { input: string; reason: string }[
 
 export function App() {
   // 'checking' until the server says whether a password is needed.
-  const [session, setSession] = useState<'checking' | 'in' | 'out' | 'offline'>('checking');
+  const [session, setSession] = useState<'checking' | 'in' | 'again' | 'out' | 'offline'>('checking');
   const [passwordOn, setPasswordOn] = useState(false);
   const route = useRoute();
   const section = sectionOf(route);
-  const view: View = route[0] === 'threads' ? 'ready' : route[0] === 'new' ? 'new' : 'hits';
-  const openPost = route[0] === 'hit' || route[0] === 'new' ? (route[1] ?? null) : null;
+  const view: View = route[0] === 'threads' ? 'ready' : route[0] === 'new' ? 'new' : route[0] === 'old' ? 'old' : 'hits';
+  const openPost = route[0] === 'hit' || route[0] === 'new' || route[0] === 'old' ? (route[1] ?? null) : null;
   const [feed, setFeed] = useState<FeedResponse | null>(null);
+  // "Вчера": asked for only while it is open.
+  const [older, setOlder] = useState<FeedResponse | null>(null);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const viewNow = useRef(view);
+  viewNow.current = view;
   const [fresh, setFresh] = useState<FreshResponse | null>(null);
   const [freshError, setFreshError] = useState<string | null>(null);
+  const [rising, setRising] = useState<RisingPost[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -103,6 +114,8 @@ export function App() {
   const [links, setLinks] = useState('');
   const [linksState, setLinksState] = useState<RunState | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
+  /** The thread whose search is shown in the window as it goes. */
+  const [logOf, setLogOf] = useState<number | null>(null);
 
   const load = useCallback(() => {
     fetchFeed()
@@ -117,6 +130,18 @@ export function App() {
         setFreshError(null);
       })
       .catch((err: unknown) => setFreshError(err instanceof Error ? err.message : 'Не удалось загрузить новые посты.'));
+    // A hint, not the work itself: without it the feed is as good as before.
+    fetchRising()
+      .then(setRising)
+      .catch(() => undefined);
+    if (viewNow.current === 'old') {
+      fetchFeed('yesterday')
+        .then((f) => {
+          setOlder(f);
+          setOlderError(null);
+        })
+        .catch((err: unknown) => setOlderError(err instanceof Error ? err.message : 'Не удалось загрузить вчерашние залёты.'));
+    }
   }, []);
   useEffect(() => {
     fetchSession()
@@ -127,7 +152,8 @@ export function App() {
       .catch(() => setSession('offline'));
   }, []);
   useEffect(() => {
-    const out = () => setSession('out');
+    // A session lost while the panel is open is asked for over the panel, so that nothing typed in it is lost.
+    const out = () => setSession((s) => (s === 'in' || s === 'again' ? 'again' : 'out'));
     window.addEventListener(SIGNED_OUT, out);
     return () => window.removeEventListener(SIGNED_OUT, out);
   }, []);
@@ -146,10 +172,15 @@ export function App() {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [session, load]);
+  // Opening "Вчера" asks for it at once, not at the next refresh.
+  useEffect(() => {
+    if (session === 'in' && view === 'old') load();
+  }, [session, view, load]);
 
   const isNew = useCallback((c: { hitAt: string | null }) => c.hitAt !== null && Date.parse(c.hitAt) > seenUntil, [seenUntil]);
+  const listed = view === 'old' ? older : feed;
   const groups = useMemo(() => {
-    const picked = (feed?.cards ?? []).filter(
+    const picked = (listed?.cards ?? []).filter(
       (c) =>
         (!category || c.category?.slug === category) &&
         (only !== 'fresh' || isNew(c)) &&
@@ -157,7 +188,7 @@ export function App() {
         matchesQuery(c, query),
     );
     return groupByHero(orderCards(picked, order));
-  }, [feed, category, only, isNew, query, order]);
+  }, [listed, category, only, isNew, query, order]);
   // The window leafs through the posts in the order they stand on the screen.
   const cards = useMemo(() => groups.flatMap((g) => [g.card, ...g.more]), [groups]);
 
@@ -196,16 +227,55 @@ export function App() {
 
   const openThread = (id: number) => go(['threads', id]);
   // The window opens over the tab it was opened from, and closing it returns there.
-  const postPlace = view === 'new' ? 'new' : 'hit';
-  const closePost = useCallback(() => go(postPlace === 'new' ? ['new'] : [], { replace: true, stay: true }), [postPlace]);
-  const leaf = view === 'new' ? { cards: shownFresh.map((r) => r.card), all: fresh?.cards } : { cards, all: feed?.cards };
+  const postPlace = view === 'new' ? 'new' : view === 'old' ? 'old' : 'hit';
+  const closePost = useCallback(() => leave(postPlace === 'hit' ? [] : [postPlace]), [postPlace]);
+  const leaf = view === 'new' ? { cards: shownFresh.map((r) => r.card), all: fresh?.cards } : { cards, all: listed?.cards };
+  // A thread leads back to its post when that one is no longer in any list: it is asked for by itself.
+  const [lone, setLone] = useState<FreshCard | null>(null);
+  const [loneError, setLoneError] = useState<string | null>(null);
+  const listedPost = leaf.all?.some((c) => c.postId === openPost) ?? null;
+  useEffect(() => {
+    setLoneError(null);
+    if (!openPost || listedPost !== false) return;
+    let current = true;
+    fetchPost(openPost)
+      .then((c) => current && setLone(c))
+      .catch((err: unknown) => current && setLoneError(err instanceof Error ? err.message : 'Не удалось загрузить пост.'));
+    return () => {
+      current = false;
+    };
+  }, [openPost, listedPost]);
+  const allPosts = listedPost === false && lone?.postId === openPost ? [...leaf.all!, lone] : listedPost ? leaf.all! : null;
+
+  const stopRun = async (threadId: number) => {
+    const problem = await stopThread(threadId);
+    load();
+    return problem;
+  };
+
+  const paste = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setLinksState({ kind: 'error', text: 'В буфере обмена пусто.' });
+        return;
+      }
+      setLinks((now) => (now.trim() ? `${now.trimEnd()}\n${text}` : text));
+      setLinksState(null);
+    } catch {
+      setLinksState({ kind: 'error', text: 'Браузер не дал прочитать буфер обмена. Вставьте ссылки в поле сами: Ctrl+V.' });
+    }
+  };
 
   const runFromPost = async (postId: string) => {
     setRuns((r) => ({ ...r, [postId]: { kind: 'busy', text: 'Ставлю в очередь…' } }));
     try {
       const res = await createThread({ mode: 'similar_plot', postId });
-      setRuns((r) => ({ ...r, [postId]: summarize(res.threads.length, res.rejected) }));
+      // The server answers with the thread that is going already instead of starting a second one for the same post.
+      const going = res.threads.length === 1 && res.threads[0]!.status !== 'queued';
+      setRuns((r) => ({ ...r, [postId]: going ? { kind: 'ok', text: 'Нить по этому посту уже идёт.' } : summarize(res.threads.length, res.rejected) }));
       if (res.threads.length > 0) load();
+      if (res.threads.length === 1) setLogOf(res.threads[0]!.id);
     } catch (err) {
       const text = err instanceof Error ? err.message : 'Не удалось создать нить.';
       setRuns((r) => ({ ...r, [postId]: { kind: 'error', text } }));
@@ -227,6 +297,7 @@ export function App() {
       const rejected = [...res.rejected, ...invalid.map((input) => ({ input, reason: 'Это не ссылка на пост X.' }))];
       setLinksState(summarize(res.threads.length, rejected));
       if (res.threads.length > 0) setLinks(invalid.join('\n'));
+      if (res.threads.length === 1) setLogOf(res.threads[0]!.id);
     } catch (err) {
       setLinksState({ kind: 'error', text: err instanceof Error ? err.message : 'Не удалось создать нить.' });
     }
@@ -244,6 +315,7 @@ export function App() {
 
   return (
     <div className="shell">
+      {session === 'again' && <LoginAgain onDone={() => setSession('in')} />}
       <div className="shell-back" aria-hidden="true">
         <Mark />
       </div>
@@ -271,7 +343,7 @@ export function App() {
           </div>
           {passwordOn && (
             <div className="menu-item">
-              <button type="button" className="link-btn" onClick={() => void logout().finally(() => setSession('out'))}>
+              <button type="button" className="link-btn" onClick={() => void logout().catch(() => undefined).finally(() => setSession('out'))}>
                 Выйти из панели
               </button>
             </div>
@@ -287,22 +359,49 @@ export function App() {
               onClick={() => go(s.id === 'today' ? [] : [s.id])}
             >
               {s.label}
+              {s.id === 'ours' && rising.length > 0 && (
+                <b className="section-mark" title="Столько ваших постов сейчас разгоняется" aria-label={`разгоняется постов: ${rising.length}`}>
+                  {rising.length}
+                </b>
+              )}
             </button>
           ))}
         </nav>
         {isDemo && <span className="demo-flag">демо-данные, сервер не подключён</span>}
       </header>
 
-      {section === 'posts' && <Posts open={idOf(route[1])} view={postsViewOf(route[1])} />}
-      {section === 'accounts' && <Accounts />}
-      {section === 'analytics' && <AnalyticsView />}
+      {section === 'posts' && (
+        <Guard place={route.join('/')} where="посты">
+          <Posts open={idOf(route[1])} view={postsViewOf(route[1])} />
+        </Guard>
+      )}
+      {section === 'ours' && (
+        <Guard place={route.join('/')} where="аккаунты">
+          <Ours route={route} rising={rising} />
+        </Guard>
+      )}
+      {section === 'accounts' && (
+        <Guard where="сбор">
+          <Accounts />
+        </Guard>
+      )}
+      {section === 'analytics' && (
+        <Guard where="аналитика">
+          <AnalyticsView />
+        </Guard>
+      )}
 
       <main className="page" hidden={section !== 'today'}>
         <div className="title-row">
           <h1>Продолжить нить</h1>
-          {feed && (
+          {feed && view !== 'old' && (
             <p className="title-count">
               от {compactNumber(feed.niche.minViews)} просмотров за {feed.niche.windowHours} ч: <b>{feed.total}</b>
+            </p>
+          )}
+          {feed && view === 'old' && older && (
+            <p className="title-count">
+              от {compactNumber(feed.niche.minViews)} просмотров, посты старше {feed.niche.windowHours} ч: <b>{older.total}</b>
             </p>
           )}
         </div>
@@ -321,6 +420,8 @@ export function App() {
             <span>{feed.stalled}</span>
           </div>
         )}
+
+        {view !== 'ready' && <RisingPosts posts={rising} />}
 
         {feed && (
           <>
@@ -348,6 +449,16 @@ export function App() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={view === 'old'}
+                className={view === 'old' ? 'chip is-on' : 'chip'}
+                title={`Залёты, которые вышли из окна в ${feed.niche.windowHours} ч: посты за двое суток до него.`}
+                onClick={() => go(['old'])}
+              >
+                вчера {older && <b>{older.total}</b>}
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={view === 'new'}
                 className={view === 'new' ? 'chip is-on' : 'chip'}
                 onClick={() => go(['new'])}
@@ -366,7 +477,7 @@ export function App() {
               {view !== 'ready' && (
                 <input className="find" type="search" value={query} placeholder="Найти по герою, автору или тексту" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
               )}
-              {view === 'hits' && (
+              {(view === 'hits' || view === 'old') && (
                 <>
                   <button type="button" className="chip" aria-expanded={filtersOpen} aria-controls="feed-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
                     фильтры {filtersOpen ? '▴' : '▾'}
@@ -397,6 +508,7 @@ export function App() {
                     Все посты, пришедшие за {fresh.hours} ч, последние сверху. Залёт: от {Math.round(fresh.niche.minViews / 1000)}k просмотров, не старше{' '}
                     {fresh.niche.windowHours} ч.
                     {fresh.total > fresh.cards.length && ` Показаны последние ${fresh.cards.length} из ${fresh.total}.`}
+                    {fresh.empty > 0 && ` Репосты и посты без слов не показаны: ${fresh.empty}.`}
                   </p>
                 )}
                 {soonCount > 0 && (
@@ -420,6 +532,9 @@ export function App() {
                         onRun={runFromPost}
                         onOpen={(id) => go(['new', id], { stay: true })}
                         onThread={openThread}
+                        typical={feed.threadMinutes}
+                        onStop={stopRun}
+                        onLog={setLogOf}
                       />
                     ))}
                   </div>
@@ -429,9 +544,30 @@ export function App() {
               </>
             )}
 
-            {view === 'ready' && <Threads open={idOf(route[1])} hero={idOf(route[2])} />}
+            {view === 'ready' && (
+              <Guard place={route.join('/')} where="нити">
+                <Threads open={idOf(route[1])} hero={idOf(route[2])} />
+              </Guard>
+            )}
 
-            {view === 'hits' && (
+            {view === 'old' && (
+              <>
+                {olderError && (
+                  <div className="notice notice-error" role="alert">
+                    <span>Вчерашние залёты не загрузились. {olderError}</span>
+                    <button type="button" className="btn" onClick={load}>
+                      Загрузить снова
+                    </button>
+                  </div>
+                )}
+                <p className="story-note new-note">
+                  Залёты, которые уже вышли из окна в {feed.niche.windowHours} ч: посты за двое суток до него. Сильный сюжет стоит нити и через день.
+                </p>
+                {!older && !olderError && <Loading text="Загружаю вчерашние залёты…" />}
+              </>
+            )}
+
+            {(view === 'hits' || (view === 'old' && older)) && (
               <>
                 <div id="feed-filters" hidden={!filtersOpen}>
                   <div className="filters" aria-label="Категории">
@@ -441,9 +577,9 @@ export function App() {
                       aria-pressed={category === null}
                       onClick={() => setCategory(null)}
                     >
-                      все · от {Math.round(feed.niche.minViews / 1000)}k <b>{feed.total}</b>
+                      все · от {Math.round(feed.niche.minViews / 1000)}k <b>{listed?.total ?? 0}</b>
                     </button>
-                    {feed.categories.filter((c) => c.count > 0 || c.slug === category).map((c) => (
+                    {(listed?.categories ?? []).filter((c) => c.count > 0 || c.slug === category).map((c) => (
                       <button
                         key={c.slug}
                         type="button"
@@ -466,12 +602,15 @@ export function App() {
                     <button type="button" className={only === 'no-thread' ? 'chip is-on' : 'chip'} aria-pressed={only === 'no-thread'} onClick={() => setOnly(only === 'no-thread' ? 'all' : 'no-thread')}>
                       без нити
                     </button>
-                    <button type="button" className={only === 'fresh' ? 'chip is-on' : 'chip'} aria-pressed={only === 'fresh'} onClick={() => setOnly(only === 'fresh' ? 'all' : 'fresh')}>
-                      новые залёты
-                    </button>
+                    {view === 'hits' && (
+                      <button type="button" className={only === 'fresh' ? 'chip is-on' : 'chip'} aria-pressed={only === 'fresh'} onClick={() => setOnly(only === 'fresh' ? 'all' : 'fresh')}>
+                        новые залёты
+                      </button>
+                    )}
                   </div>
                 </div>
 
+                {view === 'hits' && (
                 <details className="links" open={links !== '' || linksState !== null || undefined}>
                   <summary>Нить по своей ссылке</summary>
                   <textarea
@@ -486,6 +625,9 @@ export function App() {
                     spellCheck={false}
                   />
                   <div className="links-row">
+                    <button type="button" className="btn" title="Взять ссылки из буфера обмена" onClick={() => void paste()}>
+                      Вставить
+                    </button>
                     <button
                       type="button"
                       className="btn btn-solid"
@@ -501,6 +643,7 @@ export function App() {
                     )}
                   </div>
                 </details>
+                )}
 
                 {groups.length > 0 ? (
                   <div className="grid">
@@ -509,17 +652,24 @@ export function App() {
                         key={card.postId}
                         card={card}
                         more={more}
-                        isNew={isNew(card) || more.some(isNew)}
+                        isNew={view === 'hits' && (isNew(card) || more.some(isNew))}
                         run={runs[card.postId] ?? null}
                         onRun={runFromPost}
-                        onOpen={(id) => go(['hit', id], { stay: true })}
+                        onOpen={(id) => go([postPlace, id], { stay: true })}
                         onThread={openThread}
+                        typical={feed.threadMinutes}
+                        onStop={stopRun}
+                        onLog={setLogOf}
                       />
                     ))}
                   </div>
                 ) : (
                   <p className="empty">
-                    {query.trim() || only !== 'all' ? 'С таким отбором залётов нет. Снимите фильтр или измените слова поиска.' : 'В этой категории залётов нет. Выберите другую или вставьте ссылку на пост выше.'}
+                    {query.trim() || only !== 'all'
+                      ? 'С таким отбором залётов нет. Снимите фильтр или измените слова поиска.'
+                      : view === 'old'
+                        ? 'За двое суток до окна залётов не было.'
+                        : 'В этой категории залётов нет. Выберите другую или вставьте ссылку на пост выше.'}
                   </p>
                 )}
               </>
@@ -529,16 +679,32 @@ export function App() {
 
         {!feed && !loadError && <Loading text="Загружаю ленту…" />}
 
-        {leaf.cards && leaf.all && openPost && (
+        {openPost && loneError && (
+          <p className="run-note is-error" role="alert">
+            Пост не открылся. {loneError}
+          </p>
+        )}
+        {allPosts && openPost && (
           <PostWindow
             cards={leaf.cards}
-            all={leaf.all}
+            all={allPosts}
             postId={openPost}
             run={runs[openPost] ?? null}
             onSelect={(id) => go([postPlace, id], { replace: true, stay: true })}
             onClose={closePost}
             onRun={runFromPost}
             onThread={openThread}
+          />
+        )}
+        {logOf !== null && (
+          <ThreadLog
+            key={logOf}
+            id={logOf}
+            onClose={() => setLogOf(null)}
+            onOpen={(id) => {
+              setLogOf(null);
+              openThread(id);
+            }}
           />
         )}
       </main>

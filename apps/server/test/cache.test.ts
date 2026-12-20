@@ -13,7 +13,8 @@ describe('articles kept on the disk', () => {
       assert.equal(await cache.get('Cher'), undefined);
       await cache.put('Cher', { html: '<p>Имя</p>' });
       assert.deepEqual(await cache.get('Cher'), { html: '<p>Имя</p>' });
-      assert.equal(await new DiskCache(dir, -1, 2).get('Cher'), undefined);
+      // Not -1: on Windows the time written on a file may run a millisecond ahead of the clock the program reads.
+      assert.equal(await new DiskCache(dir, -60_000, 2).get('Cher'), undefined);
       for (const f of readdirSync(dir)) writeFileSync(join(dir, f), 'broken');
       assert.equal(await cache.get('Cher'), undefined);
       for (const name of ['a', 'b', 'c', 'd']) await cache.put(name, name);

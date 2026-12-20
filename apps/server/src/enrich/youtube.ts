@@ -4,7 +4,8 @@ import { youtube, YouTubeRests } from '../clips/gate';
 import { searchYouTube } from '../clips/youtube';
 import { pool } from '../db';
 
-const PER_TICK = 3;
+/** One a minute: the number is a hint on the card, and every search is one more request from an address YouTube already turns away now and then. */
+const PER_TICK = 1;
 const RESULTS = 20;
 
 /** One after another: several searches at once from one address look like an attack to YouTube. */

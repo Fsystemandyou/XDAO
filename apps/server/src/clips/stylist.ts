@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import { isPlain, LOGO_MAX_BYTES, parseClipStyle, parseProbe, pictureKind, PLAIN_STYLE, probeArgs, styleArgs, stylePreviewArgs, type ClipStyle } from '@xdao/shared';
 import { config } from '../config';
 import { pool } from '../db';
-import { clipsDir, run } from './cutter';
+import { clipsDir, run, TAKEN_BACK } from './cutter';
 import { lastLine } from './lastline';
 
 const RENDER_TIMEOUT_MS = 10 * 60_000;
@@ -28,7 +28,7 @@ interface CleanClip {
   logo: string | null;
 }
 
-async function cleanClip(clipId: number): Promise<CleanClip | null> {
+export async function cleanClip(clipId: number): Promise<CleanClip | null> {
   const { rows } = await pool.query<{ file_name: string | null; clean_name: string | null; width: number; height: number; duration_s: string | null; logo_name: string | null }>(
     `select k.file_name, k.clean_name, coalesce(k.clean_width, k.width) as width, coalesce(k.clean_height, k.height) as height, k.duration_s, n.logo_name
        from clips k
@@ -53,7 +53,7 @@ async function cleanClip(clipId: number): Promise<CleanClip | null> {
 }
 
 /** Makes the dressed file and puts it in place of the one shown before. Null on success; otherwise the reason, and nothing changes. */
-export async function styleClip(clipId: number, style: ClipStyle): Promise<string | null> {
+export async function styleClip(clipId: number, style: ClipStyle, dropped?: () => Promise<boolean>): Promise<string | null> {
   const clip = await cleanClip(clipId);
   if (!clip) return 'Файл клипа не найден.';
   if (style.logo !== 'none' && !clip.logo) return 'Сначала загрузите логотип.';
@@ -73,6 +73,9 @@ export async function styleClip(clipId: number, style: ClipStyle): Promise<strin
       const probe = parseProbe(JSON.parse((await run(config.ffprobeCommand, probeArgs(out), 60_000, 'FFPROBE_COMMAND')).stdout));
       // A file cut short by a full disk still opens; its length gives it away.
       if (!probe?.hasVideo || !probe.hasAudio || Math.abs(probe.durationS - clip.durationS) > 1) return 'Оформленный файл вышел неполным.';
+      // Taken back while ffmpeg worked, or the clip was cut anew meanwhile: this file dresses a clip that is no more.
+      if (await dropped?.()) return TAKEN_BACK;
+      if ((await cleanClip(clipId))?.name !== clip.name) return 'Пока клип оформлялся, его обрезали заново. Оформите ещё раз.';
       const name = `${clipId}-${Date.now()}.mp4`;
       await copyFile(out, join(clipsDir(), name));
       await pool.query(
@@ -87,8 +90,17 @@ export async function styleClip(clipId: number, style: ClipStyle): Promise<strin
   return null;
 }
 
+/** Previews are made one at a time: every move of a slider asks for one, and the processor also cuts clips. */
+let previews: Promise<unknown> = Promise.resolve();
+
 /** One frame of the clip through the same filters, as JPEG. Null when there is nothing to show. */
-export async function previewStyle(clipId: number, style: ClipStyle, atS: number): Promise<Buffer | null> {
+export function previewStyle(clipId: number, style: ClipStyle, atS: number): Promise<Buffer | null> {
+  const mine = previews.then(() => makePreview(clipId, style, atS));
+  previews = mine.catch(() => undefined);
+  return mine;
+}
+
+async function makePreview(clipId: number, style: ClipStyle, atS: number): Promise<Buffer | null> {
   const clip = await cleanClip(clipId);
   if (!clip || (style.logo !== 'none' && !clip.logo)) return null;
   const dir = await mkdtemp(join(tmpdir(), 'xdao-style-'));

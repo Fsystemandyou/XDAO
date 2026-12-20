@@ -34,6 +34,9 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
   const toRead: string[] = [];
 
   await withTransaction(async (client) => {
+    // Requests for new threads take their turn, or two of them at once would both find no thread going for the post.
+    // One lock for the niche and not one for each post: two lists of links in different order would wait for each other for ever.
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`new-threads:${nicheId}`]);
     const findPost = async (id: string): Promise<KnownPost | null> => {
       const { rows } = await client.query<KnownPost>(
         `select id, url, involves_minor, (labeled_at is not null) as labeled, (text <> '' and not text_cut) as has_text
@@ -44,6 +47,21 @@ export async function createThreads(nicheId: number, req: CreateThreadRequest): 
     };
 
     const insert = async (postId: string | null, url: string | null) => {
+      if (postId) {
+        // A second press of the button, the same link pasted twice or two people at once: a thread costs money,
+        // so while one is going for this post it is the answer.
+        const going = await client.query<{ id: number; status: ThreadStatus }>(
+          `select id, status from threads
+            where niche_id = $1 and source_post_id = $2 and mode = $3 and status not in ('done', 'partial', 'failed')
+            order by id desc limit 1`,
+          [nicheId, postId, req.mode],
+        );
+        const same = going.rows[0];
+        if (same) {
+          if (!result.threads.some((t) => t.id === same.id)) result.threads.push({ id: same.id, sourcePostId: postId, sourceUrl: url, status: same.status });
+          return;
+        }
+      }
       const { rows } = await client.query<{ id: number; status: ThreadStatus }>(
         `insert into threads (niche_id, source_post_id, source_url, mode)
          values ($1, $2, $3, $4)

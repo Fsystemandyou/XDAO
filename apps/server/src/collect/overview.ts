@@ -11,10 +11,12 @@ import {
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isCopy } from '../backup';
+import { videosOff, youtubeRestUntil } from '../clips/gate';
+import { canWatch } from '../clips/watch';
 import { config } from '../config';
 import { pool } from '../db';
 import { dispatcherWorks } from '../feed';
-import { loadFiles } from './inbox';
+import { loadCollector, loadFiles } from './inbox';
 
 function taskTarget(kind: AccountTask['kind'], sourceKind: SourceKind | null, value: string | null, posts: number, query: string | null): string {
   if (kind === 'remeasure') return `перемер постов: ${posts}`;
@@ -113,8 +115,8 @@ export async function loadOverview(nicheId: number): Promise<CollectOverview> {
   );
 
   return {
-    intake: { files: await loadFiles(8), fresh48h: age.rows[0]?.fresh ?? 0, old48h: age.rows[0]?.old ?? 0 },
-    state: { dispatcher: await dispatcherWorks(pool).catch(() => null), ...(await copies()), offsiteOn: config.backupGitUrl !== '', clipsWaiting: waiting.rows[0]?.n ?? 0, ai: { answeredAt: ai.rows[0]?.answered_at?.toISOString() ?? null, failedSince: ai.rows[0]?.failed ?? 0 } },
+    intake: { files: await loadFiles(8), collector: await loadCollector(nicheId), fresh48h: age.rows[0]?.fresh ?? 0, old48h: age.rows[0]?.old ?? 0 },
+    state: { dispatcher: await dispatcherWorks(pool).catch(() => null), ...(await copies()), offsiteOn: config.backupGitUrl !== '', clipsWaiting: videosOff() ? 0 : (waiting.rows[0]?.n ?? 0), recordOnly: videosOff(), canWatch: canWatch(), youtubeKey: config.youtubeApiKey !== '', youtubeRestUntil: ((until) => (until === null ? null : new Date(until).toISOString()))(youtubeRestUntil()), ai: { answeredAt: ai.rows[0]?.answered_at?.toISOString() ?? null, failedSince: ai.rows[0]?.failed ?? 0 } },
     accounts: accounts.rows.map(
       (r): AccountInfo => ({
         id: r.id,

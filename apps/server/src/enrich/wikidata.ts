@@ -136,7 +136,9 @@ export async function enrichHero(hero: { id: number; name: string }, entity: Wik
   const views = facts.enwikiTitle ? await pageviews12m(facts.enwikiTitle) : 0;
   await pool.query(
     `update heroes
-        set wikidata_id   = case when exists (select 1 from heroes o where o.wikidata_id = $2 and o.id <> $1) then wikidata_id else $2 end,
+        -- Another row holds this person already: the facts are written all the same, and the number this row had
+        -- before belonged to somebody else, so it is not kept beside them.
+        set wikidata_id   = case when exists (select 1 from heroes o where o.wikidata_id = $2 and o.id <> $1) then null else $2 end,
             birth_year    = $3,
             image_url     = $4,
             has_wiki      = $5,
@@ -152,9 +154,14 @@ export async function enrichHero(hero: { id: number; name: string }, entity: Wik
   return true;
 }
 
+/** Wikidata answered about nobody: it is left alone until this time. */
+let silentUntil = 0;
+const SILENT_MS = 10 * 60_000;
+
 /** Looks up a few heroes that have not been checked yet. Called from the dispatcher tick. */
 export async function enrichPendingHeroes(): Promise<{ checked: number; linked: number }> {
   const result = { checked: 0, linked: 0 };
+  if (Date.now() < silentUntil) return result;
   const pending = await pool.query<{ id: number; name: string; storyYear: number | null }>(
     `select id, name, (select max(c.year_public) from candidates c where c.hero_id = heroes.id) as "storyYear" from heroes
       where enriched_at is null and enrich_attempts < $1
@@ -164,6 +171,13 @@ export async function enrichPendingHeroes(): Promise<{ checked: number; linked: 
   );
 
   const people = await findPeople(pending.rows);
+  // Not one answer: Wikidata is away or has had enough of us, and that is not the heroes' fault. On 15.12.2026 three
+  // ticks of "too many requests" used up all three attempts of two heroes, and their cards stayed without a face,
+  // an age and a fame for thirteen hours. Nobody's attempt is counted, and it is asked again in ten minutes.
+  if (pending.rows.length > 0 && people.every((p) => !p)) {
+    silentUntil = Date.now() + SILENT_MS;
+    return result;
+  }
   for (const [i, hero] of pending.rows.entries()) {
     const { rowCount } = await pool.query('update heroes set enrich_attempts = enrich_attempts + 1 where id = $1 and enriched_at is null', [hero.id]);
     if (!rowCount) continue; // A thread has looked this one up meanwhile.

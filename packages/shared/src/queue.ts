@@ -17,17 +17,24 @@ export interface PublishQueue {
   ready: PostDraft[];
   /** The same, but the facts are not checked yet or the check left remarks. */
   almost: PostDraft[];
+  /**
+   * Everything else that is as ready: the topic does not grow any more, or the first list is full. The newest first.
+   * Never cut: a post that fell off the list while somebody publishes it would give its place, and the mark, to another.
+   */
+  still: PostDraft[];
 }
 
 /** What to publish today: the faster the topic grows the higher, and what is already on X goes last. */
 export function publishQueue(posts: PostDraft[], minViews: number, now: Date): PublishQueue {
-  const fit = posts
-    .filter((p) => {
-      const { hero } = p;
-      const busy = hero.job !== null && hero.job.state !== 'error';
-      return hero.postedAt === null && !p.hidden && !!hero.postText && hero.clip?.file.state === 'ready' && !busy && topicGrows(p.topic, minViews, now);
-    })
-    .sort((a, b) => Number(a.hero.xCheck.state === 'found') - Number(b.hero.xCheck.state === 'found') || b.topic!.tempoPerHour! - a.topic!.tempoPerHour!);
+  const whole = posts.filter((p) => {
+    const { hero } = p;
+    const busy = hero.job !== null && hero.job.state !== 'error';
+    return hero.postedAt === null && !p.hidden && !!hero.postText && hero.clip?.file.state === 'ready' && !busy;
+  });
+  const onX = (p: PostDraft) => Number(p.hero.xCheck.state === 'found');
+  const fit = whole
+    .filter((p) => topicGrows(p.topic, minViews, now))
+    .sort((a, b) => onX(a) - onX(b) || b.topic!.tempoPerHour! - a.topic!.tempoPerHour!);
 
   const take = (list: PostDraft[]) => {
     const perThread = new Map<number, number>();
@@ -40,5 +47,7 @@ export function publishQueue(posts: PostDraft[], minViews: number, now: Date): P
       .slice(0, QUEUE_SIZE);
   };
   const clean = (p: PostDraft) => p.hero.checked && p.hero.remarks.length === 0;
-  return { ready: take(fit.filter(clean)), almost: take(fit.filter((p) => !clean(p))) };
+  const ready = take(fit.filter(clean));
+  const still = whole.filter((p) => clean(p) && !ready.includes(p)).sort((a, b) => onX(a) - onX(b) || b.createdAt.localeCompare(a.createdAt));
+  return { ready, almost: take(fit.filter((p) => !clean(p))), still };
 }

@@ -9,4 +9,11 @@ describe('what to do when a program of the project falls', () => {
     assert.deepEqual([1, 2, 3, 4].map((n) => afterFall(null, n)), [5, 10, 20, 40].map((s) => ({ restartInMs: s * 1000 })));
     assert.equal(afterFall(1, 5), 'stop');
   });
+
+  it('with nobody at the window it never gives up, only tries more rarely', () => {
+    assert.deepEqual(afterFall(1, 2, true), { restartInMs: 10_000 });
+    assert.deepEqual([5, 6, 50].map((n) => afterFall(1, n, true)), [300, 300, 300].map((s) => ({ restartInMs: s * 1000 })));
+    // It ended by itself: another dispatcher works already.
+    assert.equal(afterFall(0, 9, true), 'stop');
+  });
 });

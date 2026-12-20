@@ -5,6 +5,7 @@
  * Prompts and checks live here, testable without a model.
  */
 import { extractJson } from './json';
+import { learnedPrompt, type Learned } from './learned';
 import { isRussian } from './posttext';
 
 export type PostStyle = 'A' | 'B' | 'C' | 'own';
@@ -156,18 +157,24 @@ export interface ClipWords {
 
 /* ---------- the text ---------- */
 
+/** X counts an answer to a post for more than a like, and an answer needs something to answer to. */
+const QUESTION = `- The very last line, on its own, is one short question to the reader about this story (at most 14 words): about the choice one of the two sides made, such that sensible people would answer it differently, and that can be answered without looking anything up. It names what was done, it does not hint at the answer, and it accuses nobody of anything the material does not say. Never "What do you think?", "Agree?", "Thoughts?" or a request to like, follow or share.
+- The question takes for granted only what the material says as a fact, not what one side claims.`;
+
 const STYLE_RULES: Record<Exclude<PostStyle, 'A' | 'own'>, string> = {
   B: `Style: the rich and powerful against one of their own.
 - Open with the two sides and the thing between them: who has the money or the power, who was close to them or worked for them, and what was done.
 - Put the numbers of both sides next to each other when the material has them: what one has, what the other got.
 - Let the weaker side speak in their own words, then give the answer of the stronger side fairly, in one or two sentences.
-- End with how it stands now and one short, plain verdict of the author that begins with "I think".`,
+- End with how it stands now and one short, plain verdict of the author that begins with "I think".
+${QUESTION}`,
   C: `Style: a breakdown with a lesson.
 - The first paragraph tells the whole story in two to four sentences and shows its turn. Its first sentence begins with the person and says what that person did or what was done to them, as a plain event. Then what one side did or got against what the other did or got, and how it ended. The strongest numbers stand here side by side. No dates that the turn does not need.
 - If "Not known or disputed" names something the reader will ask about, say so in one short sentence of its own: "We still don't know ...". One such sentence in the post is enough. Never write about what you yourself could not find.
 - When the post has a clip, one paragraph says what happens in it and why it matters, beginning with "In the video below", with an exact quote if there is one. Tell it as one scene, not as a list of shots.
 - Then the background in order of time, a paragraph for each step: what led to it, what the other side said, what happened afterwards. Where a version changed with time or two versions do not fit together, show both plainly: that is the interesting part.
-- The last paragraph is the author's own conclusion, beginning with "I think": one clear thought about the two sides that the facts support and that a reader can agree or argue with, in at most two sentences, resting only on what the post has already told. Not a moral about life in general, and not once more that something is unknown.`,
+- The last paragraph is the author's own conclusion, beginning with "I think": one clear thought about the two sides that the facts support and that a reader can agree or argue with, in at most two sentences, resting only on what the post has already told. Not a moral about life in general, and not once more that something is unknown.
+${QUESTION}`,
 };
 
 const SAMPLE_CHARS = 1500;
@@ -180,6 +187,8 @@ export function buildWritePrompt(req: WriteSubject & {
   material: string;
   hasClip: boolean;
   maxChars: number;
+  /** What the account's own posts have shown, see learned.ts. */
+  learned?: Learned | null;
 }): string {
   const sample = req.sample?.trim() ?? '';
   const manner =
@@ -202,9 +211,11 @@ ${req.material}
 
 ${manner}
 
-Rules:
+${learnedPrompt(req.learned ?? null)}Rules:
 - ${long ? `Between ${Math.round(req.maxChars * 0.55)} and ${req.maxChars - 100} characters, in short paragraphs with an empty line between them.` : `At most ${req.maxChars} characters, counting spaces. When the style asks for more than fits, keep the opening and the end.`}
 - Every fact, number, date, name and quote comes from the material. Add nothing from memory. If the material has no number for something, write without a number.
+- That holds for the background too: what a person was or did before, what happened around the story, what came after it, how things stand today. A closing line that something "is still remembered" or that somebody "kept doing it since" is a fact like any other: write it only when the material says so. Words like "often", "always", "never", "most" need the material behind them too.
+- A quote keeps the speaker, the outlet and the occasion the material gives for it: do not move it to another interview or another moment.
 - An accusation stays an accusation: say who makes it, and give the answer of the other side when the material has one.
 - Quotation marks only around words that stand in "Exact quotes", unchanged, with the speaker named. Words from the subtitles are retold, not quoted, unless they read as a clear sentence.
 - What the author thinks is clearly the author's: it begins with "I think" and accuses nobody of anything the material does not say.
@@ -413,7 +424,7 @@ export const TRIM_MAX_S = 140;
 
 /** Why these edges cannot be cut, or null. */
 export function trimProblem(startS: number, endS: number): string | null {
-  if (!Number.isInteger(startS) || !Number.isInteger(endS) || startS < 0) return 'Укажите начало и конец в секундах.';
+  if (!Number.isFinite(startS) || !Number.isFinite(endS) || startS < 0) return 'Укажите начало и конец в секундах.';
   if (endS - startS < TRIM_MIN_S) return `Клип не может быть короче ${TRIM_MIN_S} секунд.`;
   if (endS - startS > TRIM_MAX_S) return `X принимает не больше ${TRIM_MAX_S} секунд.`;
   return null;

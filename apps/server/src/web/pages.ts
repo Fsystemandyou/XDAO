@@ -3,6 +3,7 @@
  * about the story, and what a web search finds when that is too little.
  * Pages are read openly, under a plain name; a site that says no is left out and another one is taken.
  */
+import { lookup } from 'node:dns/promises';
 import { articlePart, factQueries, pageText, passages, storyKeys, type SourcePage, type WriteSubject } from '@xdao/shared';
 import { searchWeb } from './search';
 import { readArticle } from './wikipedia';
@@ -31,10 +32,32 @@ export function publicPage(link: string): URL | null {
   }
 }
 
+/** An address inside this machine or a private network: loopback, 10.x, 172.16-31.x, 192.168.x, link-local, carrier-grade NAT, and their IPv6 kin. */
+export function privateAddress(ip: string): boolean {
+  const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/i.exec(ip);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  const v6 = ip.toLowerCase();
+  return v6 === '::' || v6 === '::1' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || /^ff/.test(v6);
+}
+
+/** A public name may still point into this machine or its network: the addresses behind it are looked at as well. */
+async function pointsOutside(url: URL): Promise<boolean> {
+  try {
+    const found = await lookup(url.hostname, { all: true });
+    return found.length > 0 && !found.some((a) => privateAddress(a.address));
+  } catch {
+    return false;
+  }
+}
+
 async function load(link: string): Promise<string | null> {
   let url = publicPage(link);
   const signal = AbortSignal.timeout(20_000);
   for (let hop = 0; url && hop < 5; hop++) {
+    if (!(await pointsOutside(url))) return null;
     const res = await fetch(url, { signal, redirect: 'manual', headers: { 'user-agent': 'article-reader/1.0', accept: 'text/html', 'accept-language': 'en' } });
     if (res.status >= 300 && res.status < 400) {
       await res.body?.cancel();

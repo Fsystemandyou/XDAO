@@ -74,7 +74,7 @@ describe('X check', () => {
 describe('clip file', () => {
   it('asks yt-dlp for the stretch only and never builds a shell line', () => {
     const args = downloadArgs({ url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', startS: 125.4, endS: 180.2, outTemplate: '/tmp/x/raw.%(ext)s' });
-    assert.equal(args[args.indexOf('--download-sections') + 1], '*125-181');
+    assert.equal(args[args.indexOf('--download-sections') + 1], '*125.4-180.2');
     assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
     assert.ok(!args.includes('--ffmpeg-location'));
     // Language and size come before the streamed copy, or a dubbed or a small one could win.

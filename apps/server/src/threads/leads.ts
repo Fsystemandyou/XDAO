@@ -13,6 +13,7 @@ import {
   parseVerified,
   periodOf,
   personHits,
+  siftRefusals,
   siftSchema,
   storyKeys,
   verifySchema,
@@ -27,6 +28,24 @@ import { generateJson, QuotaError } from '../llm';
 import { publicPage, readPages } from '../web/pages';
 import { searchWeb, webSearchReady } from '../web/search';
 import { readArticle, searchArticles, type Article } from '../web/wikipedia';
+import { note } from './journal';
+
+/** A post the niche has had about a person within the repeat window. */
+export interface Repeat {
+  /** The normalised name. */
+  key: string;
+  author: string;
+  postedAt: Date;
+  views: number | null;
+}
+
+/** From so many views a post of the niche counts as a hit. */
+const HIT_VIEWS = 100_000;
+
+export function repeatNote(name: string, r: Repeat, now = Date.now()): string {
+  const days = Math.floor((now - r.postedAt.getTime()) / 86_400_000);
+  return `${name}: ${(r.views ?? 0) >= HIT_VIEWS ? 'залёт в нише' : 'недавно постили'} @${r.author}${r.views === null ? '' : ` · ${r.views.toLocaleString('ru-RU')}`} · ${days === 0 ? 'сегодня' : `${days} дн. назад`}`;
+}
 
 const MAX_LEADS = 24;
 const MAX_FROM_ARTICLES = 12;
@@ -69,14 +88,21 @@ async function leadsFromArticles(req: LeadRequest, phrases: string[]): Promise<L
 }
 
 /** Null when nothing could be read for this round: the models then search themselves, as before. */
-export async function searchByLeads(req: Omit<LeadRequest, 'max'>): Promise<(FoundCandidate & { period: string })[] | null> {
+export async function searchByLeads(req: Omit<LeadRequest, 'max'>, repeats?: (names: string[]) => Promise<Repeat[]>): Promise<(FoundCandidate & { period: string })[] | null> {
   if (!config.ownHeroSearch) return null;
   const started = Date.now();
   const ask = { ...req, max: MAX_LEADS };
   const named = (await generateJson(buildLeadsPrompt(ask), leadsSchema(), 'hero_leads')).text;
-  const leads = parseLeads(named, ask);
+  let leads = parseLeads(named, ask);
   if (req.mode === 'similar_plot') leads.push(...(await leadsFromArticles({ ...ask, exclude: [...req.exclude, ...leads.map((l) => l.name)], max: MAX_FROM_ARTICLES }, parsePhrases(named))));
   if (leads.length === 0) return null;
+  await note('info', `ИИ предложил ${leads.length}: ${leads.map((l) => l.name).join(', ')}${req.exclude.length > 0 ? ` (уже были: ${req.exclude.slice(0, 12).join(', ')})` : ''}`);
+  // Whom the niche has just written about is turned down before his pages are read and paid for.
+  const known = new Map((await repeats?.(leads.map((l) => l.name)))?.map((r) => [r.key, r]));
+  for (const l of leads) if (known.has(normalizeName(l.name))) await note('drop', repeatNote(l.name, known.get(normalizeName(l.name))!));
+  leads = leads.filter((l) => !known.has(normalizeName(l.name)));
+  if (leads.length === 0) return [];
+  await note('info', `Читаю страницы о ${leads.length}: Википедия, газеты, поиск`);
 
   const articles = new Map<string, Promise<Article | null>>();
   const budget = { searches: SEARCHES_PER_ROUND };
@@ -95,12 +121,16 @@ export async function searchByLeads(req: Omit<LeadRequest, 'max'>): Promise<(Fou
   // Two sources are asked of every hero later on.
   const withPages = read.filter((g) => g.pages.length + (g.cited?.length ?? 0) >= 2 && g.pages.length > 0);
 
+  for (const g of read) if (!withPages.includes(g)) await note('drop', `${g.lead.name}: не нашлось двух источников`);
+
   const inGroups = (list: LeadPages[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+  const refusals: string[] = [];
   // A failed first pass throws nobody out: the second one decides anyway.
   const sifted = await Promise.all(
     inGroups(withPages, SIFT_AT_ONCE).map(async (group) => {
       try {
         const answer = (await generateJson(buildSiftPrompt(req.plot, group), siftSchema(), 'hero_sift')).text;
+        refusals.push(...siftRefusals(answer));
         return parseSift(answer, group);
       } catch (err) {
         if (err instanceof QuotaError) throw err;
@@ -109,6 +139,8 @@ export async function searchByLeads(req: Omit<LeadRequest, 'max'>): Promise<(Fou
     }),
   );
   const likely = sifted.flat();
+  for (const r of refusals) await note('drop', r);
+  if (likely.length > 0) await note('info', `Сверяю историю с источниками: ${likely.map((g) => g.lead.name).join(', ')}`);
   const groups = inGroups(likely, PEOPLE_AT_ONCE);
   const answers = await Promise.allSettled(groups.map(async (group) => parseVerified((await generateJson(buildVerifyPrompt(req, group), verifySchema(), 'hero_check')).text, group)));
   const failed = answers.filter((a) => a.status === 'rejected');
@@ -121,5 +153,14 @@ export async function searchByLeads(req: Omit<LeadRequest, 'max'>): Promise<(Fou
     .flatMap((a) => (a.status === 'fulfilled' ? a.value : []))
     .filter((h) => req.mode !== 'similar_plot' || (!taken.has(normalizeName(h.name)) && taken.add(normalizeName(h.name))));
   console.log(`${new Date().toISOString()} [нити] свой поиск: имён ${leads.length}, со страницами ${withPages.length}, похожи ${likely.length}, подошли ${heroes.length}, за ${Math.round((Date.now() - started) / 1000)} с`);
+  // Why a round brought few: who had no pages, whom the first pass threw out and for what, whom the second one did not take.
+  const passed = new Set(heroes.map((h) => normalizeName(h.name)));
+  const lost = [
+    ['без страниц', read.filter((g) => !withPages.includes(g)).map((g) => g.lead.name)],
+    ['отсеяны', refusals],
+    ['не прошли проверку', likely.map((g) => g.lead.name).filter((name) => !passed.has(normalizeName(name)))],
+  ] as const;
+  for (const name of lost[2][1]) await note('drop', `${name}: история не подтвердилась источниками`);
+  for (const [what, names] of lost) if (names.length > 0) console.log(`[нити] свой поиск, ${what} (${names.length}): ${names.join('; ').slice(0, 1500)}`);
   return heroes.map((h) => ({ ...h, period: periodOf(h.yearPublic, req.periods) }));
 }

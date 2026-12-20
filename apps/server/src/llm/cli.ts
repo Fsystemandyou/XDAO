@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { modelEnv } from '../childenv';
 import { killTree } from '../killtree';
 
 export interface CliProvider {
@@ -50,7 +51,15 @@ export interface Usage {
 /** The subscription's quota or rate limit is used up. */
 export class QuotaError extends Error {}
 
-const QUOTA_SIGNS = /quota|rate.?limit|usage limit|limit reached|limit exceeded|resource.?exhausted|too many requests|\b429\b|try again (in|later)/i;
+/**
+ * Words a tool says when the subscription has no more to give. The last three are Claude's own ("You've hit your
+ * session limit", "You've hit your limit", "You're out of usage credits", "…monthly spend limit"): taken for an
+ * ordinary failure, they would count as attempts against the posts and leave them unlabelled for good.
+ */
+const QUOTA_SIGNS = /quota|rate.?limit|usage limit|limit reached|limit exceeded|resource.?exhausted|too many requests|\b429\b|try again (in|later)|hit your (\w+ ){0,3}limit|out of (extra )?usage|spend limit/i;
+
+/** True when a tool's words mean "the limit is used up", not "this question failed". */
+export const saysQuota = (words: string): boolean => QUOTA_SIGNS.test(words);
 
 type Unwrapped = { text: string; failed: boolean };
 
@@ -171,23 +180,29 @@ export async function runCli(provider: CliProvider, prompt: string, images: Buff
     }>((resolve, reject) => {
       // The command line comes from .env, never from collected content. A shell is needed
       // on Windows, where these tools are installed as .cmd launchers.
-      const child = spawn(provider.command, { cwd: workDir, shell: true, windowsHide: true });
+      const child = spawn(provider.command, { cwd: workDir, shell: true, windowsHide: true, env: modelEnv() });
       let out = '';
       let err = '';
       let timedOut = false;
+      // A tool that could not be stopped must not hold the dispatcher for ever: with it wait the feed, the threads
+      // and the copies of the database. Fifteen seconds after the stop the call is given up on, tool or no tool.
+      let lastWord: NodeJS.Timeout | undefined;
       const timer = setTimeout(() => {
         timedOut = true;
         killTree(child);
+        lastWord = setTimeout(() => resolve({ code: null, stdout: out, stderr: err, timedOut }), 15_000);
       }, provider.timeoutMs);
 
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => (out += chunk));
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => (err += chunk));
       child.on('error', (e) => {
         clearTimeout(timer);
+        clearTimeout(lastWord);
         reject(e);
       });
       child.on('close', (exitCode) => {
         clearTimeout(timer);
+        clearTimeout(lastWord);
         resolve({ code: exitCode, stdout: out, stderr: err, timedOut });
       });
 

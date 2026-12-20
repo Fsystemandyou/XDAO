@@ -1,7 +1,8 @@
-import { ageLabel, agoLabel, compactNumber, hoursAgo, initials, isStale, MINOR_BLOCK_REASON, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
-import { useState } from 'react';
+import { ageLabel, agoLabel, compactNumber, countWord, hoursAgo, initials, isStale, MINOR_BLOCK_REASON, type AlreadyPosted, type CardStory, type FeedCard, type FreshCard, type FreshState } from '@xdao/shared';
+import { useEffect, useState } from 'react';
 import { Metrics } from './Metrics';
 import { opensCard } from './motion';
+import { PostedCover } from './Posted';
 
 /** A hit, or a post from the "новые" tab, which may have no view count and says when it came in. */
 export type AnyCard = FeedCard | FreshCard;
@@ -28,6 +29,59 @@ const THREAD_NOTE: Record<CardStory['threadStatus'], string> = {
   partial: 'Нить завершена по таймеру, найдено не всё.',
   failed: 'Нить остановлена.',
 };
+
+/** The steps of a thread that is still going, as the card names them. */
+const STEP: Partial<Record<CardStory['threadStatus'], string>> = {
+  queued: 'нить в очереди',
+  analyzing: 'разбираю сюжет',
+  searching: 'ищу героев',
+  filtering: 'отсеиваю героев',
+  clipping: 'ищу клипы',
+};
+
+/** How far a going thread is, how long it has run, how long they usually run, and a way to stop it. */
+function ThreadRun({ story, typical, onStop, onLog }: { story: CardStory; typical: { low: number; high: number } | null; onStop?: (threadId: number) => Promise<string | null>; onLog?: (threadId: number) => void }) {
+  const [asked, setAsked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // The first press only asks: a stopped search cannot be taken back.
+  useEffect(() => {
+    if (!asked) return;
+    const t = setTimeout(() => setAsked(false), 5000);
+    return () => clearTimeout(t);
+  }, [asked]);
+  const step = STEP[story.threadStatus];
+  if (!step) return null;
+  const minutes = story.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(story.startedAt)) / 60_000)) : null;
+  const stop = async () => {
+    if (!onStop) return;
+    if (!asked) return setAsked(true);
+    setBusy(true);
+    setProblem(await onStop(story.threadId).catch(() => 'Сервер панели не отвечает.'));
+    setBusy(false);
+    setAsked(false);
+  };
+  return (
+    <div className="facts thread-run" role="status">
+      <span className="fact fact-warn">
+        {step}
+        {minutes !== null && <> · идёт {minutes} мин</>}
+      </span>
+      {typical && <span className="fact fact-quiet" title="Так долго шла половина последних завершённых нитей.">обычно {typical.low}–{typical.high} мин</span>}
+      {onLog && (
+        <button type="button" className="fact why-btn" onClick={() => onLog(story.threadId)}>
+          ход поиска
+        </button>
+      )}
+      {onStop && (
+        <button type="button" className={asked ? 'fact fact-alert why-btn' : 'fact fact-quiet why-btn'} disabled={busy} title="Найденные герои останутся." onClick={() => void stop()}>
+          {busy ? 'останавливаю…' : asked ? 'точно остановить?' : 'остановить'}
+        </button>
+      )}
+      {problem && <p className="run-note is-error">{problem}</p>}
+    </div>
+  );
+}
 
 /** What the latest thread found out about the post's plot. */
 export function Story({ story }: { story: CardStory | null }) {
@@ -84,6 +138,13 @@ export function Shot({ card, onClick, label }: { card: AnyCard; onClick: () => v
   );
 }
 
+/** Every hero the thread found is out already: nothing of this plot is left to post. */
+const usedUp = ({ story }: AnyCard): AlreadyPosted | null =>
+  story && story.heroes > 0 && story.posted >= story.heroes ? { by: 'thread', at: null, url: null, author: null, views: null, count: story.posted } : null;
+
+/** "в 3 раза", "в 12 раз", "в 2,4 раза". */
+const timesWord = (n: number) => (Number.isInteger(n) ? countWord(n, ['раз', 'раза', 'раз']) : 'раза');
+
 interface Props {
   card: AnyCard;
   run: RunState | null;
@@ -97,9 +158,15 @@ interface Props {
   isNew?: boolean;
   /** Hours to the threshold at the present pace. */
   soon?: number | null;
+  /** How long threads usually run, for a thread that is going. */
+  typical?: { low: number; high: number } | null;
+  /** Stops the post's going thread; answers with what went wrong, or null. */
+  onStop?: (threadId: number) => Promise<string | null>;
+  /** Opens the window with the search as it goes. */
+  onLog?: (threadId: number) => void;
 }
 
-export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = false, soon = null }: Props) {
+export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = false, soon = null, typical = null, onStop, onLog }: Props) {
   const tone = card.category?.tone ?? 'cool';
   // A stopped thread gave nothing to open: offer a new search instead.
   const thread = card.story && card.story.threadStatus !== 'failed' ? card.story : null;
@@ -120,7 +187,13 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
       <p className="post">{card.text}</p>
 
       <p className="byline">
-        @{card.author} · {agoLabel(card.postedAt)}
+        @{card.author}
+        {card.authorNiche && (
+          <span className="niche-of" title={`О чём обычно пишет @${card.author}: ${card.authorNiche.basis}.`}>
+            {' '}
+            {card.authorNiche.name}
+          </span>
+        )} · {agoLabel(card.postedAt)}
         {card.measuredAt && (
           <span className={stale ? 'measured is-stale' : 'measured'} title={stale ? 'Просмотры давно не обновлялись, сейчас их может быть больше.' : undefined}>
             {' '}
@@ -128,9 +201,25 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
           </span>
         )}
       </p>
-      {isNew && (
+      {card.posted && (
         <div className="facts">
-          <span className="fact fact-ours">новый залёт</span>
+          {card.posted.url ? (
+            <a className="fact fact-alert" href={card.posted.url} target="_blank" rel="noreferrer">
+              вы уже постили об этом герое{card.posted.at && ` · ${agoLabel(card.posted.at)}`} ↗
+            </a>
+          ) : (
+            <span className="fact fact-alert">вы уже постили об этом герое{card.posted.at && ` · ${agoLabel(card.posted.at)}`}</span>
+          )}
+        </div>
+      )}
+      {(isNew || card.timesUsual !== null) && (
+        <div className="facts">
+          {isNew && <span className="fact fact-ours">новый залёт</span>}
+          {card.timesUsual !== null && (
+            <span className={card.timesUsual >= 5 ? 'fact fact-warn' : 'fact'} title={`Во столько раз больше просмотров, чем обычно набирает пост @${card.author} (середина за месяц).`}>
+              {card.timesUsual > 100 ? 'более чем в 100 раз' : `в ${String(card.timesUsual).replace('.', ',')} ${timesWord(card.timesUsual)}`} выше обычного
+            </span>
+          )}
         </div>
       )}
       {'state' in card && (
@@ -145,6 +234,7 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
           {hoursAgo(card.receivedAt) >= 1 && <span className="fact fact-quiet">пришёл {agoLabel(card.receivedAt)}</span>}
         </div>
       )}
+      {card.story && <ThreadRun story={card.story} typical={typical} onStop={onStop} onLog={onLog} />}
       {(card.continuations > 0 || card.repeats > 0) && (
         <div className="facts">
           {card.story && card.story.heroes > 0 && <span className="fact">героев: {card.story.heroes}</span>}
@@ -195,7 +285,7 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
               Открыть нить
             </button>
           ) : (
-            <button type="button" className="btn" title="Поиск героев и клипов: 10–15 минут. Расход подписки по ценам API примерно $0,5–2." disabled={!card.canContinue || run?.kind === 'busy'} onClick={() => onRun(card.postId)}>
+            <button type="button" className="btn" title="Поиск героев и клипов. Расход подписки по ценам API примерно $0,5–2." disabled={run?.kind === 'ok' || !card.canContinue || run?.kind === 'busy'} onClick={() => onRun(card.postId)}>
               + Похожий сюжет
             </button>
           )}
@@ -206,6 +296,8 @@ export function Card({ card, run, onRun, onOpen, onThread, more = [], isNew = fa
           </p>
         )}
       </footer>
+      {/* Our post about the same person may have been another story: that is a note, and only a plot used up is covered. */}
+      <PostedCover posted={usedUp(card)} id={`post-${card.postId}`} />
     </article>
   );
 }

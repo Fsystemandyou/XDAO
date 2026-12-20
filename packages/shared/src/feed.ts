@@ -1,5 +1,7 @@
 import { gainOver, tempoPerHour } from './tempo';
 import type { PostMedia } from './collect';
+import type { AlreadyPosted } from './alreadyposted';
+import type { NicheMark } from './accountniche';
 import type { CardStory, CategoryCount, CategoryInfo, FeedCard, FreshCard, FreshState, HeroInfo, NicheInfo, Snapshot } from './types';
 
 /** A post as stored, before view measurements are attached. */
@@ -16,10 +18,24 @@ export interface FeedRow {
   labeled: boolean;
   hero: HeroInfo | null;
   category: CategoryInfo | null;
+  authorNiche?: NicheMark | null;
+  posted?: AlreadyPosted | null;
   repeats: number;
   continuations: number;
   bestContinuationViews: number | null;
   story: CardStory | null;
+  /** The middle view count of the author's posts of the last month, see USUAL_MIN_POSTS. */
+  usualViews?: number | null;
+}
+
+/** With fewer posts of an author than this nobody knows what is usual for him. */
+export const USUAL_MIN_POSTS = 8;
+
+/** "3.4" = 3.4 times the author's usual views. Null below twice: every second post is above the middle one. */
+export function timesUsual(views: number | null, usual: number | null | undefined): number | null {
+  if (views === null || !usual || usual <= 0 || views < usual * 2) return null;
+  const times = views / usual;
+  return times < 10 ? Math.round(times * 10) / 10 : Math.round(times);
 }
 
 export const MINOR_BLOCK_REASON = 'История затрагивает права или безопасность несовершеннолетнего. Нить по такому посту не запускается.';
@@ -73,8 +89,11 @@ function anyCard(row: FeedRow, snapshots: Snapshot[], minViews: number): Omit<Fr
     tempoPerHour: tempoPerHour(sorted),
     gain: gainOver(sorted),
     spark: sorted.slice(-SPARK_POINTS).map((s) => s.views),
+    timesUsual: timesUsual(last?.views ?? null, row.usualViews),
     hero: row.hero,
     category: row.category,
+    authorNiche: row.authorNiche ?? null,
+    posted: row.posted ?? null,
     repeats: row.repeats,
     continuations: row.continuations,
     bestContinuationViews: row.bestContinuationViews,
@@ -122,8 +141,11 @@ export function hoursToHit(
   // In the first minutes a handful of views makes any average meaningless.
   const pace = post.tempoPerHour ?? (ageH >= 0.5 ? views / ageH : 0);
   if (pace <= 0) return null;
+  // Counted from the measurement; told from now. A count five hours old with five hours to go is "any moment", not "in five hours".
+  const sinceH = Math.max(0, (now.getTime() - Date.parse(measuredAt)) / 3_600_000);
   const hours = (niche.minViews - views) / pace;
-  return hours <= SOON_HOURS && ageH + hours <= niche.windowHours ? Math.max(1, Math.round(hours)) : null;
+  if (hours <= SOON_HOURS && ageH + hours <= niche.windowHours) return Math.max(1, Math.round(hours - sinceH));
+  return null;
 }
 
 export type FeedOrder = 'views' | 'tempo' | 'new';
