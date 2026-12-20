@@ -4137,3 +4137,206 @@ details.learned {
     font-size: 12px;
   }
 }
+
+/* ---------- the parser in the tab "Сбор" ---------- */
+
+.parser .folded {
+  margin-top: 14px;
+}
+
+.parser .inline-form select {
+  max-width: min(440px, 100%);
+}
+
+.parser .inline-form label {
+  max-width: 100%;
+}
+
+.parser .progress .btn {
+  margin-top: 10px;
+}
+
+.parser-auto {
+  margin: 0;
+  align-self: center;
+  font-size: 13.5px;
+}
+
+.parser-bar {
+  height: 3px;
+  margin: 10px 0 8px;
+  background: var(--line-strong);
+}
+
+.parser-bar i {
+  display: block;
+  height: 100%;
+  background: var(--warm);
+}
+
+.parser-list {
+  max-height: 420px;
+  margin-top: 10px;
+  overflow: auto;
+}
+
+.parser-log {
+  max-height: 320px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+}
+
+.parser-text {
+  min-width: 260px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.parser-list.is-tall {
+  max-height: none;
+}
+
+.parser .block .foot-label {
+  margin-top: 18px;
+}
+
+.parser-pages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.parser-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 0 36px;
+}
+
+.parser-bars > div {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.parser-bars span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.parser-bars i {
+  height: 8px;
+  background: var(--panel-raised);
+}
+
+.parser-bars b {
+  display: block;
+  height: 100%;
+  background: var(--bone);
+}
+
+.parser-bars em {
+  font-style: normal;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.parser-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.parser-edit {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+}
+
+.parser-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.parser-settings label > span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.parser textarea,
+.parser-group select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  padding: 8px 10px;
+}
+
+.parser textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  resize: vertical;
+}
+
+.parser-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 14px 0;
+}
+
+.parser > .progress + .views {
+  margin-top: 16px;
+}
+
+.posted-form input.video-times {
+  flex: 0 1 130px;
+  min-width: 110px;
+}
+
+.video-stretch {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0 8px;
+}
+
+.video-stretch label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.video-stretch input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  font: 14px var(--sans);
+  color: var(--bone);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+
+.video-stretch input[aria-invalid='true'],
+.video-times[aria-invalid='true'] {
+  border-color: var(--alert);
+}

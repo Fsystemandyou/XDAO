@@ -73,6 +73,8 @@ export const config = {
   backupGitUrl: process.env.BACKUP_GIT_URL?.trim() || '',
   /** Folder an outside collector drops JSON files of posts into; the dispatcher reads them. */
   inboxDir: resolve(repoRoot, process.env.INBOX_DIR?.trim() || 'inbox'),
+  /** The team's own collector on this machine, http://127.0.0.1:5000; the tab "Сбор" then shows what it gathered. Empty = no such section. */
+  parserUrl: process.env.PARSER_URL?.trim() || '',
   /** A new post from the inbox older than this many days is not taken; 0 = any age. */
   inboxMaxAgeDays: num('INBOX_MAX_AGE_DAYS', 3),
   /** A new post from the inbox with fewer views is not taken; 0 = any. */

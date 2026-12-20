@@ -9,6 +9,17 @@ const readTyped = (key: string): string | null => {
   }
 };
 
+/** Leaves something typed in one place for another to find, as if it had been typed there. */
+export function leaveTyped(key: string, value: (now: string | null) => string): void {
+  const next = value(readTyped(key));
+  typed.set(key, next);
+  try {
+    sessionStorage.setItem(`xdao:typed:${key}`, next);
+  } catch {
+    // Kept in memory only.
+  }
+}
+
 /**
  * A text being typed and not saved yet; null when nothing is being typed. It outlives going to another card and back,
  * a part of the panel drawn anew and a reload of the page: a paragraph written by hand is not lost to an arrow key.

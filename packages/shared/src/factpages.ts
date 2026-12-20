@@ -2,7 +2,7 @@
  * Facts for a post from pages that were already found and read: the model only writes them out.
  * Cheaper than sending a model to the web, and what it writes can be held against the pages by code.
  */
-import { codeNumbers, factRules, plainLetters, subjectLines, type Dossier, type WriteSubject } from './writing';
+import { codeNumbers, factRules, placesPrompt, plainLetters, subjectLines, type Dossier, type WriteSubject } from './writing';
 
 export interface SourcePage {
   url: string;
@@ -64,7 +64,7 @@ ${subjectLines(subject)}
 
 ${pages.map((p, i) => `<page url="${pageAddress(i)}" site="${new URL(p.url).hostname}"${p.date ? ` published="${p.date}"` : ''}>\n${safe(p.title)}\n${safe(p.text)}\n</page>`).join('\n\n')}
 
-${factRules('with the url of the page it stands on, copied from its tag')}`;
+${placesPrompt(subject.sample)}${factRules('with the url of the page it stands on, copied from its tag')}`;
 }
 
 /** Numbers that are often spelled out on the page: "11" may stand there as "eleven". */

@@ -1,12 +1,12 @@
 /** The tab "Видео": a video by a link to a post or from the computer, the operator's settings, a real frame with them, and the finished MP4. */
 import {
-  clock, clockExact, EDIT_LIMITS, editLength, editProblem, HOOK_IDEAS, HOOK_MAX, HOOK_SECONDS, HOOK_TONES, hookProblem, LOGO_MAX_BYTES, LOGO_SIZE, lookOf, parseVideoEdit, PLAIN_EDIT, PRESET_NAME_MAX, TITLE_MAX, VIDEO_PRESETS, VIDEO_STEPS, withPreset,
+  clock, clockExact, EDIT_LIMITS, editLength, editProblem, HOOK_IDEAS, HOOK_MAX, HOOK_SECONDS, HOOK_TONES, hookProblem, LOGO_MAX_BYTES, LOGO_SIZE, lookOf, parseStretch, parseTyped, parseVideoEdit, PLAIN_EDIT, PRESET_NAME_MAX, TITLE_MAX, VIDEO_PRESETS, VIDEO_STEPS, withPreset, X_VIDEO,
   type HookText, type HookTone, type VideoEdit, type VideoItem, type VideosResponse,
 } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addVideoFile, addVideoLink, askVideo, askVideoHook, cancelVideo, dropVideoPreset, fetchVideos, logoUrl, removeVideo, saveVideoPreset, uploadLogo, videoPreviewUrl, videoUrl } from './api';
 import { PLACES, Slider, useSettled } from './ClipStyler';
-import { useTyped } from './kept';
+import { leaveTyped, useTyped } from './kept';
 import { go, idOf, leave, type Route } from './route';
 import { FAILED, useAsk, useNewest, useRefresh } from './Writing';
 
@@ -38,7 +38,7 @@ export function Videos({ route }: { route: Route }) {
     <main className="page">
       <div className="title-row">
         <h1>Видео</h1>
-        <p className="title-count">Ссылка на пост или файл → настройки → готовый MP4. Хранится месяц.</p>
+        <p className="title-count">Ссылка или файл → отрезок и монтаж → готовый MP4. Хранится месяц.</p>
       </div>
       {problem && <p className="run-note is-error">{problem}</p>}
       {openId !== null && data ? (
@@ -82,12 +82,19 @@ function stateOf(v: VideoItem): string {
 
 function Add({ onAdded }: { onAdded: () => void }) {
   const [url, setUrl] = useTyped('video-link');
+  const [times, setTimes] = useTyped('video-times');
   const [share, setShare] = useState<number | null>(null);
   const { busy, problem, ask } = useAsk(onAdded);
+  const stretch = times?.trim() ? parseStretch(times) : null;
+  const unread = Boolean(times?.trim()) && !stretch;
   const open = (send: () => Promise<{ id: number } | string>) =>
     ask(async () => {
       const got = await send();
       if (typeof got === 'string') return got;
+      if (stretch) {
+        leaveTyped(editKey(got.id), (now) => JSON.stringify({ ...(readEdit(now) ?? PLAIN_EDIT), ...stretch }));
+        setTimes(null);
+      }
       go(['videos', got.id]);
       return null;
     });
@@ -105,15 +112,16 @@ function Add({ onAdded }: { onAdded: () => void }) {
         }}
       >
         <input type="url" required placeholder="https://x.com/имя/status/…" aria-label="Ссылка на пост в X" value={url ?? ''} onChange={(e) => setUrl(e.target.value || null)} />
-        <button type="submit" className="btn btn-solid" disabled={busy || !url?.trim()}>
+        <input className="video-times" placeholder="0:15-1:20" aria-label="Таймкоды отрезка, необязательно" aria-invalid={unread} value={times ?? ''} onChange={(e) => setTimes(e.target.value || null)} />
+        <button type="submit" className="btn btn-solid" disabled={busy || unread || !url?.trim()}>
           Забрать видео
         </button>
-        <label className="btn file-btn" aria-disabled={busy}>
+        <label className="btn file-btn" aria-disabled={busy || unread}>
           {share === null ? 'Загрузить файл' : share < 100 ? `Загружаю… ${share}%` : 'Проверяю файл…'}
           <input
             type="file"
             accept="video/*,.mkv,.avi,.mov"
-            disabled={busy}
+            disabled={busy || unread}
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = ''; // The same file chosen again must count as a choice.
@@ -124,6 +132,8 @@ function Add({ onAdded }: { onAdded: () => void }) {
           />
         </label>
       </form>
+      <p className="story-note">Таймкоды по желанию: «0:15-1:20» или «0:15», тогда до конца. Отрезок можно поменять и потом.</p>
+      {unread && <p className="run-note is-error">Таймкоды не читаются. Нужно так: 0:15-1:20</p>}
       {problem && <p className="run-note is-error">{problem}</p>}
     </section>
   );
@@ -173,6 +183,11 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
             Открыть пост
           </a>
         )}
+        {v.source && (
+          <a className="link-btn" href={`${videoUrl(v.id, 'source')}&download=1`} download>
+            Скачать исходник
+          </a>
+        )}
         <button type="button" className="quiet-btn" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? void ask(() => removeVideo(v.id)).then((ok) => ok && go(['videos'], { replace: true })) : setSure(true))}>
           {sure ? 'Точно убрать видео и результат?' : 'Убрать'}
         </button>
@@ -199,15 +214,21 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
   );
 }
 
-/** Settings being chosen outlive a reload; a spoiled record of them is not taken. */
-function useEdit(v: VideoItem): [VideoEdit, (part: Partial<VideoEdit>) => void] {
-  const [typed, setTyped] = useTyped(`video:${v.id}`);
-  let edit = v.edit ?? PLAIN_EDIT;
+const editKey = (id: number) => `video:${id}`;
+
+/** A spoiled record of settings is not taken. */
+function readEdit(typed: string | null): VideoEdit | null {
   try {
-    edit = (typed && parseVideoEdit(JSON.parse(typed))) || edit;
+    return typed ? parseVideoEdit(JSON.parse(typed)) : null;
   } catch {
-    // The settings of the last result stay.
+    return null;
   }
+}
+
+/** Settings being chosen outlive a reload; without them the settings of the last result stay. */
+function useEdit(v: VideoItem): [VideoEdit, (part: Partial<VideoEdit>) => void] {
+  const [typed, setTyped] = useTyped(editKey(v.id));
+  const edit = readEdit(typed) ?? v.edit ?? PLAIN_EDIT;
   return [edit, (part) => setTyped(JSON.stringify({ ...edit, ...part }))];
 }
 
@@ -220,6 +241,22 @@ function Choice<T extends string>({ value, options, onChange }: { value: T; opti
         </button>
       ))}
     </div>
+  );
+}
+
+/** A time that can be typed; it counts when the field is left or Enter is pressed. */
+function Time({ label, value, empty = '', onChange }: { label: string; value: number | null; empty?: string; onChange: (s: number | null) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const wrong = text !== null && text.trim() !== '' && parseTyped(text) === null;
+  const done = () => {
+    if (text !== null && !wrong) onChange(text.trim() === '' ? null : parseTyped(text));
+    setText(null);
+  };
+  return (
+    <label>
+      {label}
+      <input inputMode="decimal" placeholder={empty} aria-invalid={wrong} value={text ?? (value === null ? '' : clockExact(value))} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === 'Enter' && done()} />
+    </label>
   );
 }
 
@@ -246,6 +283,8 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
     setAt(s);
   };
   const { resultS } = editLength(edit, source.durationS);
+  /** Seconds of the source that X takes from an ordinary account at this speed. */
+  const fitsX = Math.floor((X_VIDEO.maxSeconds * edit.speed) / 10) / 10;
   const wrong = editProblem(edit, source.durationS) ?? hookProblem(edit, v.hook, source.durationS);
   const narrower = edit.frame !== 'source' && Math.abs(source.width / source.height - (edit.frame === 'square' ? 1 : 9 / 16)) > 0.01;
   const lying = source.width / source.height > (edit.frame === 'square' ? 1 : 9 / 16);
@@ -267,6 +306,10 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
             <Slider label="Секунда" value={Math.floor(at)} min={0} max={Math.max(1, Math.floor(source.durationS))} onChange={setAt} />
           </>
         )}
+        <div className="video-stretch">
+          <Time label="С" value={edit.startS} onChange={(s) => { const startS = s ?? 0; set({ startS, ...(edit.endS !== null && edit.endS <= startS ? { endS: null } : {}) }); look(startS); }} />
+          <Time label="До" value={edit.endS} empty={clockExact(source.durationS)} onChange={(endS) => (endS === null || endS > edit.startS) && set({ endS })} />
+        </div>
         <div className="views">
           <button type="button" className={edit.startS > 0 ? 'chip is-on' : 'chip'} onClick={() => { const startS = moment(); set({ startS, ...(edit.endS !== null && edit.endS <= startS ? { endS: null } : {}) }); }}>
             начало здесь{edit.startS > 0 ? `: ${clockExact(edit.startS)}` : ''}
@@ -274,6 +317,11 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
           <button type="button" className={edit.endS === null ? 'chip' : 'chip is-on'} onClick={() => { const endS = moment(); if (endS > 0) set({ endS, ...(edit.startS >= endS ? { startS: 0 } : {}) }); }}>
             конец здесь{edit.endS === null ? '' : `: ${clockExact(edit.endS)}`}
           </button>
+          {edit.startS + fitsX < Math.min(edit.endS ?? Infinity, source.durationS) && (
+            <button type="button" className="chip" title="Обычный аккаунт X принимает видео до 2:20" onClick={() => set({ endS: edit.startS + fitsX })}>
+              обрезать до 2:20 для X
+            </button>
+          )}
           {(edit.startS > 0 || edit.endS !== null) && (
             <button type="button" className="chip" onClick={() => set({ startS: 0, endS: null })}>
               весь ролик
@@ -288,7 +336,17 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
 
         <span className="foot-label">Кадр</span>
         <Choice value={edit.frame} options={FRAMES} onChange={(f) => set({ frame: f, shift: 50 })} />
-        {narrower && <Slider label={lying ? 'Левее / правее' : 'Выше / ниже'} value={edit.shift} min={0} max={100} onChange={(shift) => set({ shift })} />}
+        {narrower && (
+          <Choice
+            value={edit.fit}
+            options={[
+              { id: 'crop', name: 'обрезать' },
+              { id: 'blur', name: 'целиком, фон размыт' },
+            ]}
+            onChange={(fit) => set({ fit })}
+          />
+        )}
+        {narrower && edit.fit === 'crop' && <Slider label={lying ? 'Левее / правее' : 'Выше / ниже'} value={edit.shift} min={0} max={100} onChange={(shift) => set({ shift })} />}
         <Slider label="Приближение" value={edit.zoom} min={EDIT_LIMITS.zoom[0]} max={EDIT_LIMITS.zoom[1]} onChange={(zoom) => set({ zoom })} />
         <Slider label="Скорость, %" value={edit.speed} min={EDIT_LIMITS.speed[0]} max={EDIT_LIMITS.speed[1]} onChange={(speed) => set({ speed })} />
         <div className="views">
@@ -302,6 +360,7 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
         <Slider label="Яркость" value={edit.brightness} min={-50} max={50} onChange={(brightness) => set({ brightness })} />
         <Slider label="Контраст" value={edit.contrast} min={-50} max={50} onChange={(contrast) => set({ contrast })} />
         <Slider label="Насыщенность" value={edit.saturation} min={-50} max={50} onChange={(saturation) => set({ saturation })} />
+        <Slider label="Холоднее / теплее" value={edit.warmth} min={-50} max={50} onChange={(warmth) => set({ warmth })} />
         <Slider label="Резкость" value={edit.sharpness} min={0} max={100} onChange={(sharpness) => set({ sharpness })} />
         <Slider label="Зерно" value={edit.grain} min={0} max={100} onChange={(grain) => set({ grain })} />
         <Slider label="Виньетка" value={edit.vignette} min={0} max={100} onChange={(vignette) => set({ vignette })} />
@@ -318,6 +377,21 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
             onChange={(titlePlace) => set({ titlePlace })}
           />
         )}
+        {edit.title.trim() && (
+          <Choice
+            value={String(edit.titleS)}
+            options={[
+              { id: '0', name: 'весь ролик' },
+              { id: '3', name: 'первые 3 с' },
+              { id: '5', name: 'первые 5 с' },
+            ]}
+            onChange={(s) => set({ titleS: Number(s) })}
+          />
+        )}
+
+        <span className="foot-label">Звук и конец</span>
+        {source.hasAudio && <Slider label="Громкость, %" value={edit.volume} min={EDIT_LIMITS.volume[0]} max={EDIT_LIMITS.volume[1]} onChange={(volume) => set({ volume })} />}
+        <Slider label="Затухание в конце, с" value={edit.fadeS} min={EDIT_LIMITS.fadeS[0]} max={EDIT_LIMITS.fadeS[1]} onChange={(fadeS) => set({ fadeS })} />
 
         <span className="foot-label">Субтитры</span>
         <div className="views">
@@ -544,7 +618,7 @@ export function ToVideo({ url }: { url: string }) {
   return (
     <>
       <button type="button" className="btn" disabled={busy} onClick={() => void take()}>
-        В видео
+        Скачать в монтаж
       </button>
       {problem && <p className="run-note is-error">{problem}</p>}
     </>

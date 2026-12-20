@@ -17,6 +17,7 @@ import {
   copiedFrom,
   enoughPages,
   factsSchema,
+  followsSample,
   heldAgainstPages,
   isOwnFile,
   joinRemarks,
@@ -27,6 +28,7 @@ import {
   parseRemarks,
   POST_LONG_CHARS,
   postTextSchema,
+  stepsSchema,
   subtitlesBetween,
   teaches,
   type ClipStyle,
@@ -189,7 +191,7 @@ async function checkOrSay(text: string, source: string): Promise<Checked> {
   }
 }
 
-const subjectOf = (s: Subject) => ({ heroName: s.name, descriptor: s.descriptor, story: s.story, yearPublic: s.year_public, counterpart: s.counterpart });
+const subjectOf = (s: Subject) => ({ heroName: s.name, descriptor: s.descriptor, story: s.story, yearPublic: s.year_public, counterpart: s.counterpart, sample: s.sample });
 
 /** Fewer facts than this from our own pages: the model is sent to the web after all. */
 const ENOUGH_FACTS = 6;
@@ -260,19 +262,26 @@ async function write(job: JobRow): Promise<void> {
     return null;
   });
   let learned = results && teaches(results) ? results : null;
+  const how = { style: job.style ?? 'C', ownStyle: s.own_style, sample: s.sample };
+  const follows = followsSample(how);
   const shown = learned ? [...learned.strong, ...learned.weak].map((p) => ({ id: p.postId, text: p.opening })) : [];
   let text: string | null = null;
   let tooLong = 0;
+  let copied = false;
   for (let attempt = 0; attempt < 2 && !text; attempt++) {
-    const prompt = buildWritePrompt({ ...subject, style: job.style ?? 'C', ownStyle: s.own_style, sample: s.sample, material: source, hasClip: clip !== null, maxChars, learned });
+    const prompt = buildWritePrompt({ ...subject, ...how, material: source, hasClip: clip !== null, maxChars, learned });
     // A text over the limit used to be cut at the last sentence that fits, and what went was its last paragraph: the thought
     // the post was written for. The first time it is asked for again, with the numbers; only the second answer is cut.
-    const ask = tooLong ? `${prompt}\n\nYour previous text was ${tooLong} characters long, and nothing over ${maxChars} can be published. Write the whole post again, shorter, within the length asked for above, with its ending: nothing will be cut off for you.` : prompt;
-    const answer = await generateJson(ask, postTextSchema(), 'post_text');
+    const ask = tooLong ? `${prompt}\n\nYour previous text was ${tooLong} characters long, and nothing over ${maxChars} can be published. Write the whole post again, shorter, within the length asked for above, with its ending: nothing will be cut off for you.` : copied ? `${prompt}\n\nYour previous text repeated whole phrases of the sample. Write it again: the same steps, but every sentence in words of its own.` : prompt;
+    const answer = await generateJson(ask, follows ? stepsSchema() : postTextSchema(), 'post_text');
     const read = parsePostText(answer.text, maxChars, { cut: attempt === 1 });
     if (read && learned && attempt === 0 && copiedFrom(read, shown, source)) {
       // It took the words of our old posts, not their manner: written once more without them.
       learned = null;
+      continue;
+    }
+    if (read && follows && attempt === 0 && copiedFrom(read, [{ id: 'sample', text: s.sample ?? '' }], source)) {
+      copied = true;
       continue;
     }
     if (read && languageFits(read, s.sample)) text = read;

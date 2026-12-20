@@ -86,7 +86,7 @@ test('the point of attention is kept only where the target is, and nothing is dr
 });
 
 test('the hook is laid on for its seconds only, under the logo and the words', () => {
-  const job = { edit: { ...PLAIN_EDIT, hook: text(), logo: 'br' as const }, input: 'in.mp4', source: wide, hasAudio: true, logo: 'l.png', captions: 'a.ass', hook: { track: track(), drawing: 'C:\\t\\hook.ass' } };
+  const job = { edit: { ...PLAIN_EDIT, hook: text(), logo: 'br' as const }, input: 'in.mp4', source: wide, hasAudio: true, resultS: 60, logo: 'l.png', captions: 'a.ass', hook: { track: track(), drawing: 'C:\\t\\hook.ass' } };
   const f = editFilter(job);
   assert.match(f, /enable='lt\(t,5\)'\[hooked\]/);
   assert.match(f, /enable='gte\(t,5\)'/);

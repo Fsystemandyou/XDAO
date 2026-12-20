@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  atSpeed, captionLines, captionsFile, editArgs, editFilter, editLength, editPreviewArgs, editProblem, editSize, lookOf, parseEditLook, parseVideoEdit,
+  atSpeed, captionLines, captionsFile, editArgs, editFilter, editLength, editPreviewArgs, editProblem, editSize, lookOf, parseEditLook, parseStretch, parseVideoEdit,
   PLAIN_EDIT, progressSeconds, shownSize, VIDEO_PRESETS, withPreset, type EditJob, type VideoEdit,
 } from '../src/index';
 
 const wide = { width: 1920, height: 1080 };
 const edit = (e: Partial<VideoEdit>): VideoEdit => ({ ...PLAIN_EDIT, ...e });
-const job = (e: Partial<VideoEdit>, more: Partial<EditJob> = {}): EditJob => ({ edit: edit(e), input: 'in.mp4', source: wide, hasAudio: true, logo: null, captions: null, hook: null, ...more });
+const job = (e: Partial<VideoEdit>, more: Partial<EditJob> = {}): EditJob => ({ edit: edit(e), input: 'in.mp4', source: wide, hasAudio: true, resultS: 60, logo: null, captions: null, hook: null, ...more });
 
 test('settings from outside are read only when every one is in its limits', () => {
   assert.deepEqual(parseVideoEdit({ ...PLAIN_EDIT, extra: 1 }), PLAIN_EDIT);
-  for (const bad of [null, 'x', {}, { startS: -1 }, { startS: 5, endS: 5 }, { speed: 49 }, { speed: 201 }, { zoom: 1.5 }, { mirror: 1 }, { frame: 'x;y' }, { contrast: '5' }, { grain: NaN }, { logo: 'x' }, { title: 'x'.repeat(121) }, { titlePlace: 'left' }]) {
+  for (const bad of [null, 'x', {}, { startS: -1 }, { startS: 5, endS: 5 }, { speed: 49 }, { speed: 201 }, { zoom: 1.5 }, { mirror: 1 }, { frame: 'x;y' }, { contrast: '5' }, { grain: NaN }, { logo: 'x' }, { title: 'x'.repeat(121) }, { titlePlace: 'left' }, { fit: 'x' }, { volume: 201 }, { fadeS: 1.5 }, { titleS: 11 }, { warmth: 51 }]) {
     const raw = typeof bad === 'object' && bad !== null && Object.keys(bad).length > 0 ? { ...PLAIN_EDIT, ...bad } : bad;
     assert.equal(parseVideoEdit(raw), null, JSON.stringify(bad));
   }
@@ -87,6 +87,45 @@ test('a text cannot give commands to the subtitle file', () => {
   assert.ok(file.includes(String.raw`Title,,0,0,0,,(/b1)Раз\NDialogue: два`));
   assert.equal(file.split('\n').filter((l) => l.startsWith('Dialogue:')).length, 2);
   assert.ok(file.includes('0:01:01.25,0:01:02.00,Words'));
+});
+
+test('settings kept before the new ones were there are still read', () => {
+  const { fit: _f, warmth: _w, titleS: _t, volume: _v, fadeS: _s, ...old } = edit({ contrast: 5, title: 'Раз' });
+  assert.deepEqual(parseVideoEdit(old), edit({ contrast: 5, title: 'Раз' }));
+});
+
+test('a blurred background keeps the whole picture', () => {
+  const e = edit({ frame: 'vertical', fit: 'blur' });
+  assert.deepEqual(editSize(e, wide), { width: 1080, height: 1920 });
+  const f = editFilter(job({ frame: 'vertical', fit: 'blur' }));
+  assert.match(f, /gblur=.*overlay=x=\(W-w\)\/2/);
+  assert.doesNotMatch(f, /crop=w='min/);
+  assert.doesNotMatch(editFilter(job({ fit: 'blur' })), /gblur/);
+  const hook = { mode: 'tracker' } as unknown as VideoEdit['hook'];
+  assert.match(editProblem({ ...e, hook }, 60)!, /размытым фоном/);
+  assert.equal(editProblem({ ...e, fit: 'crop', hook }, 60), null);
+});
+
+test('the sound and the end follow their settings', () => {
+  const sound = (e: Partial<VideoEdit>, resultS = 60) => { const a = editArgs(job(e, { resultS }), 'o.mp4'); return a.includes('0:a:0') ? (a[a.indexOf('-af') + 1] && a.includes('-af') ? a[a.indexOf('-af') + 1] : '') : null; };
+  assert.equal(sound({}), '');
+  assert.equal(sound({ volume: 0 }), null);
+  assert.equal(sound({ speed: 150, volume: 120, fadeS: 2 }), 'atempo=1.5,volume=1.2,alimiter=limit=0.97,afade=t=out:st=58.000:d=2.000');
+  assert.match(editFilter(job({ fadeS: 3 }, { resultS: 2 })), /fade=t=out:st=1\.000:d=1\.000/);
+  assert.match(editFilter(job({ warmth: 20 })), /colorbalance=rm=0\.1:bm=-0\.1/);
+});
+
+test('a title may leave before the end', () => {
+  assert.match(captionsFile(edit({ title: 'Раз', titleS: 3 }), wide, 60, [])!, /0:00:00\.00,0:00:03\.00,Title/);
+  assert.match(captionsFile(edit({ title: 'Раз' }), wide, 60, [])!, /0:00:00\.00,0:01:01\.00,Title/);
+});
+
+test('a stretch typed beside a link', () => {
+  assert.deepEqual(parseStretch('0:15-1:20'), { startS: 15, endS: 80 });
+  assert.deepEqual(parseStretch(' 1:02:03.5 – 1:02:10 '), { startS: 3723.5, endS: 3730 });
+  assert.deepEqual(parseStretch('12-40,5'), { startS: 12, endS: 40.5 });
+  assert.deepEqual(parseStretch('0:15'), { startS: 15, endS: null });
+  for (const bad of ['', 'abc', '1:20-0:15', '0:15-', '0:75', '1-2-3', '0:10-9:00:00']) assert.equal(parseStretch(bad), null, bad);
 });
 
 test('how far ffmpeg has come', () => {

@@ -38,6 +38,7 @@ import { loadLearned } from './ours/learned';
 import { askCheck, askAllChecks, askAllWrites, stopQueue, askAllClips, askClip, askOwnClip, clipRefusal, askEdit, askStyle, askTrim, askWrite, cancelJob, loadFacts, loadStyle, saveStyle, saveText, takeHero, undoText } from './threads/postjobs';
 import { listThreads, loadThread } from './threads/results';
 import { stopThread } from './threads/runner';
+import { parserRoutes } from './parser/routes';
 import { videoRoutes } from './videos/routes';
 import { runVideos, stopVideos } from './videos/videos';
 
@@ -599,6 +600,7 @@ app.get('/api/threads/:id', async (req, reply) => {
 });
 
 videoRoutes(app, clipFileOnly);
+parserRoutes(app);
 
 // In production the same process serves the built panel.
 if (existsSync(config.panelDist)) {

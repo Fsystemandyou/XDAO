@@ -363,7 +363,7 @@ async function make(row: Row, now: Going): Promise<void> {
 
     now.step = 1;
     now.percent = 0;
-    await tool(editArgs({ edit, input: pathOf(row.file_name), source, hasAudio: row.has_audio, logo, captions, hook }, pathOf(draft)), now.stop.signal, (out) => {
+    await tool(editArgs({ edit, input: pathOf(row.file_name), source, hasAudio: row.has_audio, resultS, logo, captions, hook }, pathOf(draft)), now.stop.signal, (out) => {
       const at = progressSeconds(out);
       if (at !== null) now.percent = Math.min(99, Math.floor((at / resultS) * 100));
     });
@@ -476,7 +476,7 @@ async function makeFrame(id: number, edit: VideoEdit, atS: number): Promise<Buff
     const out = join(work, 'frame.jpg');
     // The very end has no frame to take.
     const at = Math.min(Math.max(0, atS), Math.max(0, row.duration_s - 0.5));
-    const done = await run(config.ffmpegCommand, editPreviewArgs({ edit, input: pathOf(row.file_name), source, hasAudio: row.has_audio, logo, captions, hook }, at, out), PREVIEW_TIMEOUT_MS, 'FFMPEG_COMMAND');
+    const done = await run(config.ffmpegCommand, editPreviewArgs({ edit, input: pathOf(row.file_name), source, hasAudio: row.has_audio, resultS: editLength(edit, row.duration_s).resultS, logo, captions, hook }, at, out), PREVIEW_TIMEOUT_MS, 'FFMPEG_COMMAND');
     if (done.code !== 0) {
       console.error(`[видео] кадр ${id}: ${lastLine(done.stderr)}`);
       return null;

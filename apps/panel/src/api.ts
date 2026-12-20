@@ -30,6 +30,12 @@ import {
   type EditLook,
   type VideoEdit,
   type VideosResponse,
+  type ParserMode,
+  type ParserMore,
+  type ParserPosts,
+  type ParserSettings,
+  type ParserResponse,
+  type ParserState,
 } from '@xdao/shared';
 
 /** Demo mode: the panel runs without a server and shows invented data. */
@@ -404,6 +410,37 @@ export async function sendClipFile(candidateId: number, file: File, edges: { sta
   const res = await fetch(`/api/candidates/${candidateId}/clip-file${query}`, { method: 'POST', headers: { 'content-type': 'application/x-clip' }, body: file });
   return res.ok ? null : readError(res);
 }
+
+/* ---------- the parser in the tab "Сбор" ---------- */
+
+export async function fetchParser(): Promise<ParserState | null> {
+  if (isDemo) return null;
+  const res = await fetch('/api/parser');
+  if (!res.ok) throw new Error(await readError(res));
+  return ((await res.json()) as ParserResponse).parser;
+}
+
+async function tellParser(path: string, body: unknown): Promise<string | null> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch(`/api/parser/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return res.ok ? null : readError(res);
+}
+async function askParser<T>(path: string): Promise<T> {
+  const res = await fetch(`/api/parser/${path}`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as T;
+}
+export const fetchParserMore = () => askParser<ParserMore>('more');
+export const fetchParserPosts = (q: string, account: string, page: number) => askParser<ParserPosts>(`posts?${new URLSearchParams({ q, account, page: String(page) })}`);
+export const saveParserGroup = (name: string, accounts: string[], isNew: boolean) => tellParser('groups', { name, accounts, isNew });
+export const removeParserGroup = (name: string) => tellParser('groups/remove', { name });
+export const scheduleParserGroup = (name: string, hours: number | null) => tellParser('groups/schedule', { name, hours });
+export const saveParserSettings = (s: Partial<ParserSettings>) => tellParser('settings', s);
+export const copyParser = () => tellParser('copy', {});
+export const runParser = (mode: ParserMode, group: string | null = null) => tellParser('run', { mode, group });
+export const stopParser = () => tellParser('stop', {});
+export const scheduleParser = (plan: { hours: number; mode: ParserMode } | null) => tellParser('schedule', { plan });
+export const changeParserAccount = (name: string, remove = false) => tellParser('accounts', { name, remove });
 
 /* ---------- the tab "Видео" ---------- */
 

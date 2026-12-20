@@ -6,6 +6,7 @@
 import { LOGO_PLACES, LOGO_SIZE, type LogoPlace } from './clipstyle';
 import { X_VIDEO } from './clipfile';
 import { hookFilter, parseHookText, type HookText, type HookTrack } from './videohook';
+import { parseClock } from './watch';
 import type { Segment } from './youtube';
 
 export interface VideoEdit {
@@ -15,6 +16,8 @@ export interface VideoEdit {
   /** Per cent of the ordinary speed. */
   speed: number;
   frame: 'source' | 'vertical' | 'square';
+  /** A narrower frame either cuts the picture or holds all of it over its own blurred copy. */
+  fit: 'crop' | 'blur';
   /** Which part of the picture a narrower frame takes: 0 = left or top, 50 = the middle, 100 = right or bottom. */
   shift: number;
   /** Per cent the picture is brought closer. */
@@ -24,6 +27,8 @@ export interface VideoEdit {
   brightness: number;
   contrast: number;
   saturation: number;
+  /** -50 cold .. 50 warm. */
+  warmth: number;
   /** 0..100, 0 = none. */
   sharpness: number;
   grain: number;
@@ -32,7 +37,13 @@ export interface VideoEdit {
   logoSize: number;
   title: string;
   titlePlace: 'top' | 'bottom';
+  /** Seconds the title stays; 0 = to the end. */
+  titleS: number;
   subtitles: boolean;
+  /** Per cent of the source's own sound, 0 = silent. */
+  volume: number;
+  /** Seconds the picture and the sound go out at the end. */
+  fadeS: number;
   /** The first seconds dressed as a reading device; null = none. */
   hook: HookText | null;
 }
@@ -41,12 +52,14 @@ export interface VideoEdit {
 export type EditLook = Omit<VideoEdit, 'startS' | 'endS' | 'title' | 'hook'>;
 
 export const PLAIN_EDIT: VideoEdit = {
-  startS: 0, endS: null, speed: 100, frame: 'source', shift: 50, zoom: 0, mirror: false,
-  brightness: 0, contrast: 0, saturation: 0, sharpness: 0, grain: 0, vignette: 0,
-  logo: 'none', logoSize: 18, title: '', titlePlace: 'top', subtitles: false, hook: null,
+  startS: 0, endS: null, speed: 100, frame: 'source', fit: 'crop', shift: 50, zoom: 0, mirror: false,
+  brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpness: 0, grain: 0, vignette: 0,
+  logo: 'none', logoSize: 18, title: '', titlePlace: 'top', titleS: 0, subtitles: false, volume: 100, fadeS: 0, hook: null,
 };
+/** Settings kept before these were there are read as if they were untouched. */
+const LATER = { fit: PLAIN_EDIT.fit, warmth: PLAIN_EDIT.warmth, titleS: PLAIN_EDIT.titleS, volume: PLAIN_EDIT.volume, fadeS: PLAIN_EDIT.fadeS };
 
-export const EDIT_LIMITS = { speed: [50, 200], zoom: [0, 40], colour: [-50, 50], amount: [0, 100] } as const;
+export const EDIT_LIMITS = { speed: [50, 200], zoom: [0, 40], colour: [-50, 50], amount: [0, 100], volume: [0, 200], fadeS: [0, 3], titleS: [0, 10] } as const;
 export const TITLE_MAX = 120;
 export const PRESET_NAME_MAX = 40;
 /** The longest source and result, seconds. */
@@ -62,8 +75,8 @@ export const VIDEO_PRESETS: { name: string; look: Partial<EditLook> }[] = [
 
 /** A ready preset sets the picture and leaves alone what is chosen apart from it: the frame, the logo, the speed, the subtitles. */
 export function withPreset(edit: VideoEdit, look: Partial<EditLook>): VideoEdit {
-  const { zoom, brightness, contrast, saturation, sharpness, grain, vignette, mirror } = PLAIN_EDIT;
-  return { ...edit, zoom, brightness, contrast, saturation, sharpness, grain, vignette, mirror, ...look };
+  const { zoom, brightness, contrast, saturation, warmth, sharpness, grain, vignette, mirror } = PLAIN_EDIT;
+  return { ...edit, zoom, brightness, contrast, saturation, warmth, sharpness, grain, vignette, mirror, ...look };
 }
 
 export function lookOf(edit: VideoEdit): EditLook {
@@ -74,13 +87,14 @@ export function lookOf(edit: VideoEdit): EditLook {
 /** Reads settings that came from outside. Null when anything in them is off. */
 export function parseVideoEdit(raw: unknown): VideoEdit | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const r = raw as Record<string, unknown>;
+  const r: Record<string, unknown> = { ...LATER, ...raw };
   const whole = (v: unknown, [min, max]: readonly [number, number]): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
   const second = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= SOURCE_MAX_S;
-  const { startS, endS, speed, frame, shift, zoom, mirror, brightness, contrast, saturation, sharpness, grain, vignette, logo, logoSize, title, titlePlace, subtitles } = r;
+  const { startS, endS, speed, frame, shift, zoom, mirror, brightness, contrast, saturation, sharpness, grain, vignette, logo, logoSize, title, titlePlace, subtitles, fit, warmth, titleS, volume, fadeS } = r;
   if (!second(startS) || !(endS === null || (second(endS) && endS > startS))) return null;
   if (!whole(speed, EDIT_LIMITS.speed) || !whole(shift, EDIT_LIMITS.amount) || !whole(zoom, EDIT_LIMITS.zoom)) return null;
   if (frame !== 'source' && frame !== 'vertical' && frame !== 'square') return null;
+  if ((fit !== 'crop' && fit !== 'blur') || !whole(warmth, EDIT_LIMITS.colour) || !whole(titleS, EDIT_LIMITS.titleS) || !whole(volume, EDIT_LIMITS.volume) || !whole(fadeS, EDIT_LIMITS.fadeS)) return null;
   if (typeof mirror !== 'boolean' || typeof subtitles !== 'boolean') return null;
   if (!whole(brightness, EDIT_LIMITS.colour) || !whole(contrast, EDIT_LIMITS.colour) || !whole(saturation, EDIT_LIMITS.colour)) return null;
   if (!whole(sharpness, EDIT_LIMITS.amount) || !whole(grain, EDIT_LIMITS.amount) || !whole(vignette, EDIT_LIMITS.amount)) return null;
@@ -88,7 +102,22 @@ export function parseVideoEdit(raw: unknown): VideoEdit | null {
   if (typeof title !== 'string' || title.length > TITLE_MAX || (titlePlace !== 'top' && titlePlace !== 'bottom')) return null;
   const hook = r.hook === null || r.hook === undefined ? null : parseHookText(r.hook);
   if (r.hook && !hook) return null;
-  return { startS, endS, speed, frame, shift, zoom, mirror, brightness, contrast, saturation, sharpness, grain, vignette, logo: logo as LogoPlace, logoSize, title, titlePlace, subtitles, hook };
+  return { startS, endS, speed, frame, fit, shift, zoom, mirror, brightness, contrast, saturation, warmth, sharpness, grain, vignette, logo: logo as LogoPlace, logoSize, title, titlePlace, titleS, subtitles, volume, fadeS, hook };
+}
+
+/** A time typed by hand: "1:15", "1:02:03.5" or plain seconds. */
+export function parseTyped(text: string): number | null {
+  return /^\s*\d+(?:[.,]\d+)?\s*$/.test(text) ? Number(text.replace(',', '.')) : parseClock(text.replace(',', '.'));
+}
+
+/** "0:15-1:20" typed beside a link; "0:15" alone means from there to the end. Null when it is not a stretch. */
+export function parseStretch(text: string): Pick<VideoEdit, 'startS' | 'endS'> | null {
+  const parts = text.trim().split(/\s*[-–—]\s*/);
+  if (parts.length > 2) return null;
+  const startS = parseTyped(parts[0]!);
+  const endS = parts.length === 2 ? parseTyped(parts[1]!) : null;
+  if (startS === null || startS > SOURCE_MAX_S || (parts.length === 2 && (endS === null || endS <= startS || endS > SOURCE_MAX_S))) return null;
+  return { startS, endS };
 }
 
 /** A saved preset as it lies in the database. */
@@ -109,9 +138,13 @@ export function editProblem(edit: VideoEdit, sourceS: number): string | null {
   const { resultS } = editLength(edit, sourceS);
   if (edit.startS >= sourceS) return 'Начало отрезка дальше конца ролика.';
   if (resultS < 1) return 'Отрезок короче секунды.';
+  if (edit.hook && blurred(edit)) return 'ИИ-хук не ставится на кадр с размытым фоном. Выберите «обрезать» или уберите хук.';
   if (resultS > RESULT_MAX_S) return `Ролик выйдет длиннее ${RESULT_MAX_S / 60} минут. Отметьте отрезок покороче.`;
   return null;
 }
+
+/** The whole picture lies over its blurred copy; with the source's own frame there is nothing to fill. */
+const blurred = (edit: VideoEdit) => edit.fit === 'blur' && edit.frame !== 'source';
 
 interface Size { width: number; height: number }
 
@@ -127,7 +160,7 @@ export function editSize(edit: VideoEdit, source: Size): Size {
     return { width: even(source.width * k), height: even(source.height * k) };
   }
   const ratio = edit.frame === 'square' ? 1 : 9 / 16;
-  const natural = Math.min(source.width, source.height * ratio) / (1 + edit.zoom / 100);
+  const natural = blurred(edit) ? Math.max(source.width, source.height * ratio) : Math.min(source.width, source.height * ratio) / (1 + edit.zoom / 100);
   const width = even(Math.min(SHORT_SIDE.max, Math.max(SHORT_SIDE.min, natural)));
   return { width, height: even(width / ratio) };
 }
@@ -141,12 +174,27 @@ export interface EditJob {
   /** Size of the picture as it is shown, after the turn written in the file. */
   source: Size;
   hasAudio: boolean;
+  /** How long the result is, seconds: the end goes out by it. */
+  resultS: number;
   /** Path of the logo's picture. */
   logo: string | null;
   /** Path of the .ass file with the title and the subtitles; null when there is nothing to write. */
   captions: string | null;
   /** What the hook follows, and the path of the .ass file with its drawing; null without a hook. */
   hook: { track: HookTrack; drawing: string } | null;
+}
+
+/** When the end starts to go out; null when it does not. A short video goes out over half of it at most. */
+function fadeOf({ edit, resultS }: EditJob): { fromS: string; s: string } | null {
+  const s = Math.min(edit.fadeS, resultS / 2);
+  return s > 0 ? { fromS: (resultS - s).toFixed(3), s: s.toFixed(3) } : null;
+}
+
+/** What is done to the sound, in order. */
+function soundFilters(job: EditJob): string[] {
+  const { edit } = job;
+  const fade = fadeOf(job);
+  return [...(edit.speed === 100 ? [] : [`atempo=${edit.speed / 100}`]), ...(edit.volume === 100 ? [] : [`volume=${edit.volume / 100}`, 'alimiter=limit=0.97']), ...(fade ? [`afade=t=out:st=${fade.fromS}:d=${fade.s}`] : [])];
 }
 
 /**
@@ -159,11 +207,19 @@ export function editFilter(job: EditJob, stillS: number | null = null): string {
   const steps: string[] = [];
   if (edit.zoom > 0) steps.push(`crop=w=iw/${1 + edit.zoom / 100}:h=ih/${1 + edit.zoom / 100}`);
   if (edit.mirror) steps.push('hflip');
-  if (edit.frame !== 'source') {
+  if (edit.frame !== 'source' && !blurred(edit)) {
     const [w, h] = edit.frame === 'square' ? ['min(iw,ih)', 'min(iw,ih)'] : ['min(iw,ih*9/16)', 'min(ih,iw*16/9)'];
     steps.push(`crop=w='${w}':h='${h}':x='(iw-ow)*${edit.shift / 100}':y='(ih-oh)*${edit.shift / 100}'`);
   }
-  steps.push(`scale=${out.width}:${out.height}:flags=lanczos`, 'setsar=1');
+  if (blurred(edit)) {
+    // Blurred small and brought up again: a wide blur of a large picture takes far longer and looks the same.
+    const small = { w: even(out.width / 6), h: even(out.height / 6) };
+    steps.push(
+      `split=2[back][front];[back]scale=${small.w}:${small.h}:force_original_aspect_ratio=increase,crop=${small.w}:${small.h},gblur=sigma=8,eq=brightness=-0.12,scale=${out.width}:${out.height},setsar=1[soft];` +
+        `[front]scale=${out.width}:${out.height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1[sharp];[soft][sharp]overlay=x=(W-w)/2:y=(H-h)/2`,
+      'setsar=1',
+    );
+  } else steps.push(`scale=${out.width}:${out.height}:flags=lanczos`, 'setsar=1');
   if (stillS !== null) steps.push(`setpts=PTS-STARTPTS+${stillS.toFixed(3)}/TB`);
   else {
     if (edit.speed !== 100) steps.push(`setpts=PTS*100/${edit.speed}`);
@@ -172,13 +228,15 @@ export function editFilter(job: EditJob, stillS: number | null = null): string {
   if (edit.brightness !== 0 || edit.contrast !== 0 || edit.saturation !== 0) {
     steps.push(`eq=brightness=${edit.brightness / 200}:contrast=${1 + edit.contrast / 100}:saturation=${1 + edit.saturation / 50}`);
   }
+  if (edit.warmth !== 0) steps.push(`colorbalance=rm=${edit.warmth / 200}:bm=${-edit.warmth / 200}`);
   if (edit.sharpness > 0) steps.push(`unsharp=5:5:${(edit.sharpness * 0.015).toFixed(2)}`);
   // The seed is fixed: without it the same settings would give another file every time.
   if (edit.grain > 0) steps.push(`noise=alls=${Math.max(1, Math.round(edit.grain * 0.3))}:allf=t:all_seed=1`);
   if (edit.vignette > 0) steps.push(`vignette=angle=${(edit.vignette * 0.012).toFixed(3)}`);
 
   // The logo and the words are laid on last: their colours stay as they are.
-  const last = `${job.captions ? `ass=filename=${filterPath(job.captions)},` : ''}format=yuv420p[v]`;
+  const fade = fadeOf(job);
+  const last = `${job.captions ? `ass=filename=${filterPath(job.captions)},` : ''}${fade ? `fade=t=out:st=${fade.fromS}:d=${fade.s},` : ''}format=yuv420p[v]`;
   let picture = `[0:v:0]${steps.join(',')}`;
   if (edit.hook && job.hook) {
     const view = { text: edit.hook, track: job.hook.track, look: edit, source, size: out };
@@ -202,15 +260,17 @@ const logoInput = (job: EditJob) => (job.edit.logo === 'none' || !job.logo ? [] 
 /** ffmpeg arguments that make the file; how far it has come goes to stdout. */
 export function editArgs(job: EditJob, output: string): string[] {
   const { edit } = job;
+  const sound = job.hasAudio && edit.volume > 0;
+  const filters = soundFilters(job).join(',');
   return [
     '-hide_banner', '-nostdin', '-y', '-nostats', '-loglevel', 'error', '-progress', 'pipe:1',
     ...ONLY_VIDEO, '-ss', String(edit.startS), ...(edit.endS === null ? [] : ['-t', String(Math.round((edit.endS - edit.startS) * 1000) / 1000)]), '-i', job.input,
     ...logoInput(job),
     '-filter_complex', editFilter(job),
-    '-map', '[v]', ...(job.hasAudio ? ['-map', '0:a:0'] : []), '-sn', '-dn',
+    '-map', '[v]', ...(sound ? ['-map', '0:a:0'] : []), '-sn', '-dn',
     '-map_metadata', '-1', '-map_chapters', '-1',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-maxrate', '12M', '-bufsize', '24M', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-threads', '8',
-    ...(job.hasAudio ? [...(edit.speed === 100 ? [] : ['-af', `atempo=${edit.speed / 100}`]), '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2'] : []),
+    ...(sound ? [...(filters ? ['-af', filters] : []), '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2'] : []),
     '-movflags', '+faststart',
     output,
   ];
@@ -306,7 +366,7 @@ export function captionsFile(edit: VideoEdit, size: Size, resultS: number, capti
     // With the title at the bottom the subtitles stand above it.
     style('Words', 0.058, false, 2, title && edit.titlePlace === 'bottom' ? low + 0.17 : low),
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    ...(title ? [`Dialogue: 1,${assTime(fromS)},${assTime(resultS + 1)},Title,,0,0,0,,${assText(title)}`] : []),
+    ...(title ? [`Dialogue: 1,${assTime(fromS)},${assTime(edit.titleS > 0 ? fromS + edit.titleS : resultS + 1)},Title,,0,0,0,,${assText(title)}`] : []),
     ...captions.filter((c) => c.endS > fromS).map((c) => `Dialogue: 0,${assTime(Math.max(fromS, c.startS))},${assTime(c.endS)},Words,,0,0,0,,${assText(c.text)}`),
     '',
   ].join('\n');

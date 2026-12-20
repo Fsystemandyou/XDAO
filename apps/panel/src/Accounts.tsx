@@ -2,6 +2,7 @@ import { accountStatusHint, agoLabel, collectorAdvice, collectorLine, collectorT
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { addAccount, addSource, fetchOverview, setAccountPaused, setSourceActive } from './api';
 import { Loading } from './Logo';
+import { ParserStats } from './ParserStats';
 import { VideoKey } from './VideoKey';
 import { useRefresh } from './Writing';
 
@@ -295,6 +296,7 @@ export function Accounts() {
         <>
           <State state={data.state} collector={data.intake.collector} onChange={() => void load()} />
           <Collector c={data.intake.collector} />
+          <ParserStats />
           <Intake intake={data.intake} />
           {/* Folded while posts come as files: the panel's own agents are then not used. */}
           <details className="folded" open={data.accounts.some((a) => a.status === 'active') || undefined}>
