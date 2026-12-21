@@ -1,0 +1,7 @@
+# BIO-SCAN HUD (biohud.py). Installed beside ffmpeg:
+#   python -m venv C:\xdao-tools\hud-py
+#   C:\xdao-tools\hud-py\Scripts\python -m pip install -r apps\server\hud\requirements.txt
+# Elsewhere set HUD_PYTHON in .env to that Python.
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0

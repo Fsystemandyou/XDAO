@@ -29,7 +29,7 @@ import {
   type ThreadSummary,
   type EditLook,
   type VideoEdit,
-  type VideosResponse,
+  type VideosResponse, HelperState,
   type ParserMode,
   type ParserMore,
   type ParserPosts,
@@ -445,18 +445,58 @@ export const changeParserAccount = (name: string, remove = false) => tellParser(
 /* ---------- the tab "Видео" ---------- */
 
 export async function fetchVideos(): Promise<VideosResponse> {
-  if (isDemo) return { videos: [], presets: [], logo: null, canHear: false, canHook: false };
+  if (isDemo) return { videos: [], presets: [], logo: null, helper: 'none', canHear: false, canHook: false, canFace: false, canBioScan: false };
   const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos`);
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as VideosResponse;
 }
 
 /** Both give the video's number, or the server's refusal in words. */
-export async function addVideoLink(url: string): Promise<{ id: number } | string> {
+export async function addVideoLink(url: string, stretch: { startS: number; endS: number | null } | null = null, name?: string, height?: number): Promise<{ id: number } | string> {
   if (isDemo) return DEMO_REFUSAL;
-  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos/link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos/link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, name, height, ...stretch }) });
   return res.ok ? ((await res.json()) as { id: number }) : readError(res);
 }
+
+/** Several videos of the tab joined into one, in this order: the new video's number. */
+export async function joinVideos(ids: number[]): Promise<{ id: number } | string> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/videos/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) });
+  return res.ok ? ((await res.json()) as { id: number }) : readError(res);
+}
+
+export async function bioScanVideo(id: number, want: { which: 'source' | 'result'; ranges: { startS: number; endS: number | null }[]; sfx: boolean; zoom: boolean; people: { name: string; age: number; ig: string; match: number }[] }): Promise<{ id: number } | string> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch(`/api/videos/${id}/bioscan`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(want) });
+  return res.ok ? ((await res.json()) as { id: number }) : readError(res);
+}
+
+/** The program on the operator's computer that fetches from YouTube. */
+export async function fetchHelper(): Promise<HelperState> {
+  if (isDemo) return 'none';
+  const res = await fetch('/api/helper/state');
+  if (!res.ok) throw new Error(await readError(res));
+  return ((await res.json()) as { state: HelperState }).state;
+}
+
+/** The command that installs it, with a new key inside. */
+export async function helperCommand(): Promise<string> {
+  const res = await fetch('/api/helper/key', { method: 'POST' });
+  if (!res.ok) throw new Error(await readError(res));
+  const { key } = (await res.json()) as { key: string };
+  return `curl -fsSL ${window.location.origin}/api/helper/install.sh | bash -s -- ${window.location.origin} ${key}`;
+}
+
+export const dropHelper = () => ask('/api/helper/off');
+
+/** The cookies of a YouTube account, for the server to fetch videos signed in. */
+export async function sendYoutubeCookies(file: File): Promise<string | null> {
+  if (isDemo) return DEMO_REFUSAL;
+  const res = await fetch('/api/youtube/cookies', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+  return res.ok ? null : readError(res);
+}
+
+export const dropYoutubeCookies = () => ask('/api/youtube/cookies/off');
 
 export async function addVideoClip(clipId: number): Promise<{ id: number } | string> {
   if (isDemo) return DEMO_REFUSAL;
@@ -484,8 +524,11 @@ export function addVideoFile(file: File, onShare: (percent: number) => void): Pr
 
 export const askVideo = (id: number, edit: VideoEdit) => ask(`/api/videos/${id}/make`, edit);
 /** Has the model look at the first seconds and think up a hook by the operator's words. */
-export const askVideoHook = (id: number, want: { ask: string; startS: number; seconds: number; speed: number }) => ask(`/api/videos/${id}/hook`, want);
+export const askVideoHook = (id: number, want: { ask: string; startS: number; seconds: number; speed: number; face?: boolean }) => ask(`/api/videos/${id}/hook`, want);
 export const cancelVideo = (id: number) => ask(`/api/videos/${id}/cancel`);
+export const splitVideo = (id: number, ranges: { startS: number; endS: number | null }[], look: EditLook | null, face = false) => ask(`/api/videos/${id}/split`, { ranges, look, face });
+export const mp3Url = (id: number, which: 'source' | 'result') => `/api/videos/${id}/mp3?which=${which}`;
+export const partsZipUrl = (id: number) => `/api/videos/${id}/parts.zip`;
 export const removeVideo = (id: number) => ask(`/api/videos/${id}/remove`);
 export const saveVideoPreset = (name: string, look: EditLook) => ask(`/api/niches/${encodeURIComponent(nicheSlug)}/video-presets`, { name, look });
 export const dropVideoPreset = (id: number) => ask(`/api/video-presets/${id}/remove`);

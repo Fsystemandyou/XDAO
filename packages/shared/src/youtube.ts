@@ -44,8 +44,8 @@ export function recordSource(id: string): { youtubeId: string; startS: number } 
 }
 
 /** Address of the embedded player that plays only the chosen stretch. */
-export function embedUrl(id: string, startS: number, endS: number): string {
-  return `https://www.youtube.com/embed/${id}?start=${Math.max(0, Math.floor(startS))}&end=${Math.ceil(endS)}&rel=0`;
+export function embedUrl(id: string, startS: number, endS: number | null): string {
+  return `https://www.youtube.com/embed/${id}?start=${Math.max(0, Math.floor(startS))}${endS === null ? '' : `&end=${Math.ceil(endS)}`}&rel=0`;
 }
 
 /** 75 -> "1:15", 3723 -> "1:02:03". */

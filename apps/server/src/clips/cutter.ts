@@ -16,6 +16,7 @@ import { toolEnv } from '../childenv';
 import { config } from '../config';
 import { pool } from '../db';
 import { killTree } from '../killtree';
+import { withCookies } from './cookies';
 import { refusedHere, videosOff, youtube, YouTubeRests } from './gate';
 import { ownPath } from './own';
 import { fromPage } from './youtube';
@@ -85,13 +86,13 @@ async function cut(clip: { youtubeId: string; startS: number; endS: number }, di
   // A full path in FFMPEG_COMMAND is handed to yt-dlp as well: it needs ffmpeg to cut.
   const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
   const args = await fromPage(clip.youtubeId, downloadArgs({ url: watchUrl(clip.youtubeId), startS: clip.startS, endS: clip.endS, outTemplate: join(dir, 'raw.%(ext)s'), ffmpegLocation }));
-  const download = await youtube.through(() => run(
+  const download = await youtube.through(() => withCookies((cookies) => run(
     config.ytdlpCommand,
     // Only the arguments given here count: yt-dlp would also read a settings file from the folder it is started in.
-    ['--ignore-config', ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...args],
+    ['--ignore-config', ...cookies, ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []), ...args],
     DOWNLOAD_TIMEOUT_MS,
     'YTDLP_COMMAND',
-  ));
+  )));
   const raw = (await readdir(dir)).find((f) => f.startsWith('raw.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
   if (!raw) throw new Error(`yt-dlp не скачал отрезок: ${lastLine(download.stderr) || `код ${download.code}`}`);
   return finish(join(dir, raw), dir);

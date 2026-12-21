@@ -99,3 +99,21 @@ test('loudness goes from silence to the loudest place', () => {
   const levels = soundLevels(Int16Array.from({ length: 1066 }, (_, i) => (i < 533 ? 1000 : 4000)), 8000);
   assert.deepEqual(levels, [50, 100]);
 });
+
+test('a hook of up to 30 s: more frames for the model, and a target seen in every frame stays framed between them', () => {
+  assert.equal(parseHookText({ ...text(), seconds: 30 })?.seconds, 30);
+  assert.equal(parseHookText({ ...text(), seconds: 600 })?.seconds, 600);
+  assert.equal(parseHookText({ ...text(), seconds: 3601 }), null);
+  const times = hookTimes(30);
+  assert.equal(times.length, 20);
+  assert.equal(times[1], 1.5);
+  // Seen in every frame but the 10th to 12th: framed between frames, gone in the long gap.
+  const path = times.filter((_, i) => i < 9 || i > 11).map((t) => box(t, 0.3));
+  const drawn = hookDrawing(view({ text: text({ seconds: 30 }), track: track({ watchedS: 30, targets: [{ label: 'DRIVER', main: true, path }] }) }), 0);
+  const framedAt = (s: string) => new RegExp(`Dialogue: 5,0:00:${s}`).test(drawn);
+  assert.ok(framedAt('00.73') || framedAt('00.80'), 'between the 1st and 2nd frame');
+  assert.ok(framedAt('22.53') || framedAt('22.60'), 'between later frames');
+  assert.ok(!framedAt('15.80') && !framedAt('15.73'), 'in the gap of three frames');
+  // A short hook keeps the old, tighter rule.
+  assert.deepEqual([3, 6, 8].map((s) => hookTimes(s).length), [6, 12, 13]);
+});

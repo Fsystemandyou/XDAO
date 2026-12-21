@@ -196,8 +196,11 @@ export function fromAnotherOrigin(headers: { 'sec-fetch-site'?: string | string[
   }
 }
 
-/** Open without a session: signing in itself and the question "am I signed in". */
-const OPEN_ROUTES = new Set(['/api/login', '/api/session']);
+/**
+ * Open without a session: signing in itself, the question "am I signed in", and the program on the operator's computer
+ * that fetches videos. Its two files hold nothing secret, and its requests carry a key of their own (videos/helper.ts).
+ */
+const OPEN_ROUTES = new Set(['/api/login', '/api/session', '/api/helper/install.sh', '/api/helper/run.sh', '/api/helper/next', '/api/helper/:id/fail', '/api/helper/:id/file']);
 
 /**
  * Does this request need a session? Decided by the route that was found, not by the spelling of the

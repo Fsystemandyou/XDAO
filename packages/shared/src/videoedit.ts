@@ -29,6 +29,10 @@ export interface VideoEdit {
   saturation: number;
   /** -50 cold .. 50 warm. */
   warmth: number;
+  /** Turn of the colours round the wheel, degrees; 0 = untouched. */
+  hue: number;
+  /** The picture leaned, degrees; the corners are cut off with it. */
+  tilt: number;
   /** 0..100, 0 = none. */
   sharpness: number;
   grain: number;
@@ -42,6 +46,8 @@ export interface VideoEdit {
   subtitles: boolean;
   /** Per cent of the source's own sound, 0 = silent. */
   volume: number;
+  /** The voice higher or lower, semitones; the tempo stays. */
+  pitch: number;
   /** Seconds the picture and the sound go out at the end. */
   fadeS: number;
   /** The first seconds dressed as a reading device; null = none. */
@@ -53,13 +59,13 @@ export type EditLook = Omit<VideoEdit, 'startS' | 'endS' | 'title' | 'hook'>;
 
 export const PLAIN_EDIT: VideoEdit = {
   startS: 0, endS: null, speed: 100, frame: 'source', fit: 'crop', shift: 50, zoom: 0, mirror: false,
-  brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpness: 0, grain: 0, vignette: 0,
-  logo: 'none', logoSize: 18, title: '', titlePlace: 'top', titleS: 0, subtitles: false, volume: 100, fadeS: 0, hook: null,
+  brightness: 0, contrast: 0, saturation: 0, warmth: 0, hue: 0, tilt: 0, sharpness: 0, grain: 0, vignette: 0,
+  logo: 'none', logoSize: 18, title: '', titlePlace: 'top', titleS: 0, subtitles: false, volume: 100, pitch: 0, fadeS: 0, hook: null,
 };
 /** Settings kept before these were there are read as if they were untouched. */
-const LATER = { fit: PLAIN_EDIT.fit, warmth: PLAIN_EDIT.warmth, titleS: PLAIN_EDIT.titleS, volume: PLAIN_EDIT.volume, fadeS: PLAIN_EDIT.fadeS };
+const LATER = { fit: PLAIN_EDIT.fit, warmth: PLAIN_EDIT.warmth, titleS: PLAIN_EDIT.titleS, volume: PLAIN_EDIT.volume, fadeS: PLAIN_EDIT.fadeS, hue: 0, tilt: 0, pitch: 0 };
 
-export const EDIT_LIMITS = { speed: [50, 200], zoom: [0, 40], colour: [-50, 50], amount: [0, 100], volume: [0, 200], fadeS: [0, 3], titleS: [0, 10] } as const;
+export const EDIT_LIMITS = { speed: [50, 200], zoom: [0, 40], colour: [-50, 50], amount: [0, 100], volume: [0, 200], fadeS: [0, 3], titleS: [0, 10], hue: [-30, 30], tilt: [-5, 5], pitch: [-4, 4] } as const;
 export const TITLE_MAX = 120;
 export const PRESET_NAME_MAX = 40;
 /** The longest source and result, seconds. */
@@ -75,8 +81,8 @@ export const VIDEO_PRESETS: { name: string; look: Partial<EditLook> }[] = [
 
 /** A ready preset sets the picture and leaves alone what is chosen apart from it: the frame, the logo, the speed, the subtitles. */
 export function withPreset(edit: VideoEdit, look: Partial<EditLook>): VideoEdit {
-  const { zoom, brightness, contrast, saturation, warmth, sharpness, grain, vignette, mirror } = PLAIN_EDIT;
-  return { ...edit, zoom, brightness, contrast, saturation, warmth, sharpness, grain, vignette, mirror, ...look };
+  const { zoom, brightness, contrast, saturation, warmth, hue, tilt, sharpness, grain, vignette, mirror } = PLAIN_EDIT;
+  return { ...edit, zoom, brightness, contrast, saturation, warmth, hue, tilt, sharpness, grain, vignette, mirror, ...look };
 }
 
 export function lookOf(edit: VideoEdit): EditLook {
@@ -90,11 +96,12 @@ export function parseVideoEdit(raw: unknown): VideoEdit | null {
   const r: Record<string, unknown> = { ...LATER, ...raw };
   const whole = (v: unknown, [min, max]: readonly [number, number]): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
   const second = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= SOURCE_MAX_S;
-  const { startS, endS, speed, frame, shift, zoom, mirror, brightness, contrast, saturation, sharpness, grain, vignette, logo, logoSize, title, titlePlace, subtitles, fit, warmth, titleS, volume, fadeS } = r;
+  const { startS, endS, speed, frame, shift, zoom, mirror, brightness, contrast, saturation, sharpness, grain, vignette, logo, logoSize, title, titlePlace, subtitles, fit, warmth, titleS, volume, fadeS, hue, tilt, pitch } = r;
   if (!second(startS) || !(endS === null || (second(endS) && endS > startS))) return null;
   if (!whole(speed, EDIT_LIMITS.speed) || !whole(shift, EDIT_LIMITS.amount) || !whole(zoom, EDIT_LIMITS.zoom)) return null;
   if (frame !== 'source' && frame !== 'vertical' && frame !== 'square') return null;
   if ((fit !== 'crop' && fit !== 'blur') || !whole(warmth, EDIT_LIMITS.colour) || !whole(titleS, EDIT_LIMITS.titleS) || !whole(volume, EDIT_LIMITS.volume) || !whole(fadeS, EDIT_LIMITS.fadeS)) return null;
+  if (!whole(hue, EDIT_LIMITS.hue) || !whole(tilt, EDIT_LIMITS.tilt) || !whole(pitch, EDIT_LIMITS.pitch)) return null;
   if (typeof mirror !== 'boolean' || typeof subtitles !== 'boolean') return null;
   if (!whole(brightness, EDIT_LIMITS.colour) || !whole(contrast, EDIT_LIMITS.colour) || !whole(saturation, EDIT_LIMITS.colour)) return null;
   if (!whole(sharpness, EDIT_LIMITS.amount) || !whole(grain, EDIT_LIMITS.amount) || !whole(vignette, EDIT_LIMITS.amount)) return null;
@@ -102,7 +109,7 @@ export function parseVideoEdit(raw: unknown): VideoEdit | null {
   if (typeof title !== 'string' || title.length > TITLE_MAX || (titlePlace !== 'top' && titlePlace !== 'bottom')) return null;
   const hook = r.hook === null || r.hook === undefined ? null : parseHookText(r.hook);
   if (r.hook && !hook) return null;
-  return { startS, endS, speed, frame, fit, shift, zoom, mirror, brightness, contrast, saturation, warmth, sharpness, grain, vignette, logo: logo as LogoPlace, logoSize, title, titlePlace, titleS, subtitles, volume, fadeS, hook };
+  return { startS, endS, speed, frame, fit, shift, zoom, mirror, brightness, contrast, saturation, warmth, hue, tilt, sharpness, grain, vignette, logo: logo as LogoPlace, logoSize, title, titlePlace, titleS, subtitles, volume, pitch, fadeS, hook };
 }
 
 /** A time typed by hand: "1:15", "1:02:03.5" or plain seconds. */
@@ -194,7 +201,8 @@ function fadeOf({ edit, resultS }: EditJob): { fromS: string; s: string } | null
 function soundFilters(job: EditJob): string[] {
   const { edit } = job;
   const fade = fadeOf(job);
-  return [...(edit.speed === 100 ? [] : [`atempo=${edit.speed / 100}`]), ...(edit.volume === 100 ? [] : [`volume=${edit.volume / 100}`, 'alimiter=limit=0.97']), ...(fade ? [`afade=t=out:st=${fade.fromS}:d=${fade.s}`] : [])];
+  // The voice is moved before the tempo: the pitch is that of the source, not of the faster sound.
+  return [...(edit.pitch === 0 ? [] : [`rubberband=pitch=${(2 ** (edit.pitch / 12)).toFixed(5)}`]), ...(edit.speed === 100 ? [] : [`atempo=${edit.speed / 100}`]), ...(edit.volume === 100 ? [] : [`volume=${edit.volume / 100}`, 'alimiter=limit=0.97']), ...(fade ? [`afade=t=out:st=${fade.fromS}:d=${fade.s}`] : [])];
 }
 
 /**
@@ -207,6 +215,12 @@ export function editFilter(job: EditJob, stillS: number | null = null): string {
   const steps: string[] = [];
   if (edit.zoom > 0) steps.push(`crop=w=iw/${1 + edit.zoom / 100}:h=ih/${1 + edit.zoom / 100}`);
   if (edit.mirror) steps.push('hflip');
+  if (edit.tilt !== 0) {
+    // Brought closer just enough that the turned picture covers the whole frame: no black corners.
+    const a = (Math.abs(edit.tilt) * Math.PI) / 180;
+    const k = (Math.cos(a) + Math.max(source.width / source.height, source.height / source.width) * Math.sin(a)).toFixed(4);
+    steps.push(`rotate=${((edit.tilt * Math.PI) / 180).toFixed(5)}:ow=iw:oh=ih:c=black:bilinear=1`, `crop=w=iw/${k}:h=ih/${k}`);
+  }
   if (edit.frame !== 'source' && !blurred(edit)) {
     const [w, h] = edit.frame === 'square' ? ['min(iw,ih)', 'min(iw,ih)'] : ['min(iw,ih*9/16)', 'min(ih,iw*16/9)'];
     steps.push(`crop=w='${w}':h='${h}':x='(iw-ow)*${edit.shift / 100}':y='(ih-oh)*${edit.shift / 100}'`);
@@ -229,6 +243,7 @@ export function editFilter(job: EditJob, stillS: number | null = null): string {
     steps.push(`eq=brightness=${edit.brightness / 200}:contrast=${1 + edit.contrast / 100}:saturation=${1 + edit.saturation / 50}`);
   }
   if (edit.warmth !== 0) steps.push(`colorbalance=rm=${edit.warmth / 200}:bm=${-edit.warmth / 200}`);
+  if (edit.hue !== 0) steps.push(`hue=h=${edit.hue}`);
   if (edit.sharpness > 0) steps.push(`unsharp=5:5:${(edit.sharpness * 0.015).toFixed(2)}`);
   // The seed is fixed: without it the same settings would give another file every time.
   if (edit.grain > 0) steps.push(`noise=alls=${Math.max(1, Math.round(edit.grain * 0.3))}:allf=t:all_seed=1`);
@@ -377,16 +392,60 @@ export const atSpeed = (captions: Caption[], speed: number): Caption[] => captio
 
 /* ---------- what the panel shows ---------- */
 
-export const VIDEO_STEPS = { fetch: ['Забираю видео из поста'], hook: ['Слушаю речь', 'ИИ смотрит кадры и придумывает хук'], make: ['Слушаю речь', 'Собираю ролик'] } as const;
+/** What is to be taken from YouTube; without an end, to the end of the video. */
+export interface YoutubeCut {
+  youtubeId: string;
+  startS: number;
+  endS: number | null;
+  /** The highest picture wanted, lines; none = 1080. */
+  height?: number;
+}
+
+/** Who fetches from YouTube: nobody yet, the program on the operator's computer (silent now, or working), or the server itself with the cookies of an account. */
+export type HelperState = 'none' | 'asleep' | 'on' | 'server';
+
+/** One line for that program: the number, the video, from, to. */
+export const helperJob = (id: number, cut: YoutubeCut): string => `${id} ${cut.youtubeId} ${cut.startS} ${cut.endS ?? 'inf'}`;
+
+/** A longer video is not taken whole without being told so: it would be downloaded for the sake of a minute. */
+export const WHOLE_MAX_S = 30 * 60;
+
+/** yt-dlp for one stretch of a YouTube video: H.264 + AAC in MP4, which every player opens. */
+export function youtubeCutArgs(cut: YoutubeCut, url: string, outTemplate: string, ffmpegLocation?: string): string[] {
+  const whole = cut.startS === 0 && cut.endS === null;
+  const h = cut.height ?? DEFAULT_HEIGHT;
+  return [
+    '--no-playlist', '--no-progress', '--socket-timeout', '30', '--retries', '3',
+    '-f', `bv*[height<=${h}]+ba/b[height<=${h}]/b`, '-S', 'lang,res,proto:m3u8,vcodec:h264,acodec:aac',
+    '--match-filters', 'duration<=?7200', '--max-filesize', '2G',
+    '--merge-output-format', 'mp4', '--remux-video', 'mp4',
+    ...(whole ? [] : ['--download-sections', `*${cut.startS}-${cut.endS ?? 'inf'}`, '--force-keyframes-at-cuts']),
+    ...(ffmpegLocation ? ['--ffmpeg-location', ffmpegLocation] : []),
+    '-o', outTemplate, '--', url,
+  ];
+}
+
+export const VIDEO_STEPS = { away: ['Качаю отрезок с YouTube'], link: ['Качаю ролик по ссылке'], split: ['Режу на части'], join: ['Привожу ролики к одному размеру', 'Склеиваю'], scan: ['Ищу людей и лица', 'Рисую BIO-SCAN', 'Склеиваю без перекодирования'], fetch: ['Забираю видео из поста'], hook: ['Слушаю звук', 'Смотрю кадры и строю хук'], make: ['Слушаю речь', 'Собираю ролик'] } as const;
+
+/** What is being done to a video; one thing at a time. */
+export type WorkKind = 'away' | 'link' | 'fetch' | 'hook' | 'make' | 'split' | 'join' | 'scan';
+
+/** The picture heights a download can be asked for. */
+export const VIDEO_HEIGHTS = [2160, 1440, 1080, 720, 480, 360] as const;
+export const DEFAULT_HEIGHT = 1080;
 
 export interface VideoItem {
   id: number;
   name: string;
   sourceUrl: string | null;
+  /** The stretch of a YouTube video this one is. */
+  cut: YoutubeCut | null;
+  /** The video this one was cut from. */
+  partOf: number | null;
   createdAt: string;
   /** Null while the video is on its way, and when it did not come. */
   source: { width: number; height: number; durationS: number; hasAudio: boolean } | null;
-  work: { kind: 'fetch' | 'hook' | 'make'; running: boolean; step: number; percent: number | null } | null;
+  work: { kind: WorkKind; running: boolean; step: number; percent: number | null } | null;
   error: string | null;
   /** The last hook thought up: its texts, and the stretch it was made for. */
   hook: { id: string; ask: string; text: HookText; startS: number; watchedS: number } | null;
@@ -399,8 +458,13 @@ export interface VideosResponse {
   videos: VideoItem[];
   presets: { id: number; name: string; look: EditLook }[];
   logo: string | null;
+  helper: HelperState;
   /** The server can hear speech, so subtitles can be made. */
   canHear: boolean;
   /** There is a model that looks at pictures, so a hook can be thought up. */
   canHook: boolean;
+  /** The face detector is here, so Face Scan can be made. */
+  canFace: boolean;
+  /** The BIO-SCAN HUD (Python with OpenCV and both models) is here. */
+  canBioScan: boolean;
 }

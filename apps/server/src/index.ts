@@ -39,6 +39,7 @@ import { askCheck, askAllChecks, askAllWrites, stopQueue, askAllClips, askClip, 
 import { listThreads, loadThread } from './threads/results';
 import { stopThread } from './threads/runner';
 import { parserRoutes } from './parser/routes';
+import { helperRoutes } from './videos/helper';
 import { videoRoutes } from './videos/routes';
 import { runVideos, stopVideos } from './videos/videos';
 
@@ -600,6 +601,7 @@ app.get('/api/threads/:id', async (req, reply) => {
 });
 
 videoRoutes(app, clipFileOnly);
+helperRoutes(app, clipFileOnly);
 parserRoutes(app);
 
 // In production the same process serves the built panel.

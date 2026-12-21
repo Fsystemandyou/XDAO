@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hasCookies } from './cookies';
 
 /**
  * The one door to YouTube for everything that starts yt-dlp: searches, subtitles, downloads.
@@ -30,14 +31,14 @@ const SEARCH_REFUSALS_TO_REST = 2;
 const REST_FILE = process.env.XDAO_YOUTUBE_REST_FILE || join(tmpdir(), 'xdao-youtube-rest.txt');
 
 /**
- * Since 18.12.2026 YouTube has not given this server a single video, so it is not asked for any: the operator records
- * the stretch in his own browser. Searches go on. YOUTUBE_DOWNLOADS=on in .env brings subtitles and downloads back.
+ * Since 18.12.2026 YouTube has given this server no video without a signed-in account, so none is asked for until the
+ * operator puts in the cookies of one (cookies.ts). Searches go on. YOUTUBE_DOWNLOADS=on in .env asks without them.
  */
-export const videosOff = () => process.env.YOUTUBE_DOWNLOADS?.trim().toLowerCase() !== 'on';
+export const videosOff = () => process.env.YOUTUBE_DOWNLOADS?.trim().toLowerCase() !== 'on' && !hasCookies();
 
 export class YouTubeRests extends Error {
   constructor(off = videosOff()) {
-    super(off ? 'Скачивание роликов с YouTube на сервере выключено. Запишите отрезок сами: «Скачать отрезок» у найденного ролика или «Свой ролик» со ссылкой.' : 'YouTube сейчас не отдаёт ролики этому серверу. Панель подождёт от четверти часа до двух, потом попробуйте ещё раз.');
+    super(off ? 'YouTube не отдаёт ролики серверу без входа в аккаунт. Загрузите cookies YouTube во вкладке «Видео», один раз.' : 'YouTube сейчас не отдаёт ролики этому серверу. Панель подождёт от четверти часа до двух, потом попробуйте ещё раз.');
   }
 }
 

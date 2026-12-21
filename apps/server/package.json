@@ -20,6 +20,7 @@
     "@fastify/static": "^11.0.0",
     "@xdao/shared": "*",
     "fastify": "^5.0.0",
+    "onnxruntime-node": "1.31.1",
     "pg": "^8.13.0",
     "playwright": "^1.49.0",
     "tsx": "^4.19.0",

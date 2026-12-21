@@ -14,7 +14,7 @@ describe('downloads switched off', () => {
     let asked = 0;
     const request = async () => ((asked += 1), { stderr: '' });
     const gate = new Gate(0, Date.now, null, () => off);
-    await assert.rejects(gate.through(request), /выключено/);
+    await assert.rejects(gate.through(request), /без входа в аккаунт/);
     assert.equal(asked, 0);
     await gate.through(request, true);
     assert.equal(asked, 1);

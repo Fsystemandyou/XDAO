@@ -29,7 +29,8 @@ export interface HookText {
 
 export interface HookBox { x: number; y: number; w: number; h: number }
 /** `fx`, `fy`: the point worth a close look, a face of a person; unknown for a target nobody looks at closer. */
-export type HookPoint = HookBox & { t: number; fx?: number; fy?: number };
+/** `m`: for a face found by the detector, its eyes, nose tip and mouth corners as x, y pairs in shares of the picture. */
+export type HookPoint = HookBox & { t: number; fx?: number; fy?: number; m?: number[] };
 export interface HookTarget {
   label: string;
   main: boolean;
@@ -47,10 +48,13 @@ export interface HookTrack {
   levels: number[];
   /** Seconds from the start of the stretch between which the words are said. */
   said: { fromS: number; toS: number } | null;
+  /** The targets are faces found by the detector (Face Scan), with points to draw a mesh on. */
+  face?: boolean;
 }
 
-export const HOOK_SECONDS = { min: 3, max: 8 } as const;
-export const HOOK_MAX = { title: 40, badge: 22, status: 48, tag: 20, key: 14, value: 24, words: 160, rows: 4, tags: 2, ask: 500 } as const;
+/** Seconds of a hook: up to the whole video (an hour at most). */
+export const HOOK_SECONDS = { min: 3, max: 3600 } as const;
+export const HOOK_MAX = { title: 40, badge: 22, status: 48, tag: 20, key: 14, value: 24, words: 360, rows: 4, tags: 2, ask: 500 } as const;
 export const LEVELS_PER_S = 15;
 /** Stands over a thought whatever the operator writes: the words are the model's, not the person's. */
 export const THOUGHT_LABEL = 'MIND READ · AI GUESS';
@@ -93,11 +97,13 @@ export function hookProblem(edit: { startS: number; endS: number | null; speed: 
 
 /* ---------- asking the model ---------- */
 
-const FRAMES_MAX = 12;
+/** A long hook is shown to the model in more frames, up to this many: about one in 1.5 s at 30 s. */
+const FRAMES_MAX = 20;
 
 /** Seconds from the start of the stretch at which the model is shown a frame. */
 export function hookTimes(watchedS: number): number[] {
-  const count = Math.min(FRAMES_MAX, Math.max(4, Math.round(watchedS * 2)));
+  // Two a second for the first 6 s, as before; past them one in 3 s, so that a long hook does not cost much more.
+  const count = Math.min(FRAMES_MAX, Math.max(4, Math.round(Math.min(watchedS, 6) * 2 + Math.max(0, watchedS - 6) / 3)));
   return Array.from({ length: count }, (_, i) => Math.round(((i * watchedS) / count) * 100) / 100);
 }
 
@@ -151,7 +157,7 @@ Rules for "targets" (1 to 4):
 - "label": at most 14 characters, such as "DRIVER", "SUBJECT 02", "DOOR".
 - Never follow or zoom on a person who looks under 18, or on a sexual part of a body. If the main figure is a child, follow a thing or the scene instead.
 
-Rules for the texts: English unless the editor asks for another language, short, upper case, in the voice of a device.
+Rules for the texts: always English, whatever language the editor writes in or the people in the video speak; words said in another language are given in English translation. Short, upper case, in the voice of a device.
 - "title": what device is reading, up to 34 characters. "badge": the panel's name, up to 20. "status": one line about what is seen, up to 44. "tags": up to 2, up to 18 each. "rows": 3 pairs {"key", "value"}, up to 12 and 22 characters.
 - Sharp and intriguing, and true: only what is seen in the frames or said in the post. The video shows real people. No invented findings about a person: not guilt, a lie, a crime, drunkenness, an illness, an age, a name you recognised by the face, or a measured per cent of any of these. Counting what is seen is fine. Do not name a zoom, a time or a frame rate: the panel writes the real ones itself. Never write out a licence plate, an address or a phone number.
 - "words" of a thought are a light, obvious guess at what the visible moment feels like: never an admission, an accusation, an intention to harm, an insult or anything sexual.
@@ -307,8 +313,10 @@ function placed(box: HookBox & { fx?: number; fy?: number }, view: HookView): Se
   return { x: x * size.width, y: y * size.height, w: w * size.width, h: h * size.height, fx: fx * size.width, fy: fy * size.height };
 }
 
-/** Longer than this without being seen, and the frame goes. */
+/** Longer than this without being seen, and the frame goes; a long hook was looked at in sparser frames, and a gap of one frame is not a loss. */
 const LOST_S = 1.2;
+// The detector looks ten times a second: a face not seen for three of them is gone (a cut, a turn away), not hidden between frames.
+const lostAfter = (track: HookTrack) => (track.face ? 0.3 : Math.max(LOST_S, (track.watchedS / hookTimes(track.watchedS).length) * 1.6));
 
 /** Where a target is at a second of the finished video; null when it is out of sight. */
 function boxAt(target: HookTarget, t: number, view: HookView): Seen | null {
@@ -316,7 +324,8 @@ function boxAt(target: HookTarget, t: number, view: HookView): Seen | null {
   const next = target.path.findIndex((p) => p.t > at);
   const a = target.path[next === -1 ? target.path.length - 1 : Math.max(0, next - 1)]!;
   const b = next === -1 ? a : target.path[next]!;
-  if (Math.min(Math.abs(at - a.t), Math.abs(b.t - at)) > LOST_S || (b.t - a.t > LOST_S && b.t - at > 0.3 && at - a.t > 0.3)) return null;
+  const lost = lostAfter(view.track);
+  if (Math.min(Math.abs(at - a.t), Math.abs(b.t - at)) > lost || (b.t - a.t > lost && b.t - at > 0.3 && at - a.t > 0.3)) return null;
   const k = b.t === a.t ? 0 : Math.max(0, Math.min(1, (at - a.t) / (b.t - a.t)));
   const [from, to] = [placed(a, view), placed(b, view)];
   const mix = (key: keyof Seen) => from[key] + (to[key] - from[key]) * k;
@@ -324,6 +333,67 @@ function boxAt(target: HookTarget, t: number, view: HookView): Seen | null {
 }
 
 const inside = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+type Pt = [number, number];
+
+/** The five points of a face at a second of the finished video, in its pixels; null when the face is out of sight or has none. */
+function marksAt(target: HookTarget, t: number, view: HookView): Pt[] | null {
+  if (!boxAt(target, t, view)) return null;
+  const at = (t * view.look.speed) / 100;
+  const next = target.path.findIndex((p) => p.t > at);
+  const a = target.path[next === -1 ? target.path.length - 1 : Math.max(0, next - 1)]!;
+  const b = next === -1 ? a : target.path[next]!;
+  if (a.m?.length !== 10 || b.m?.length !== 10) return null;
+  const k = b.t === a.t ? 0 : Math.max(0, Math.min(1, (at - a.t) / (b.t - a.t)));
+  return [0, 1, 2, 3, 4].map((n) => {
+    const x = a.m![n * 2]! + (b.m![n * 2]! - a.m![n * 2]!) * k;
+    const y = a.m![n * 2 + 1]! + (b.m![n * 2 + 1]! - a.m![n * 2 + 1]!) * k;
+    const p = placed({ x, y, w: 0, h: 0, fx: x, fy: y }, view);
+    return [p.fx, p.fy];
+  });
+}
+
+const plus = (a: Pt, b: Pt, k = 1): Pt => [a[0] + b[0] * k, a[1] + b[1] * k];
+const minus = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
+const mid = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+/**
+ * The mesh over a face from its five points: a net from the forehead to the chin, frames on the eyes, and the lips,
+ * open as loud as the sound is at that moment (0..100).
+ */
+export function faceMesh(pts: Pt[], level: number): { net: [Pt, Pt][]; lips: [Pt, Pt][]; dots: Pt[]; eyes: { c: Pt; r: number }[] } {
+  const [re, le, nose, rm, lm] = pts as [Pt, Pt, Pt, Pt, Pt];
+  const eyes = mid(re, le);
+  const mouth = mid(rm, lm);
+  const up = minus(eyes, mouth);
+  const across = minus(le, re);
+  const forehead = plus(eyes, up, 0.95);
+  const chin = plus(mouth, up, -0.95);
+  const [tr, tl] = [plus(re, across, -0.5), plus(le, across, 0.5)];
+  const [cr, cl] = [plus(plus(rm, across, -0.4), up, 0.35), plus(plus(lm, across, 0.4), up, 0.35)];
+  const [br, bl] = [plus(forehead, across, -0.55), plus(forehead, across, 0.55)];
+  const net: [Pt, Pt][] = [
+    [br, forehead], [forehead, bl], [br, tr], [bl, tl], [br, re], [bl, le], [forehead, re], [forehead, le], [re, le],
+    [tr, re], [tl, le], [re, nose], [le, nose], [tr, cr], [tl, cl], [re, cr], [le, cl], [nose, cr], [nose, cl],
+    [nose, rm], [nose, lm], [cr, rm], [cl, lm], [cr, chin], [cl, chin], [rm, chin], [lm, chin],
+  ];
+  // The lips: an upper and a lower line between the corners, the lower one going down as the voice gets louder.
+  const width = Math.hypot(...minus(lm, rm));
+  const down: Pt = [-up[0] / Math.hypot(...up), -up[1] / Math.hypot(...up)];
+  const open = width * (0.04 + 0.32 * Math.min(100, Math.max(0, level)) / 100);
+  const along = (k: number, lift: number): Pt => plus(plus(rm, minus(lm, rm), k), down, lift);
+  const outerTop = [rm, along(0.3, -width * 0.16 - open / 2), along(0.5, -width * 0.1 - open / 2), along(0.7, -width * 0.16 - open / 2), lm];
+  const outerLow = [rm, along(0.25, width * 0.14 + open / 2), along(0.5, width * 0.2 + open / 2), along(0.75, width * 0.14 + open / 2), lm];
+  const innerTop = [rm, along(0.5, -open / 2), lm];
+  const innerLow = [rm, along(0.5, open / 2), lm];
+  const chain = (ps: Pt[]) => ps.slice(1).map((p, i) => [ps[i]!, p] as [Pt, Pt]);
+  return {
+    net,
+    lips: [...chain(outerTop), ...chain(outerLow), ...chain(innerTop), ...chain(innerLow)],
+    dots: [forehead, br, bl, tr, tl, re, le, nose, cr, cl, rm, lm, chin],
+    eyes: [re, le].map((c) => ({ c, r: Math.hypot(...across) * 0.2 })),
+  };
+}
 
 /** The part of the finished picture the stage shows: it stands still, around what is followed. */
 function stageOffset(view: HookView): { x: number; y: number } {
@@ -420,6 +490,16 @@ export function hookDrawing(view: HookView, sourceStartS: number): string {
       .concat([r.x, r.x + r.w - thick].flatMap((x) => [{ x, y: r.y, w: thick, h: l }, { x, y: r.y + r.h - l, w: thick, h: l }]));
   };
   const outline = (r: Rect, t: number): Rect[] => [{ ...r, h: t }, { ...r, y: r.y + r.h - t, h: t }, { ...r, w: t }, { ...r, x: r.x + r.w - t, w: t }];
+  /** Lines as thin four-cornered shapes, all in one drawing. */
+  const lines = (layer: number, from: number, to: number, colour: string, segs: [Pt, Pt][], thick: number, alpha = 0) => {
+    const body = segs.flatMap(([a, b]) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.5) return [];
+      const [nx, ny] = [((a[1] - b[1]) / len) * (thick / 2), ((b[0] - a[0]) / len) * (thick / 2)];
+      return [`m ${round(a[0] + nx)} ${round(a[1] + ny)} l ${round(b[0] + nx)} ${round(b[1] + ny)} ${round(b[0] - nx)} ${round(b[1] - ny)} ${round(a[0] - nx)} ${round(a[1] - ny)}`];
+    });
+    if (body.length) put(layer, from, to, 'Shape', `{\\an7\\pos(0,0)\\p1${paint(colour, alpha)}}${body.join(' ')}`);
+  };
 
   /* The stage: the bar above, what follows the targets, the line below. */
   const head = 52 * u;
@@ -479,15 +559,51 @@ export function hookDrawing(view: HookView, sourceStartS: number): string {
     });
   }
 
+  /* Face Scan: the mesh over every face on the stage, and over the main one in the close view. */
+  if (track.face) {
+    const close = closeView(view);
+    const cropAt = (t: number): Pt => {
+      const i = Math.min(close.path.length - 1, Math.floor(t / 0.5));
+      const a = close.path[i]!;
+      const b = close.path[Math.min(close.path.length - 1, i + 1)]!;
+      const k = b.t === a.t ? 0 : Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
+      return [a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k];
+    };
+    for (let i = 0; i < steps; i++) {
+      const from = i * STEP_S;
+      const to = Math.min(end, from + STEP_S);
+      const t = from + STEP_S / 2;
+      const level = track.levels[Math.round(((t * view.look.speed) / 100) * LEVELS_PER_S)] ?? 0;
+      track.targets.forEach((target) => {
+        const pts = marksAt(target, t, view);
+        if (!pts) return;
+        const draw = (where: Pt[], box: Rect, scale: number, colour: string, alpha: number) => {
+          const mesh = faceMesh(where, level);
+          const fits = (p: Pt) => p[0] >= box.x && p[0] <= box.x + box.w && p[1] >= box.y && p[1] <= box.y + box.h;
+          const shown = (s: [Pt, Pt][]) => s.filter(([a, b]) => fits(a) && fits(b));
+          lines(6, from, to, colour, shown(mesh.net), 1.6 * u * scale, alpha);
+          lines(7, from, to, WHITE, shown(mesh.lips), 2.4 * u * scale, alpha / 2);
+          shape(7, from, to, WHITE, mesh.dots.filter(fits).map(([x, y]) => ({ x: x - 3 * u * scale, y: y - 3 * u * scale, w: 6 * u * scale, h: 6 * u * scale })), alpha / 2);
+          shape(7, from, to, colour, mesh.eyes.filter((e) => fits(e.c)).flatMap((e) => corners({ x: e.c[0] - e.r, y: e.c[1] - e.r * 0.7, w: e.r * 2, h: e.r * 1.4 }, e.r * 0.6, 2 * u * scale)), alpha / 2);
+        };
+        draw(pts.map(([x, y]) => [x - at.x, y - at.y]), { x: 4 * u, y: head + 4 * u, w: stage.w - 8 * u, h: stage.h - head - 8 * u }, 1, target.main ? tone : SIDE_TONE, target.main ? 50 : 120);
+        if (!target.main) return;
+        const [cx, cy] = cropAt(t);
+        const k = zoom.w / close.w;
+        draw(pts.map(([x, y]) => [zoom.x + (x - cx) * k, zoom.y + (y - cy) * k]), zoom, Math.min(2.5, Math.max(1, k / 2)), tone, 30);
+      });
+    }
+  }
+
   /* The panel: its name, the close view, what is read, the sound. */
   shape(1, 0, end, tone, [panel.x > 0 ? { x: panel.x, y: 0, w: 2 * u, h: panel.h } : { x: 0, y: panel.y, w: panel.w, h: 2 * u }], 90);
   const small = 24 * u;
   if (panel.x > 0) {
     write(3, 0, end, 'Head', WHITE, zoom.x, 44 * u, 44 * u, text.badge, 4, zoom.w);
-    write(3, 0, end, 'Mono', tone, zoom.x, zoom.y - 22 * u, small, `01 / LIVE ZOOM · ${closeView(view).times.toFixed(1)}x`, 4);
+    write(3, 0, end, 'Mono', tone, zoom.x, zoom.y - 22 * u, small, `01 / ${track.face ? 'FACE ZOOM' : 'LIVE ZOOM'} · ${closeView(view).times.toFixed(1)}x`, 4);
   } else {
     write(3, 0, end, 'Head', WHITE, zoom.x, panel.y + 34 * u, 42 * u, text.badge, 4, zoom.w - 40 * u);
-    write(3, 0, end, 'Mono', tone, zoom.x, zoom.y - 20 * u, small, `LIVE ZOOM · ${closeView(view).times.toFixed(1)}x`, 4);
+    write(3, 0, end, 'Mono', tone, zoom.x, zoom.y - 20 * u, small, `${track.face ? 'FACE ZOOM' : 'LIVE ZOOM'} · ${closeView(view).times.toFixed(1)}x`, 4);
   }
   shape(3, 0, end, tone, [...outline(zoom, 2 * u), ...corners(zoom, 36 * u, 5 * u)]);
   const middle = { x: zoom.x + zoom.w / 2, y: zoom.y + zoom.h / 2 };
@@ -503,7 +619,7 @@ export function hookDrawing(view: HookView, sourceStartS: number): string {
 
   const reads = text.mode !== 'tracker' && text.words.trim() !== '';
   const label = text.mode === 'lips' ? LIPS_LABEL : THOUGHT_LABEL;
-  write(3, 0, end, 'Mono', tone, scan.x, scan.y - 22 * u, small, `02 / ${reads ? label : 'SCENE SCAN'}`, 4, scan.w);
+  write(3, 0, end, 'Mono', tone, scan.x, scan.y - 22 * u, small, `02 / ${reads ? label : track.face ? 'FACE DATA' : 'SCENE SCAN'}`, 4, scan.w);
   shape(1, 0, end, '24170E', [scan]);
   if (reads) {
     const words = clean(text.words).split(/\s+/).filter(Boolean);

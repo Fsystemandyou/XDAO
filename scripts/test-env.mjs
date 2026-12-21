@@ -5,3 +5,5 @@ import { fileURLToPath } from 'node:url';
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 // The tests must not read the rest the running dispatcher has taken from YouTube, nor leave it one of their own.
 process.env.XDAO_YOUTUBE_REST_FILE = fileURLToPath(new URL('../node_modules/.cache-xdao-youtube-rest.test.txt', import.meta.url));
+// Nor the owner's YouTube sign-in: a test that wants a cookies file makes its own.
+process.env.YOUTUBE_COOKIES_FILE = fileURLToPath(new URL('../node_modules/.cache-xdao-youtube-cookies.test.txt', import.meta.url));

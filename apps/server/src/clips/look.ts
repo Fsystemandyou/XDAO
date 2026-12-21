@@ -31,6 +31,7 @@ import {
 } from '@xdao/shared';
 import { config } from '../config';
 import { generateVisionJson } from '../llm';
+import { withCookies } from './cookies';
 import { youtube } from './gate';
 import { fromPage } from './youtube';
 import { run } from './cutter';
@@ -75,16 +76,17 @@ export async function lookForAction(target: LookTarget): Promise<LookResult> {
   try {
     const ffmpegLocation = /[\\/]/.test(config.ffmpegCommand) ? config.ffmpegCommand : undefined;
     const args = await fromPage(target.youtubeId, smallCopyArgs({ url: watchUrl(target.youtubeId), outTemplate: join(dir, 'small.%(ext)s'), stretch: target.stretch, ffmpegLocation }));
-    const download = await youtube.through(() => run(
+    const download = await youtube.through(() => withCookies((cookies) => run(
       config.ytdlpCommand,
       [
         '--ignore-config',
+        ...cookies,
         ...(config.ytdlpJsRuntime ? ['--js-runtimes', `deno:${config.ytdlpJsRuntime}`] : []),
         ...args,
       ],
       DOWNLOAD_TIMEOUT_MS,
       'YTDLP_COMMAND',
-    ));
+    )));
     const file = (await readdir(dir)).find((f) => f.startsWith('small.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
     if (!file) {
       // yt-dlp ends without an error when the length did not pass the filter.

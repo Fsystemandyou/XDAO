@@ -1,17 +1,21 @@
 /** The tab "Видео": a video by a link to a post or from the computer, the operator's settings, a real frame with them, and the finished MP4. */
 import {
-  clock, clockExact, EDIT_LIMITS, editLength, editProblem, HOOK_IDEAS, HOOK_MAX, HOOK_SECONDS, HOOK_TONES, hookProblem, LOGO_MAX_BYTES, LOGO_SIZE, lookOf, parseStretch, parseTyped, parseVideoEdit, PLAIN_EDIT, PRESET_NAME_MAX, TITLE_MAX, VIDEO_PRESETS, VIDEO_STEPS, withPreset, X_VIDEO,
-  type HookText, type HookTone, type VideoEdit, type VideoItem, type VideosResponse,
+  BIO_PRESETS, bioPeople, bioPerson, type BioPerson, bioRanges, bioRangesText, clock, clockExact, DEFAULT_HEIGHT, EDIT_LIMITS, editLength, editProblem, HOOK_IDEAS, HOOK_MAX, HOOK_SECONDS, HOOK_TONES, hookProblem, JOIN_MAX, LOGO_MAX_BYTES, LOGO_SIZE, lookOf, parseEvery, parseStretches, parseTyped, parseVideoEdit, parseVideoSite, parseYouTubeId, PARTS_ASK_OVER, partsOf, PLAIN_EDIT, PRESET_NAME_MAX, SPLIT_EVERY_S, splitEvery, TITLE_MAX, VIDEO_HEIGHTS, VIDEO_PRESETS, VIDEO_STEPS, withPreset, X_VIDEO,
+  type EditLook, type HelperState, type HookText, type HookTone, type VideoEdit, type VideoItem, type VideosResponse,
 } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addVideoClip, addVideoFile, addVideoLink, askVideo, askVideoHook, cancelVideo, dropVideoPreset, fetchVideos, logoUrl, removeVideo, saveVideoPreset, uploadLogo, videoPreviewUrl, videoUrl } from './api';
+import { addVideoClip, addVideoFile, addVideoLink, askVideo, askVideoHook, bioScanVideo, cancelVideo, dropVideoPreset, fetchVideos, joinVideos, logoUrl, mp3Url, partsZipUrl, removeVideo, saveVideoPreset, splitVideo, uploadLogo, videoPreviewUrl, videoUrl } from './api';
 import { PLACES, Slider, useSettled } from './ClipStyler';
-import { leaveTyped, useTyped } from './kept';
+import { leaveTyped, useKept, useTyped } from './kept';
 import { go, idOf, leave, type Route } from './route';
+import { YoutubeAccess } from './Youtube';
 import { FAILED, useAsk, useNewest, useRefresh } from './Writing';
 
 const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1).replace('.', ',')} МБ`;
 const message = (err: unknown) => (err instanceof Error ? err.message : FAILED);
+/** 1 часть, 2 части, 5 частей. */
+const parts = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'часть' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'части' : 'частей'}`;
+const ready = (v: VideoItem) => v.source !== null && v.work === null;
 
 export function Videos({ route }: { route: Route }) {
   const [data, setData] = useState<VideosResponse | null>(null);
@@ -34,11 +38,16 @@ export function Videos({ route }: { route: Route }) {
 
   const openId = idOf(route[1]);
   const open = data?.videos.find((v) => v.id === openId);
+  const top = data?.videos.filter((v) => v.partOf === null) ?? [];
+  /** Videos marked to be joined, in the order they were marked; null when nothing is being joined. */
+  const [picked, setPicked] = useState<number[] | null>(null);
+  const joining = useAsk(load);
+  const pick = (id: number) => setPicked((p) => (p ? (p.includes(id) ? p.filter((x) => x !== id) : p.length < JOIN_MAX ? [...p, id] : p) : p));
   return (
     <main className="page">
       <div className="title-row">
         <h1>Видео</h1>
-        <p className="title-count">Уникализатор: ссылка или файл → отрезок и монтаж → готовый MP4. Хранится месяц.</p>
+        <p className="title-count">Уникализатор: вставьте ссылку и правьте здесь же. Порезать, склеить, смонтировать, хук, BIO-SCAN и GAME-SCAN — внутри ролика. Хранится месяц.</p>
       </div>
       {problem && <p className="run-note is-error">{problem}</p>}
       {openId !== null && data ? (
@@ -50,22 +59,69 @@ export function Videos({ route }: { route: Route }) {
         </>
       ) : (
         <>
-          <Add onAdded={load} />
-          {data?.videos.length === 0 && <p className="empty">Пока пусто. Вставьте ссылку на пост с видео или загрузите файл.</p>}
-          {data && data.videos.length > 0 && (
-            <ul className="video-list">
-              {data.videos.map((v) => (
-                <li key={v.id}>
-                  <button type="button" className="video-tile" onClick={() => go(['videos', v.id])}>
-                    <span className="video-still">
-                      {v.source && <img src={videoUrl(v.id, 'poster')} alt="" loading="lazy" />}
-                      {v.source && <span className="clip-length">{clock(Math.max(1, Math.round(v.source.durationS)))}</span>}
-                    </span>
-                    <b>{v.name}</b>
-                    <span className="row-meta">{stateOf(v)}</span>
+          <Add helper={data?.helper ?? null} onAdded={load} />
+          {data && top.length === 0 && <p className="empty">Пока пусто. Вставьте ссылку на ролик или загрузите файл.</p>}
+          {top.filter(ready).length >= 2 && (
+            <div className="post-buttons video-join">
+              {picked === null ? (
+                <button type="button" className="btn" onClick={() => setPicked([])}>
+                  Склеить ролики
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-solid"
+                    disabled={joining.busy || picked.length < 2}
+                    onClick={() =>
+                      void joining.ask(async () => {
+                        const got = await joinVideos(picked);
+                        if (typeof got === 'string') return got;
+                        setPicked(null);
+                        go(['videos', got.id]);
+                        return null;
+                      })
+                    }
+                  >
+                    {picked.length < 2 ? 'Отметьте ролики' : `Склеить ${picked.length}`}
                   </button>
-                </li>
-              ))}
+                  <button type="button" className="btn" onClick={() => setPicked(null)}>
+                    Отмена
+                  </button>
+                  <span className="row-meta">Нажимайте ролики в том порядке, в каком их склеить. Берётся готовый ролик, если он сделан, иначе исходник.</span>
+                </>
+              )}
+              {joining.problem && <p className="run-note is-error">{joining.problem}</p>}
+            </div>
+          )}
+          {top.length > 0 && (
+            <ul className="video-list">
+              {top.map((v) => {
+                const n = picked?.indexOf(v.id) ?? -1;
+                const count = data!.videos.filter((p) => p.partOf === v.id).length;
+                return (
+                  <li key={v.id}>
+                    <button
+                      type="button"
+                      className={n >= 0 ? 'video-tile is-picked' : 'video-tile'}
+                      aria-pressed={picked ? n >= 0 : undefined}
+                      disabled={picked !== null && !ready(v)}
+                      onClick={() => (picked ? pick(v.id) : go(['videos', v.id]))}
+                    >
+                      <span className="video-still">
+                        {v.source && <img src={videoUrl(v.id, 'poster')} alt="" loading="lazy" />}
+                        {v.source && <span className="clip-length">{clock(Math.max(1, Math.round(v.source.durationS)))}</span>}
+                        {n >= 0 && <span className="video-pick">{n + 1}</span>}
+                      </span>
+                      <b>{v.name}</b>
+                      <span className="row-meta">
+                        {stateOf(v)}
+                        {count > 0 && ` · ${parts(count)}`}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>
@@ -75,23 +131,71 @@ export function Videos({ route }: { route: Route }) {
 }
 
 function stateOf(v: VideoItem): string {
-  if (v.work) return !v.work.running ? 'в очереди' : `${{ fetch: 'загружается', hook: 'ИИ придумывает хук', make: 'делается' }[v.work.kind]}${v.work.percent === null ? '' : `, ${v.work.percent}%`}`;
+  if (v.work) return !v.work.running ? 'в очереди' : `${{ away: 'качается с YouTube', link: 'качается по ссылке', fetch: 'загружается', hook: 'строится хук', make: 'делается', split: 'режется на части', join: 'склеивается', scan: 'рисуется BIO-SCAN' }[v.work.kind]}${v.work.percent === null ? '' : `, ${v.work.percent}%`}`;
   if (v.result) return `готово, ${megabytes(v.result.bytes)}`;
   return v.error ? 'не вышло' : 'ждёт настроек';
 }
 
-function Add({ onAdded }: { onAdded: () => void }) {
+function Add({ helper, onAdded }: { helper: HelperState | null; onAdded: () => void }) {
   const [url, setUrl] = useTyped('video-link');
   const [times, setTimes] = useTyped('video-times');
   const [share, setShare] = useState<number | null>(null);
+  const [height, setHeight] = useKept('video-height', String(DEFAULT_HEIGHT));
   const { busy, problem, ask } = useAsk(onAdded);
-  const stretch = times?.trim() ? parseStretch(times) : null;
-  const unread = Boolean(times?.trim()) && !stretch;
-  const open = (send: () => Promise<{ id: number } | string>) =>
+  const stretches = times?.trim() ? parseStretches(times) : null;
+  const stretch = stretches?.length === 1 ? stretches[0]! : null;
+  const unread = Boolean(times?.trim()) && !stretches;
+  const youtube = parseYouTubeId(url ?? '') !== null;
+  const site = parseVideoSite(url ?? '');
+  /** Several stretches of one YouTube video: each comes as a video of its own, and nothing else is downloaded. */
+  const many = (stretches?.length ?? 0) > 1;
+  const tooMany = many && !youtube;
+  /** «Скачать файлом»: the videos asked for to land on this computer as soon as the server has them. */
+  const [wanted, setWanted] = useState<number[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    if (wanted.length === 0) return;
+    const timer = setInterval(() => {
+      void fetchVideos().then(
+        (d) => {
+          const left: number[] = [];
+          for (const id of wanted) {
+            const v = d.videos.find((x) => x.id === id);
+            if (v?.source) {
+              const link = document.createElement('a');
+              link.href = `${videoUrl(id, 'source')}&download=1`;
+              link.download = '';
+              link.click();
+            } else if (v && !v.work && v.error) setFailed(v.error);
+            else if (v) left.push(id);
+          }
+          if (left.length !== wanted.length) setWanted(left);
+        },
+        () => undefined,
+      );
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [wanted]);
+  const asFile = () =>
+    void ask(async () => {
+      setFailed(null);
+      const ids: number[] = [];
+      for (const [i, s] of (many && youtube ? stretches! : [youtube ? stretch : null]).entries()) {
+        const got = await addVideoLink(url ?? '', s, many && s ? `${url?.trim()} · отрезок ${i + 1} (${clock(s.startS)}${s.endS === null ? '' : `-${clock(s.endS)}`})`.replace(/^https?:\/\/(www\.)?/, '') : undefined, Number(height));
+        if (typeof got === 'string') return got;
+        ids.push(got.id);
+      }
+      setWanted((was) => [...was, ...ids]);
+      onAdded();
+      return null;
+    });
+  const open = (send: () => Promise<{ id: number } | string>, cut = false) =>
     ask(async () => {
       const got = await send();
       if (typeof got === 'string') return got;
-      if (stretch) {
+      // From YouTube only the stretch itself comes: there is nothing left to cut off.
+      if (cut) setTimes(null);
+      else if (stretch) {
         leaveTyped(editKey(got.id), (now) => JSON.stringify({ ...(readEdit(now) ?? PLAIN_EDIT), ...stretch }));
         setTimes(null);
       }
@@ -104,17 +208,32 @@ function Add({ onAdded }: { onAdded: () => void }) {
         className="posted-form"
         onSubmit={(e) => {
           e.preventDefault();
+          if (many && youtube) {
+            void ask(async () => {
+              for (const [i, s] of stretches!.entries()) {
+                const got = await addVideoLink(url ?? '', s, `${url?.trim()} · отрезок ${i + 1} (${clock(s.startS)}${s.endS === null ? '' : `-${clock(s.endS)}`})`.replace(/^https?:\/\/(www\.)?/, ''), Number(height));
+                if (typeof got === 'string') return got;
+              }
+              setUrl(null);
+              setTimes(null);
+              return null;
+            });
+            return;
+          }
           void open(async () => {
-            const got = await addVideoLink(url ?? '');
+            const got = await addVideoLink(url ?? '', youtube ? stretch : null, undefined, Number(height));
             if (typeof got !== 'string') setUrl(null);
             return got;
-          });
+          }, youtube);
         }}
       >
-        <input type="url" required placeholder="https://x.com/имя/status/…" aria-label="Ссылка на пост в X" value={url ?? ''} onChange={(e) => setUrl(e.target.value || null)} />
-        <input className="video-times" placeholder="0:15-1:20" aria-label="Таймкоды отрезка, необязательно" aria-invalid={unread} value={times ?? ''} onChange={(e) => setTimes(e.target.value || null)} />
-        <button type="submit" className="btn btn-solid" disabled={busy || unread || !url?.trim()}>
-          Забрать видео
+        <input type="url" required placeholder="Ссылка: YouTube, X, TikTok, Instagram, VK…" aria-label="Ссылка на ролик" value={url ?? ''} onChange={(e) => setUrl(e.target.value || null)} />
+        <input className="video-times" placeholder="0:15-1:20, 2:00-2:30" aria-label="Таймкоды отрезка, необязательно" aria-invalid={unread} value={times ?? ''} onChange={(e) => setTimes(e.target.value || null)} />
+        <button type="submit" className="btn btn-solid" disabled={busy || unread || tooMany || !url?.trim()}>
+          {many && youtube ? `В уникализатор: ${stretches!.length}` : 'В уникализатор'}
+        </button>
+        <button type="button" className="btn" disabled={busy || unread || tooMany || !url?.trim() || wanted.length > 0} title="Файл придёт на этот компьютер, ролик останется и в списке" onClick={asFile}>
+          {wanted.length > 0 ? 'Качается…' : 'Скачать файлом'}
         </button>
         <label className="btn file-btn" aria-disabled={busy || unread}>
           {share === null ? 'Загрузить файл' : share < 100 ? `Загружаю… ${share}%` : 'Проверяю файл…'}
@@ -132,19 +251,58 @@ function Add({ onAdded }: { onAdded: () => void }) {
           />
         </label>
       </form>
-      <p className="story-note">Таймкоды по желанию: «0:15-1:20» или «0:15», тогда до конца. Отрезок можно поменять и потом.</p>
+      {(youtube || site) && (
+        <div className="views" aria-label="Качество">
+          {VIDEO_HEIGHTS.map((h) => (
+            <button key={h} type="button" className={Number(height) === h ? 'chip is-on' : 'chip'} aria-pressed={Number(height) === h} onClick={() => setHeight(String(h))}>
+              {h === 2160 ? '4K' : `${h}p`}
+            </button>
+          ))}
+          <span className="row-meta">качество, не выше; если такого нет, возьмётся ближайшее</span>
+        </div>
+      )}
+      <p className="story-note">Таймкоды по желанию: «0:15-1:20» или «0:15», тогда до конца. С YouTube можно сразу несколько: «0:15-0:45, 1:00-1:12», придёт только эти куски.</p>
+      {tooMany && <p className="run-note is-error">Несколько отрезков сразу берутся только с YouTube. Скачайте ролик целиком и порежьте его по таймкодам.</p>}
+      {helper !== null && <YoutubeAccess state={helper} onChange={onAdded} />}
       {unread && <p className="run-note is-error">Таймкоды не читаются. Нужно так: 0:15-1:20</p>}
+      {wanted.length > 0 && <p className="story-note">Файл скачается на компьютер сам, как только сервер его получит. Не уходите с вкладки «Видео», пока он не скачается.</p>}
+      {failed && <p className="run-note is-error">{failed}</p>}
       {problem && <p className="run-note is-error">{problem}</p>}
     </section>
   );
 }
 
-function Working({ v, work, onChange }: { v: VideoItem; work: NonNullable<VideoItem['work']>; onChange: () => void }) {
+function Working({ v, work, helper, onChange }: { v: VideoItem; work: NonNullable<VideoItem['work']>; helper: HelperState; onChange: () => void }) {
   const { busy, problem, ask } = useAsk(onChange);
   const steps = VIDEO_STEPS[work.kind];
   // Without subtitles there is nothing to listen to: one step, not two.
   const shown = work.kind === 'make' && !v.edit?.subtitles ? steps.slice(-1) : [...steps];
   const step = Math.max(0, work.step - (steps.length - shown.length));
+  if (work.kind === 'away' && v.cut) {
+    return (
+      <div className="video-away">
+        {/* A frame and not the player: many owners (leagues, studios) forbid playing their videos on other sites. */}
+        <a className="video-away-shot" href={v.sourceUrl ?? undefined} target="_blank" rel="noreferrer">
+          <img src={`https://i.ytimg.com/vi/${v.cut.youtubeId}/hqdefault.jpg`} alt="" />
+          <span>
+            {clock(v.cut.startS)}
+            {v.cut.endS !== null ? `-${clock(v.cut.endS)}` : ', до конца'} · открыть на YouTube
+          </span>
+        </a>
+        <div>
+          <p role="status">
+            <b>{work.running ? 'Сервер берёт этот отрезок с YouTube…' : helper === 'none' ? 'Файл не скачается, пока сервер не вошёл в YouTube' : helper === 'asleep' ? 'Mac не отвечает: включите его, и отрезок скачается' : 'Отрезок в очереди у сервера, придёт за минуту-две'}</b>
+          </p>
+          <p className="story-note">На ваш компьютер ничего не качается: отрезок нужен серверу, чтобы его монтировать. Обычно 10–30 секунд, потом настройки уникализатора откроются здесь сами. Не отменяйте, просто подождите.</p>
+          {helper === 'none' && <YoutubeAccess state={helper} onChange={onChange} />}
+          <button type="button" className="btn" disabled={busy} onClick={() => void ask(() => cancelVideo(v.id))}>
+            Отменить
+          </button>
+          {problem && <p className="run-note is-error">{problem}</p>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="progress" role="status">
       <div className="progress-head">
@@ -168,6 +326,9 @@ function Working({ v, work, onChange }: { v: VideoItem; work: NonNullable<VideoI
 function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChange: () => void }) {
   const { busy, problem, ask } = useAsk(onChange);
   const [sure, setSure] = useState(false);
+  const [edit, set] = useEdit(v);
+  const children = data.videos.filter((p) => p.partOf === v.id);
+  const parent = v.partOf === null ? null : data.videos.find((p) => p.id === v.partOf);
   return (
     <>
       <div className="video-head">
@@ -180,12 +341,22 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
         )}
         {v.sourceUrl && (
           <a className="link-btn" href={v.sourceUrl} target="_blank" rel="noreferrer">
-            Открыть пост
+            {parseYouTubeId(v.sourceUrl) ? 'Открыть ролик' : 'Открыть пост'}
           </a>
+        )}
+        {parent && (
+          <button type="button" className="link-btn" onClick={() => go(['videos', parent.id])}>
+            Весь ролик и другие части
+          </button>
         )}
         {v.source && (
           <a className="link-btn" href={`${videoUrl(v.id, 'source')}&download=1`} download>
-            Скачать исходник
+            Скачать исходник MP4
+          </a>
+        )}
+        {v.source?.hasAudio && (
+          <a className="link-btn" href={mp3Url(v.id, 'source')} download>
+            Только звук MP3
           </a>
         )}
         <button type="button" className="quiet-btn" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? void ask(() => removeVideo(v.id)).then((ok) => ok && go(['videos'], { replace: true })) : setSure(true))}>
@@ -193,7 +364,7 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
         </button>
       </div>
       {problem && <p className="run-note is-error">{problem}</p>}
-      {v.work && <Working v={v} work={v.work} onChange={onChange} />}
+      {v.work && <Working v={v} work={v.work} helper={data.helper} onChange={onChange} />}
       {v.error && <p className={v.result || v.source ? 'run-note is-warn' : 'run-note is-error'}>{v.error}</p>}
       {v.result && !v.work && (
         <section className="block video-result">
@@ -203,13 +374,21 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
             <a className="btn btn-solid" href={`${videoUrl(v.id, 'result', v.result.name)}&download=1`} download>
               Скачать MP4
             </a>
+            {v.source?.hasAudio && (v.edit?.volume ?? 100) > 0 && (
+              <a className="btn" href={mp3Url(v.id, 'result')} download>
+                MP3
+              </a>
+            )}
             <span className="row-meta">
               {v.result.width}×{v.result.height}, {clockExact(Math.round(v.result.durationS * 10) / 10)}, {megabytes(v.result.bytes)}
             </span>
           </div>
         </section>
       )}
-      {v.source && <Editor v={v} source={v.source} data={data} onChange={onChange} />}
+      {children.length > 0 && <Parts v={v} parts={children} />}
+      {v.source && <Editor v={v} source={v.source} data={data} edit={edit} set={set} onChange={onChange} />}
+      {v.source && <BioScan v={v} source={v.source} data={data} onChange={onChange} />}
+      {v.source && <Split v={v} source={v.source} data={data} edit={edit} onChange={onChange} />}
     </>
   );
 }
@@ -266,8 +445,7 @@ const FRAMES: { id: VideoEdit['frame']; name: string }[] = [
   { id: 'square', name: 'квадрат 1:1' },
 ];
 
-function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullable<VideoItem['source']>; data: VideosResponse; onChange: () => void }) {
-  const [edit, set] = useEdit(v);
+function Editor({ v, source, data, edit, set, onChange }: { v: VideoItem; source: NonNullable<VideoItem['source']>; data: VideosResponse; edit: VideoEdit; set: (part: Partial<VideoEdit>) => void; onChange: () => void }) {
   const { busy, problem, ask } = useAsk(onChange);
   const player = useRef<HTMLVideoElement>(null);
   /** Some files (mkv, avi) the browser cannot show, and the server still edits them. */
@@ -331,7 +509,7 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
       </div>
 
       <div className="styler-controls">
-        <HookPart v={v} edit={edit} set={set} canHook={data.canHook} onChange={onChange} show={look} />
+        <HookPart v={v} edit={edit} set={set} canHook={data.canHook} canFace={data.canFace} onChange={onChange} show={look} />
         <Presets edit={edit} set={set} data={data} onChange={onChange} />
 
         <span className="foot-label">Кадр</span>
@@ -361,6 +539,8 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
         <Slider label="Контраст" value={edit.contrast} min={-50} max={50} onChange={(contrast) => set({ contrast })} />
         <Slider label="Насыщенность" value={edit.saturation} min={-50} max={50} onChange={(saturation) => set({ saturation })} />
         <Slider label="Холоднее / теплее" value={edit.warmth} min={-50} max={50} onChange={(warmth) => set({ warmth })} />
+        <Slider label="Оттенок, °" value={edit.hue} min={EDIT_LIMITS.hue[0]} max={EDIT_LIMITS.hue[1]} onChange={(hue) => set({ hue })} />
+        <Slider label="Наклон, °" value={edit.tilt} min={EDIT_LIMITS.tilt[0]} max={EDIT_LIMITS.tilt[1]} onChange={(tilt) => set({ tilt })} />
         <Slider label="Резкость" value={edit.sharpness} min={0} max={100} onChange={(sharpness) => set({ sharpness })} />
         <Slider label="Зерно" value={edit.grain} min={0} max={100} onChange={(grain) => set({ grain })} />
         <Slider label="Виньетка" value={edit.vignette} min={0} max={100} onChange={(vignette) => set({ vignette })} />
@@ -391,14 +571,16 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
 
         <span className="foot-label">Звук и конец</span>
         {source.hasAudio && <Slider label="Громкость, %" value={edit.volume} min={EDIT_LIMITS.volume[0]} max={EDIT_LIMITS.volume[1]} onChange={(volume) => set({ volume })} />}
+        {source.hasAudio && <Slider label="Голос ниже / выше, полутона" value={edit.pitch} min={EDIT_LIMITS.pitch[0]} max={EDIT_LIMITS.pitch[1]} onChange={(pitch) => set({ pitch })} />}
         <Slider label="Затухание в конце, с" value={edit.fadeS} min={EDIT_LIMITS.fadeS[0]} max={EDIT_LIMITS.fadeS[1]} onChange={(fadeS) => set({ fadeS })} />
 
         <span className="foot-label">Субтитры</span>
         <div className="views">
           <button type="button" className={edit.subtitles ? 'chip is-on' : 'chip'} aria-pressed={edit.subtitles} disabled={!edit.subtitles && (!source.hasAudio || !data.canHear)} onClick={() => set({ subtitles: !edit.subtitles })}>
-            по речи, на языке ролика
+            по речи, на английском
           </button>
         </div>
+        <p className="story-note">На видео всё выходит только на английском: заголовок, хук и субтитры. Что написано по-русски или сказано на другом языке, переводится при сборке; настройки остаются как есть. Превью показывает текст как он введён.</p>
         {!source.hasAudio && <p className="story-note">В ролике нет звука.</p>}
         {source.hasAudio && !data.canHear && <p className="story-note">Распознавание речи на сервере не установлено.</p>}
 
@@ -419,6 +601,211 @@ function Editor({ v, source, data, onChange }: { v: VideoItem; source: NonNullab
   );
 }
 
+/** The parts cut from this video: each is a video of its own, and all of them come in one ZIP. */
+function Parts({ v, parts: all }: { v: VideoItem; parts: VideoItem[] }) {
+  const busy = all.filter((p) => p.work).length;
+  const raw = all.filter((p) => p.work?.kind === 'make' || (p.edit && !p.result)).length;
+  const short = (name: string) => (name.startsWith(`${v.name} · `) ? name.slice(v.name.length + 3) : name);
+  return (
+    <section className="block video-parts">
+      <h3 className="block-title">Части · {all.length}</h3>
+      <div className="post-buttons">
+        <a className="btn btn-solid" href={partsZipUrl(v.id)} download>
+          Скачать все одним ZIP
+        </a>
+        {busy > 0 && <span className="row-meta">ещё делаются: {busy}{raw > 0 ? ', в ZIP они попадут без обработки' : ''}</span>}
+      </div>
+      <ol>
+        {[...all].reverse().map((p) => (
+          <li key={p.id}>
+            <button type="button" className="link-btn" onClick={() => go(['videos', p.id])}>
+              {short(p.name)}
+            </button>
+            <span className="row-meta">{stateOf(p)}</span>
+            {p.source && (
+              <a className="link-btn" href={p.result ? `${videoUrl(p.id, 'result', p.result.name)}&download=1` : `${videoUrl(p.id, 'source')}&download=1`} download>
+                MP4
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Cutting into parts: equal lengths or the operator's own times, each part as it is or made with a look. */
+function Split({ v, source, data, edit, onChange }: { v: VideoItem; source: NonNullable<VideoItem['source']>; data: VideosResponse; edit: VideoEdit; onChange: () => void }) {
+  const { busy, problem, ask } = useAsk(onChange);
+  const [mode, setMode] = useKept('split-mode', 'every');
+  const [every, setEvery] = useKept('split-every', '60');
+  const [own, setOwn] = useState('');
+  const [times, setTimes] = useTyped(`split-times:${v.id}`);
+  const [look, setLook] = useState('none');
+  const [face, setFace] = useKept('split-face', '');
+  const [sure, setSure] = useState(false);
+  const ownS = own.trim() ? parseEvery(own) : null;
+  const stretches = mode === 'times' ? (times?.trim() ? parseStretches(times) : null) : splitEvery(source.durationS, ownS ?? Number(every));
+  const got = stretches ? partsOf(stretches, source.durationS) : mode === 'times' && times?.trim() ? 'Таймкоды не читаются. Нужно так: 0:15-0:45, 1:00-1:12' : null;
+  const looks: { id: string; name: string; look: EditLook | null }[] = [
+    { id: 'none', name: 'без обработки', look: null },
+    { id: 'edit', name: 'как в настройках выше', look: lookOf(edit) },
+    ...VIDEO_PRESETS.map((p) => ({ id: `built:${p.name}`, name: p.name, look: lookOf(withPreset(PLAIN_EDIT, p.look)) })),
+    ...data.presets.map((p) => ({ id: `saved:${p.id}`, name: p.name, look: p.look })),
+  ];
+  const chosen = looks.find((l) => l.id === look) ?? looks[0]!;
+  const n = Array.isArray(got) ? got.length : 0;
+  const cut = () => {
+    if (!Array.isArray(got)) return;
+    if (n > PARTS_ASK_OVER && !sure) return setSure(true);
+    setSure(false);
+    void ask(() => splitVideo(v.id, got, chosen.look, face === 'on' && data.canFace));
+  };
+  return (
+    <section className="block video-split">
+      <h3 className="block-title">Порезать на части</h3>
+      <Choice
+        value={mode as 'every' | 'times'}
+        options={[
+          { id: 'every', name: 'равными кусками' },
+          { id: 'times', name: 'по таймкодам' },
+        ]}
+        onChange={(m) => { setMode(m); setSure(false); }}
+      />
+      {mode === 'every' ? (
+        <>
+          <div className="views">
+            {SPLIT_EVERY_S.map((s) => (
+              <button key={s} type="button" className={!ownS && Number(every) === s ? 'chip is-on' : 'chip'} aria-pressed={!ownS && Number(every) === s} onClick={() => { setEvery(String(s)); setOwn(''); setSure(false); }}>
+                {s < 60 ? `${s} с` : `${s / 60} мин`}
+              </button>
+            ))}
+          </div>
+          <label className="video-own">
+            Свой интервал
+            <input placeholder="40, 1:30, 90с, 2 мин" aria-invalid={Boolean(own.trim()) && !ownS} value={own} onChange={(e) => { setOwn(e.target.value); setSure(false); }} />
+          </label>
+        </>
+      ) : (
+        <textarea className="video-title" rows={2} placeholder="0:15-0:45, 1:00-1:12 или по одному отрезку в строке" value={times ?? ''} onChange={(e) => { setTimes(e.target.value || null); setSure(false); }} />
+      )}
+      <span className="foot-label">Каждую часть</span>
+      <Choice value={chosen.id} options={looks.map(({ id, name }) => ({ id, name }))} onChange={(id) => setLook(id)} />
+      <div className="views">
+        <button type="button" className={face === 'on' ? 'chip is-on' : 'chip'} aria-pressed={face === 'on'} disabled={!data.canFace} onClick={() => setFace(face === 'on' ? '' : 'on')}>
+          Face Scan в каждой части: {face === 'on' ? 'да' : 'нет'}
+        </button>
+      </div>
+      <p className="story-note">
+        {face === 'on' ? 'Каждая часть сразу сделается с Face Scan на первые секунды; где лица нет, часть сделается без него.' : chosen.look ? 'Каждая часть сразу сделается с этой обработкой, по очереди.' : 'Части режутся точно по кадру, качество как у исходника.'} Каждая часть станет отдельным видео: его можно открыть, доработать и скачать, а все вместе одним ZIP.
+      </p>
+      <div className="post-actions">
+        <button type="button" className={sure ? 'btn btn-solid is-warn' : 'btn btn-solid'} disabled={busy || v.work !== null || !Array.isArray(got) || (mode === 'every' && n < 2)} onClick={cut}>
+          {sure ? `Выйдет ${parts(n)}. Точно резать?` : mode === 'every' && n === 1 ? 'Ролик короче куска: выберите меньше' : n > 0 ? `Порезать на ${parts(n)}` : 'Порезать'}
+        </button>
+        {Array.isArray(got) && n > 0 && <span className="row-meta">по {clock(Math.round(got[0]!.endS - got[0]!.startS))}{n > 1 && Math.abs(got.at(-1)!.endS - got.at(-1)!.startS - (got[0]!.endS - got[0]!.startS)) > 0.5 ? `, последняя ${clock(Math.round(got.at(-1)!.endS - got.at(-1)!.startS))}` : ''}</span>}
+      </div>
+      {typeof got === 'string' && <p className="run-note is-error">{got}</p>}
+      {problem && <p className="run-note is-error">{problem}</p>}
+    </section>
+  );
+}
+
+/** BIO-SCAN HUD over chosen seconds: a new video; the seconds outside are copied from the file as they are. */
+function BioScan({ v, source, data, onChange }: { v: VideoItem; source: NonNullable<VideoItem['source']>; data: VideosResponse; onChange: () => void }) {
+  const { busy, problem, ask } = useAsk(onChange);
+  const [times, setTimes] = useKept('bio-times', BIO_PRESETS[0]);
+  const [which, setWhich] = useKept('bio-which', 'result');
+  const [sfx, setSfx] = useKept('bio-sfx', 'on');
+  const [zoom, setZoom] = useKept('bio-zoom', 'on');
+  const [mode, setMode] = useKept('bio-mode', 'scan');
+  const [kept, setKept] = useKept('bio-people', '');
+  const game = mode === 'game';
+  const people: BioPerson[] = (() => {
+    try {
+      const got = JSON.parse(kept) as BioPerson[];
+      if (Array.isArray(got) && got.length) return got;
+    } catch {
+      // Not kept yet: a fresh set.
+    }
+    return bioPeople(1);
+  })();
+  const setPerson = (i: number, part: Partial<BioPerson>) => setKept(JSON.stringify(people.map((p, k) => (k === i ? { ...p, ...part } : p))));
+  const wrong = game ? people.map((p) => bioPerson(p)).find((r) => typeof r === 'string') ?? null : null;
+  const fromResult = which === 'result' && v.result !== null;
+  const durationS = fromResult ? v.result!.durationS : source.durationS;
+  const whole = `0:00-${clock(Math.floor(durationS))}`;
+  const stretches = times.trim() ? parseStretches(times) : null;
+  const got = stretches ? bioRanges(stretches, durationS) : times.trim() ? 'Таймкоды не читаются. Нужно так: 0:00-0:10, 0:45-0:55' : null;
+  const go2 = () => {
+    if (!stretches || typeof got === 'string' || !got) return;
+    void ask(async () => {
+      const made = await bioScanVideo(v.id, { which: fromResult ? 'result' : 'source', ranges: stretches, sfx: sfx === 'on', zoom: zoom === 'on', people: game ? people : [] });
+      if (typeof made === 'string') return made;
+      go(['videos', made.id]);
+      return null;
+    });
+  };
+  return (
+    <section className="block video-split video-bio">
+      <h3 className="block-title">BIO-SCAN HUD</h3>
+      <p className="story-note">Рамки и сетка на лицах и людях, захват цели, карточки с живым портретом, наезд камеры и звуки сканера. Рисуется только на выбранных секундах, остальное копируется из файла без перекодирования, в исходном качестве.</p>
+      <Choice value={game ? 'game' : 'scan'} options={[{ id: 'scan', name: 'Скан' }, { id: 'game', name: 'Игровые персонажи' }]} onChange={(m) => setMode(m)} />
+      {game && (
+        <div className="bio-people">
+          <p className="story-note">Для роликов из игр: каждому персонажу в кадре — выдуманные имя, возраст и Instagram, «IG PROFILE VERIFIED» и MATCH. Профили раздаются по порядку появления. Ники придуманы случайно и могут совпасть с чьим-то настоящим аккаунтом: проверьте или впишите свои.</p>
+          {people.map((p, i) => (
+            <div className="bio-person" key={i}>
+              <span className="row-meta">{String(i + 1).padStart(2, '0')}</span>
+              <input className="video-title" aria-label={`Имя ${i + 1}`} value={p.name} maxLength={22} onChange={(e) => setPerson(i, { name: e.target.value.toUpperCase() })} />
+              <input className="video-title" aria-label={`Возраст ${i + 1}`} type="number" min={1} max={120} value={p.age} onChange={(e) => setPerson(i, { age: Number(e.target.value) })} />
+              <input className="video-title" aria-label={`Instagram ${i + 1}`} value={`@${p.ig}`} maxLength={31} onChange={(e) => setPerson(i, { ig: e.target.value.replace(/^@/, '').toLowerCase() })} />
+            </div>
+          ))}
+          <div className="views">
+            <button type="button" className="chip" onClick={() => setKept(JSON.stringify(bioPeople(Math.floor(Math.random() * 2 ** 31))))}>
+              Другие персонажи
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="views">
+        {[...BIO_PRESETS, whole].map((p) => (
+          <button key={p} type="button" className={times.trim() === p ? 'chip is-on' : 'chip'} aria-pressed={times.trim() === p} onClick={() => setTimes(p)}>
+            {p === whole ? 'Весь ролик' : p}
+          </button>
+        ))}
+      </div>
+      <textarea className="video-title" rows={2} placeholder="0:00-0:10, 0:45-0:55 или по одному отрезку в строке" value={times} onChange={(e) => setTimes(e.target.value)} />
+      {v.result && (
+        <>
+          <span className="foot-label">Поверх</span>
+          <Choice value={fromResult ? 'result' : 'source'} options={[{ id: 'result', name: 'готового ролика' }, { id: 'source', name: 'исходника' }]} onChange={(w) => setWhich(w)} />
+        </>
+      )}
+      <div className="views">
+        <button type="button" className={sfx === 'on' ? 'chip is-on' : 'chip'} aria-pressed={sfx === 'on'} onClick={() => setSfx(sfx === 'on' ? '' : 'on')}>
+          Звуки сканера: {sfx === 'on' ? 'да' : 'нет'}
+        </button>
+        <button type="button" className={zoom === 'on' ? 'chip is-on' : 'chip'} aria-pressed={zoom === 'on'} onClick={() => setZoom(zoom === 'on' ? '' : 'on')}>
+          Наезд камеры: {zoom === 'on' ? 'да' : 'нет'}
+        </button>
+      </div>
+      <div className="post-actions">
+        <button type="button" className="btn btn-solid" disabled={busy || !data.canBioScan || !Array.isArray(got) || wrong !== null} onClick={go2}>
+          {busy ? 'Ставлю в очередь…' : game ? 'Наложить GAME-SCAN' : 'Наложить BIO-SCAN'}
+        </button>
+        {Array.isArray(got) && <span className="row-meta">{bioRangesText(got)} · {clock(Math.round(got.reduce((s, r) => s + r.endS - r.startS, 0)))} со сканом</span>}
+      </div>
+      {!data.canBioScan && <p className="story-note">BIO-SCAN не установлен на сервере: нет Python с OpenCV или моделей.</p>}
+      {wrong && <p className="run-note is-error">{wrong}</p>}
+      {typeof got === 'string' && <p className="run-note is-error">{got}</p>}
+      {problem && <p className="run-note is-error">{problem}</p>}
+      <p className="story-note">Выйдет новое видео в списке, этот ролик не меняется. Подписи на английском.{game ? ' Профили выдуманы: режим для игровых персонажей, не для живых людей.' : ' В режиме «Скан» — только то, что измерено.'}</p>
+    </section>
+  );
+}
+
 interface PartProps {
   edit: VideoEdit;
   set: (part: Partial<VideoEdit>) => void;
@@ -428,11 +815,12 @@ interface PartProps {
 const TONE_NAMES: Record<HookTone, string> = { cyan: 'голубой', amber: 'янтарный', red: 'красный', green: 'зелёный' };
 
 /** The hook: asked for in words, thought up by the model, and then every word of it is the operator's to change. */
-function HookPart({ v, edit, set, canHook, onChange, show }: PartProps & { v: VideoItem; canHook: boolean; show: (s: number) => void }) {
+function HookPart({ v, edit, set, canHook, canFace, onChange, show }: PartProps & { v: VideoItem; canHook: boolean; canFace: boolean; show: (s: number) => void }) {
   const { busy, problem, ask } = useAsk(onChange);
   const [typed, setTyped] = useTyped(`hook:${v.id}`);
   const [taken, setTaken] = useTyped(`hook-taken:${v.id}`);
-  const wish = typed ?? v.hook?.ask ?? '';
+  // A Face Scan was asked for in no words: there is nothing to show as the wish.
+  const wish = typed ?? (v.hook?.ask === 'Face Scan' ? '' : v.hook?.ask) ?? '';
   const hook = edit.hook;
   const [seconds, setSeconds] = useState(hook?.seconds ?? 5);
   const fresh = v.hook && v.hook.id !== taken ? v.hook : null;
@@ -458,10 +846,19 @@ function HookPart({ v, edit, set, canHook, onChange, show }: PartProps & { v: Vi
           </button>
         ))}
       </div>
-      <Slider label="Секунд" value={hook?.seconds ?? seconds} min={HOOK_SECONDS.min} max={HOOK_SECONDS.max} onChange={(s) => { setSeconds(s); change({ seconds: s }); }} />
+      <Slider label="Секунд" value={hook?.seconds ?? seconds} min={HOOK_SECONDS.min} max={Math.max(HOOK_SECONDS.min, Math.min(HOOK_SECONDS.max, Math.floor(((v.source?.durationS ?? HOOK_SECONDS.max) - edit.startS) * 100 / edit.speed)))} onChange={(s) => { setSeconds(s); change({ seconds: s }); }} />
       <div className="post-buttons">
         <button type="button" className={hook ? 'btn' : 'btn btn-solid'} disabled={busy || v.work !== null || !canHook || !wish.trim()} onClick={() => { setTaken(v.hook?.id ?? 'none'); void ask(() => askVideoHook(v.id, { ask: wish, startS: edit.startS, seconds: hook?.seconds ?? seconds, speed: edit.speed })); }}>
-          {v.work?.kind === 'hook' ? 'ИИ думает…' : hook ? 'Придумать заново' : 'Придумать хук'}
+          {v.work?.kind === 'hook' ? 'Делается…' : hook ? 'Придумать заново' : 'Придумать хук'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          title="Детектор находит лица в первых секундах: рамка, сетка лица, губы в такт звуку. Без ИИ и без лимита подписки."
+          disabled={busy || v.work !== null || !canFace}
+          onClick={() => { setTaken(v.hook?.id ?? 'none'); void ask(() => askVideoHook(v.id, { ask: 'Face Scan', face: true, startS: edit.startS, seconds: hook?.seconds ?? seconds, speed: edit.speed })); }}
+        >
+          Face Scan
         </button>
         {hook && (
           <button type="button" className="btn" onClick={() => set({ hook: null })}>
@@ -474,6 +871,7 @@ function HookPart({ v, edit, set, canHook, onChange, show }: PartProps & { v: Vi
           </button>
         )}
       </div>
+      <p className="story-note">Face Scan: лицо находит детектор на сервере, хук строится сам, без ИИ. Тексты потом можно поменять.</p>
       {!canHook && <p className="story-note">Смотреть кадры некому: в настройке LLM_ORDER нет claude.</p>}
       {problem && <p className="run-note is-error">{problem}</p>}
       {hook && (

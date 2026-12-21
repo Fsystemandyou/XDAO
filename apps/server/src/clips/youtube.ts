@@ -12,6 +12,7 @@ import { toolEnv } from '../childenv';
 import { config } from '../config';
 import { killTree } from '../killtree';
 import { DiskCache } from '../web/cache';
+import { withCookies } from './cookies';
 import { youtube } from './gate';
 import { lastLine } from './lastline';
 
@@ -31,9 +32,9 @@ export async function videoInfo(youtubeId: string): Promise<{ title: string | nu
 async function ytdlp(args: string[], isSearch = false): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const command = process.env.YTDLP_COMMAND?.trim() || 'yt-dlp';
   const deno = process.env.YTDLP_DENO_PATH?.trim();
-  return youtube.through(() => new Promise((resolve, reject) => {
+  return youtube.through(() => withCookies((cookies) => new Promise((resolve, reject) => {
     // Only the arguments given here count: yt-dlp would also read a settings file from the folder it is started in.
-    const child = spawn(command, ['--ignore-config', ...(deno ? ['--js-runtimes', `deno:${deno}`] : []), ...args], {
+    const child = spawn(command, ['--ignore-config', ...cookies, ...(deno ? ['--js-runtimes', `deno:${deno}`] : []), ...args], {
       windowsHide: true,
       // Titles come in every alphabet; without this Windows prints them in the console's code page.
       env: { ...toolEnv(), PYTHONIOENCODING: 'utf-8' },
@@ -51,7 +52,7 @@ async function ytdlp(args: string[], isSearch = false): Promise<{ code: number |
       clearTimeout(timer);
       resolve({ code: exit, stdout: out, stderr: err });
     });
-  }), isSearch);
+  })), isSearch);
 }
 
 

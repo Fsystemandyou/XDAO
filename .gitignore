@@ -37,3 +37,9 @@ probe-posts.html
 /acc_status.json
 /active_profiles.json
 /parser_modes.json
+
+# Cookies of the YouTube account the server signs in with (clips/cookies.ts)
+secrets/
+
+# Python bytecode of the BIO-SCAN HUD
+__pycache__/
