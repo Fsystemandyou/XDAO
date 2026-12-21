@@ -20,6 +20,16 @@ export function leaveTyped(key: string, value: (now: string | null) => string): 
   }
 }
 
+/** Forgets what was typed there. A part that shows it reads it again when it is drawn anew. */
+export function forgetTyped(key: string): void {
+  typed.delete(key);
+  try {
+    sessionStorage.removeItem(`xdao:typed:${key}`);
+  } catch {
+    // Was in memory only.
+  }
+}
+
 /**
  * A text being typed and not saved yet; null when nothing is being typed. It outlives going to another card and back,
  * a part of the panel drawn anew and a reload of the page: a paragraph written by hand is not lost to an arrow key.

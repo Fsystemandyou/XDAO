@@ -141,7 +141,7 @@ async function act(url: string, body?: unknown): Promise<string | null> {
 /* ---------- the team's own accounts ---------- */
 
 export async function fetchOwnAccounts(): Promise<OwnAccountsResponse> {
-  if (isDemo) return { accounts: [], readingOff: false, learned: { posts: 0, needed: LEARN_NEEDS, strong: [], weak: [], traits: [], causes: [] } };
+  if (isDemo) return { accounts: [], readingOff: false, learned: { posts: 0, needed: LEARN_NEEDS, strong: [], weak: [], traits: [], causes: [] }, day: { from: new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString(), timeZone: 'UTC' } };
   const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/ours`);
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as OwnAccountsResponse;
@@ -530,6 +530,7 @@ export const splitVideo = (id: number, ranges: { startS: number; endS: number | 
 export const mp3Url = (id: number, which: 'source' | 'result') => `/api/videos/${id}/mp3?which=${which}`;
 export const partsZipUrl = (id: number) => `/api/videos/${id}/parts.zip`;
 export const removeVideo = (id: number) => ask(`/api/videos/${id}/remove`);
+export const resetVideo = (id: number) => ask(`/api/videos/${id}/reset`);
 export const saveVideoPreset = (name: string, look: EditLook) => ask(`/api/niches/${encodeURIComponent(nicheSlug)}/video-presets`, { name, look });
 export const dropVideoPreset = (id: number) => ask(`/api/video-presets/${id}/remove`);
 

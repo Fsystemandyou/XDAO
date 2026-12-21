@@ -150,23 +150,65 @@ export async function askProfile(handle: string): Promise<ProfileReading> {
   return 'raw' in got ? readProfileAnswer(got.raw, handle) : { kind: 'trouble', ...got };
 }
 
-/** What the second service says about an account: who it is and which posts of its own are the newest. Views it does not know. */
-export function readSecondAnswer(raw: unknown, handle: string): { profile: Profile; closed: boolean; postIds: string[] } | null {
+/** A repost the account made: the newest ones come with the second service's list. */
+export interface Repost {
+  id: string;
+  originalId: string | null;
+  originalHandle: string | null;
+  at: string;
+}
+
+export interface SecondReading {
+  profile: Profile;
+  closed: boolean;
+  postIds: string[];
+  reposts: Repost[];
+  /** When the service took its answer from X: it answers from its memory, often an hour old. */
+  fetchedAt: string | null;
+}
+
+function repostOf(p: Record<string, unknown>): Repost | null {
+  const id = str(p.tweetID);
+  const text = String(p.text ?? '');
+  if (!id || !/^\d{5,25}$/.test(id) || (!str(p.retweetURL) && !/^RT @/.test(text))) return null;
+  const seconds = num(p.date_epoch);
+  const at = seconds !== null ? seconds * 1000 : Date.parse(String(p.date ?? ''));
+  if (!Number.isFinite(at)) return null;
+  return {
+    id,
+    originalId: /\/status\/(\d{5,25})/.exec(String(p.retweetURL ?? ''))?.[1] ?? null,
+    originalHandle: /^RT @([A-Za-z0-9_]{1,15}):/.exec(text)?.[1] ?? null,
+    at: new Date(at).toISOString(),
+  };
+}
+
+/** What the second service says about an account: who it is, which posts of its own are the newest and what it reposted. Views it does not know. */
+export function readSecondAnswer(raw: unknown, handle: string): SecondReading | null {
   const user = obj(raw);
   if (!user || String(user.screen_name).toLowerCase() !== handle.toLowerCase()) return null;
   const same = readProfileAnswer({ code: 200, user: { screen_name: user.screen_name, name: user.name, avatar_url: user.profile_image_url, followers: user.followers_count, statuses: user.tweet_count, protected: user.protected } }, handle);
   if (same.kind !== 'profile' && same.kind !== 'closed') return null;
   const posts = (Array.isArray(user.latest_tweets) ? user.latest_tweets : []).map(obj);
+  const fetched = num(user.fetched_on);
   return {
     profile: same.profile,
     closed: same.kind === 'closed',
+    reposts: posts.flatMap((p) => (p && String(p.user_screen_name).toLowerCase() === handle.toLowerCase() ? (repostOf(p) ?? []) : [])),
+    fetchedAt: fetched === null ? null : new Date(fetched * 1000).toISOString(),
     postIds: posts.flatMap((p) =>
       p && typeof p.tweetID === 'string' && /^\d{5,25}$/.test(p.tweetID) && !p.replyingTo && !p.retweetURL && !/^RT @/.test(String(p.text ?? '')) && String(p.user_screen_name).toLowerCase() === handle.toLowerCase() ? [p.tweetID] : [],
     ),
   };
 }
 
-export async function askSecond(handle: string): Promise<ReturnType<typeof readSecondAnswer>> {
+/** What the operator is told when the list of posts came only from the second service. */
+export function aroundNote(found: { whole: boolean; lagMinutes: number | null }): string {
+  if (!found.whole) return 'новые посты сейчас не отдаются, цифры известных обновлены';
+  const lag = found.lagMinutes !== null && found.lagMinutes >= 5 ? ` (его данные отстают на ${found.lagMinutes} мин)` : '';
+  return `основной сервис не отдаёт ленту, она читается через запасной${lag}: новый пост может появиться с задержкой, а сделанный не через панель — потеряться`;
+}
+
+export async function askSecond(handle: string): Promise<SecondReading | null> {
   if (!config.profileReadUrl) return null;
   const got = await ask(`/${encodeURIComponent(handle)}?with_tweets=true`, config.profileReadUrl);
   return 'raw' in got ? readSecondAnswer(got.raw, handle) : null;

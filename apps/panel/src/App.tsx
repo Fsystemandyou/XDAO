@@ -1,4 +1,24 @@
-import { compactNumber, groupByHero, hoursToHit, matchesQuery, orderCards, parsePostUrls, type FeedOrder, type FeedResponse, type FreshCard, type FreshResponse, type RisingPost } from '@xdao/shared';
+import {
+  compactNumber,
+  FRESH_ORDER,
+  freshAt,
+  freshByTime,
+  freshOfTopic,
+  freshOrdered,
+  freshTopics,
+  groupByHero,
+  hourGroups,
+  hoursToHit,
+  matchesQuery,
+  orderCards,
+  parsePostUrls,
+  type FeedOrder,
+  type FeedResponse,
+  type FreshCard,
+  type FreshOrder,
+  type FreshResponse,
+  type RisingPost,
+} from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RisingPosts } from './Rising';
 import { ThreadLog } from './ThreadLog';
@@ -29,6 +49,17 @@ const ORDERS: { id: FeedOrder; label: string }[] = [
   { id: 'tempo', label: 'по темпу' },
   { id: 'new', label: 'свежие' },
 ];
+
+const FRESH_LABEL: Record<FreshOrder, string> = {
+  received: 'пришли последними',
+  posted: 'новые посты сверху',
+  postedOld: 'старые посты сверху',
+  views: 'по просмотрам',
+  tempo: 'по темпу',
+};
+
+/** The hours the new posts are cut into are those of this computer's clock. */
+const OWN_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Before the first "seen" the hits of the last half a day count as new. */
 const FIRST_LOOK_MS = 12 * 3_600_000;
@@ -113,6 +144,9 @@ export function App() {
   }, [motion]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [onlySoon, setOnlySoon] = useState(false);
+  const [freshOrderKept, setFreshOrder] = useKept('fresh-order', 'received');
+  const freshOrder = FRESH_ORDER.find((o) => o === freshOrderKept) ?? 'received';
+  const [freshTopic, setFreshTopic] = useState<string | null>(null);
   const [links, setLinks] = useState('');
   const [linksState, setLinksState] = useState<RunState | null>(null);
   const [runs, setRuns] = useState<Record<string, RunState>>({});
@@ -199,7 +233,12 @@ export function App() {
     return (fresh?.cards ?? []).map((card) => ({ card, soon: fresh && card.canContinue ? hoursToHit(card, fresh.niche, now) : null }));
   }, [fresh]);
   const soonCount = received.filter((r) => r.soon !== null).length;
-  const shownFresh = received.filter((r) => (!onlySoon || r.soon !== null) && matchesQuery(r.card, query));
+  const topics = useMemo(() => freshTopics(fresh?.cards ?? []), [fresh]);
+  const shownFresh = useMemo(
+    () => freshOrdered(received.filter((r) => (!onlySoon || r.soon !== null) && freshOfTopic(r.card, freshTopic) && matchesQuery(r.card, query)), freshOrder),
+    [received, onlySoon, freshTopic, query, freshOrder],
+  );
+  const freshHours = useMemo(() => (freshByTime(freshOrder) ? hourGroups(shownFresh, (r) => freshAt(r.card, freshOrder), new Date(), OWN_ZONE) : null), [shownFresh, freshOrder]);
 
   /** Opens the hits with one filter and nothing else hiding them. */
   const showHits = (filter: 'fresh' | 'no-thread') => {
@@ -512,25 +551,59 @@ export function App() {
                 )}
                 {fresh && (
                   <p className="story-note new-note">
-                    Все посты, пришедшие за {fresh.hours} ч, последние сверху. Залёт: от {Math.round(fresh.niche.minViews / 1000)}k просмотров, не старше{' '}
+                    Все посты, пришедшие за {fresh.hours} ч, по часам вашего компьютера. Залёт: от {Math.round(fresh.niche.minViews / 1000)}k просмотров, не старше{' '}
                     {fresh.niche.windowHours} ч.
                     {fresh.total > fresh.cards.length && ` Показаны последние ${fresh.cards.length} из ${fresh.total}.`}
                     {fresh.empty > 0 && ` Репосты и посты без слов не показаны: ${fresh.empty}.`}
                   </p>
                 )}
-                {soonCount > 0 && (
-                  <div className="filters">
-                    <button type="button" className={onlySoon ? 'chip tone-warm is-on' : 'chip tone-warm'} aria-pressed={onlySoon} onClick={() => setOnlySoon(!onlySoon)}>
-                      скоро залетят <b>{soonCount}</b>
-                    </button>
-                  </div>
+                {fresh && fresh.cards.length > 0 && (
+                  <>
+                    <div className="filters" aria-label="Темы">
+                      <button type="button" className={freshTopic === null ? 'chip is-on' : 'chip'} aria-pressed={freshTopic === null} onClick={() => setFreshTopic(null)}>
+                        все темы <b>{fresh.cards.length}</b>
+                      </button>
+                      {topics.map((t) => (
+                        <button
+                          key={t.slug}
+                          type="button"
+                          className={`chip${t.tone ? ` tone-${t.tone}` : ''}${freshTopic === t.slug ? ' is-on' : ''}`}
+                          aria-pressed={freshTopic === t.slug}
+                          onClick={() => setFreshTopic(freshTopic === t.slug ? null : t.slug)}
+                        >
+                          {t.name} <b>{t.count}</b>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="filters" aria-label="Порядок">
+                      {FRESH_ORDER.map((o) => (
+                        <button key={o} type="button" className={freshOrder === o ? 'chip is-on' : 'chip'} aria-pressed={freshOrder === o} onClick={() => setFreshOrder(o)}>
+                          {FRESH_LABEL[o]}
+                        </button>
+                      ))}
+                      {soonCount > 0 && (
+                        <>
+                          <span className="filters-gap" aria-hidden="true" />
+                          <button type="button" className={onlySoon ? 'chip tone-warm is-on' : 'chip tone-warm'} aria-pressed={onlySoon} onClick={() => setOnlySoon(!onlySoon)}>
+                            скоро залетят <b>{soonCount}</b>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
                 )}
                 {fresh && fresh.cards.length > 0 && shownFresh.length === 0 && (
-                  <p className="empty">{query.trim() ? 'По этим словам ничего не нашлось.' : 'Сейчас ни один пост не идёт к порогу.'}</p>
+                  <p className="empty">{query.trim() ? 'По этим словам ничего не нашлось.' : freshTopic !== null ? 'В этой теме сейчас ничего нет.' : 'Сейчас ни один пост не идёт к порогу.'}</p>
                 )}
-                {shownFresh.length > 0 && (
+                {(freshHours ?? [{ key: 'all', label: null as string | null, rows: shownFresh }]).map((group) => (
+                  <section key={group.key} className="hour-group" aria-label={group.label ?? undefined}>
+                    {group.label && (
+                      <h3 className="hour-head">
+                        {group.label} <b>{group.rows.length}</b>
+                      </h3>
+                    )}
                   <div className="grid">
-                    {shownFresh.map(({ card, soon }) => (
+                    {group.rows.map(({ card, soon }) => (
                       <Card
                         key={card.postId}
                         card={card}
@@ -545,7 +618,8 @@ export function App() {
                       />
                     ))}
                   </div>
-                )}
+                  </section>
+                ))}
                 {fresh && fresh.cards.length === 0 && <p className="empty">За последние {fresh.hours} ч новых постов не приходило.</p>}
                 {!fresh && !freshError && <Loading text="Загружаю новые посты…" />}
               </>

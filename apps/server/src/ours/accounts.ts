@@ -2,6 +2,8 @@
 import {
   addUp,
   buildPicture,
+  dayOf,
+  dayStartIn,
   followerGain,
   growthOfAll,
   judge,
@@ -154,6 +156,11 @@ async function assemble(rows: AccountRow[]): Promise<{ accounts: OwnAccount[]; p
   );
   const niches = await accountNiches(rows[0]!.niche_id);
   const now = new Date();
+  const dayFrom = dayStartIn(now, config.reportTimeZone);
+  const { rows: reposts } = await pool.query<{ account_id: number; reposted_at: Date; original_handle: string | null }>(
+    'select account_id, reposted_at, original_handle from own_reposts where account_id = any($1::int[]) and reposted_at >= $2',
+    [ids, dayFrom],
+  );
   const accounts = rows.map((r): OwnAccount => {
     const mine = posts.get(r.id) ?? [];
     const younger = (days: number) => mine.filter((p) => now.getTime() - Date.parse(p.postedAt) < days * 24 * HOUR_MS);
@@ -178,6 +185,7 @@ async function assemble(rows: AccountRow[]): Promise<{ accounts: OwnAccount[]; p
       usualViews: usualViews(mine.map((p) => ({ postId: p.postId, postedAt: p.postedAt, views: p.measures.views.now })), null, now),
       totals: Object.fromEntries(MEASURES.map((m) => [m, addUp(month.map((p) => p.measures[m]))])) as OwnAccount['totals'],
       best: best && best.measures.views.now !== null ? { postId: best.postId, views: best.measures.views.now } : null,
+      today: dayOf(mine, dayFrom, reposts.filter((x) => x.account_id === r.id).map((x) => ({ at: x.reposted_at.toISOString(), of: x.original_handle }))),
     };
   });
   return { accounts, posts };

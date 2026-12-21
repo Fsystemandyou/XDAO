@@ -7,7 +7,7 @@ import { pool } from '../db';
 import { ingestPosts } from '../collect/ingest';
 import { leaveService, serviceRests } from '../collect/bylink';
 import { linkPublished } from './link';
-import { askPosts, askProfile, askSecond, askStatusOf, type Profile, type ProfilePost } from './profile';
+import { aroundNote, askPosts, askProfile, askSecond, askStatusOf, type Profile, type ProfilePost, type Repost, type SecondReading } from './profile';
 
 const EVERY_MINUTES = 30;
 /** While a post is young its first hours are being counted: they tell whether it is taking off. */
@@ -63,10 +63,11 @@ async function readEach(ids: string[]): Promise<{ posts: ProfilePost[]; author: 
   return { posts, author };
 }
 
+type Around = { profile: Profile; closed: boolean; posts: ProfilePost[]; whole: boolean; lagMinutes: number | null };
+
 /** The account when its profile or its list of posts is not given: by the second service and by the posts already known. */
-async function readAround(account: Due): Promise<{ profile: Profile; closed: boolean; posts: ProfilePost[]; whole: boolean } | null> {
-  const second = await askSecond(account.handle);
-  if (second?.closed) return { profile: second.profile, closed: true, posts: [], whole: true };
+async function readAround(account: Due, second: SecondReading | null): Promise<Around | null> {
+  if (second?.closed) return { profile: second.profile, closed: true, posts: [], whole: true, lagMinutes: null };
   const { rows } = await pool.query<{ id: string }>(
     `select id from x_posts where own_account_id = $1 and posted_at > now() - interval '30 days' order by posted_at desc limit ${KNOWN_READ}`,
     [account.id],
@@ -75,8 +76,20 @@ async function readAround(account: Due): Promise<{ profile: Profile; closed: boo
   const { posts, author } = await readEach(ids);
   const own = posts.filter((p) => p.authorHandle.toLowerCase() === account.handle.toLowerCase());
   const profile = author?.handle.toLowerCase() === account.handle.toLowerCase() ? author : second?.profile;
-  return profile ? { profile, closed: false, posts: own, whole: second !== null && (own.length > 0 || ids.length === 0) } : null;
+  const lagMinutes = second?.fetchedAt ? Math.max(0, Math.round((Date.now() - Date.parse(second.fetchedAt)) / 60_000)) : null;
+  return profile ? { profile, closed: false, posts: own, whole: second !== null && (own.length > 0 || ids.length === 0), lagMinutes } : null;
 }
+
+/** Reposts are kept apart from posts: they are not the account's own, but they show it was not silent. */
+async function keepReposts(accountId: number, reposts: Repost[]): Promise<void> {
+  for (const r of reposts) {
+    await pool.query(
+      `insert into own_reposts (id, account_id, original_id, original_handle, reposted_at) values ($1, $2, $3, $4, $5) on conflict (id) do nothing`,
+      [r.id, accountId, r.originalId, r.originalHandle, r.at],
+    );
+  }
+}
+
 
 const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
 
@@ -105,7 +118,10 @@ async function readAccount(account: Due): Promise<{ posts: number; trouble: stri
   };
   const got = await askProfile(account.handle);
   if (got.kind === 'trouble' && got.refused) return fail(got.reason, true);
-  const around = got.kind === 'missing' || got.kind === 'trouble' ? await readAround(account) : null;
+  // Asked once a reading: for its reposts, and for the posts when the first service does not give them.
+  let second: SecondReading | null | undefined;
+  const askSecondOnce = async () => (second === undefined ? (second = await askSecond(account.handle)) : second);
+  const around = got.kind === 'missing' || got.kind === 'trouble' ? await readAround(account, await askSecondOnce()) : null;
   if (!around && got.kind === 'trouble') return fail(got.reason, false);
   if (!around && got.kind === 'missing') {
     if (!(await findsAnybody())) return fail('сервис чтения сейчас не находит никого', false);
@@ -123,14 +139,16 @@ async function readAccount(account: Due): Promise<{ posts: number; trouble: stri
   await pool.query(`update own_accounts set handle = $2, name = $3, avatar_url = coalesce($4, avatar_url), state = $5, misses = 0 where id = $1`, [account.id, profile.handle, profile.name, profile.avatarUrl, closed ? 'closed' : 'active']);
 
   const done = async (posts: number, deep: boolean, note: string | null) => {
+    await keepReposts(account.id, (await askSecondOnce())?.reposts ?? []);
     await pool.query('update own_accounts set trouble = $3, read_at = now(), tried_at = now(), deep_at = case when $2 then now() else deep_at end where id = $1', [account.id, deep, note]);
     return { posts, trouble: null };
   };
   /** Not from the list of posts: a new one may be missing, and the whole month stays asked for. */
-  const settle = async (found: { posts: ProfilePost[]; whole: boolean }) => {
+  const settle = async (found: Around) => {
     await keepOwnPosts(account, found.posts);
     if (found.posts.length === 0 && !found.whole) return fail('список постов сейчас не отдаётся', false);
-    return done(found.posts.length, false, found.whole ? null : 'новые посты сейчас не отдаются, цифры известных обновлены');
+    // Never silent: the second service's list is an hour old, and a post it does not name is not found.
+    return done(found.posts.length, false, aroundNote(found));
   };
   if (closed) return done(0, false, null);
   if (around) return settle(around);
@@ -142,7 +160,7 @@ async function readAccount(account: Due): Promise<{ posts: number; trouble: stri
     const answer = await askPosts(account.handle, cursor);
     if (answer.kind === 'trouble') {
       if (answer.refused || page > 0) return { ...(await fail(answer.reason, answer.refused)), posts: kept };
-      return settle((await readAround(account)) ?? { posts: [], whole: false });
+      return settle((await readAround(account, await askSecondOnce())) ?? { profile, closed: false, posts: [], whole: false, lagMinutes: null });
     }
     const fresh = answer.posts.filter((p) => Date.now() - Date.parse(p.postedAt) < 3 * MONTH_MS);
     await keepOwnPosts(account, fresh);

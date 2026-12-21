@@ -16,7 +16,7 @@ import { findNiche } from '../feed';
 import { byteRange } from '../range';
 import { clipFile, clipFileName } from '../threads/package';
 import { addYoutube, helperState, readCut } from './helper';
-import { addFile, addLink, addPost, askBioScan, askHook, askJoin, askMake, askSplit, cancelVideo, listVideos, partsZip, previewVideo, removePreset, removeVideo, savePreset, soundOf, videoFile } from './videos';
+import { addFile, addLink, addPost, askBioScan, askHook, askJoin, askMake, askSplit, cancelVideo, listVideos, resetVideo, partsZip, previewVideo, removePreset, removeVideo, savePreset, soundOf, videoFile } from './videos';
 import { ZIP_MAX_BYTES, zipLength, zipStream } from './zip';
 
 const idOf = (req: FastifyRequest): number | null => {
@@ -166,6 +166,11 @@ export function videoRoutes(app: FastifyInstance, fileOnly: RouteShorthandOption
   app.post('/api/videos/:id/cancel', async (req, reply) => {
     const id = idOf(req);
     return id === null ? bad(reply, 'Неверный запрос.') : answered(reply, await cancelVideo(id));
+  });
+
+  app.post('/api/videos/:id/reset', async (req, reply) => {
+    const id = idOf(req);
+    return id === null ? bad(reply, 'Неверный запрос.') : answered(reply, await resetVideo(id));
   });
 
   app.post('/api/videos/:id/remove', async (req, reply) => {

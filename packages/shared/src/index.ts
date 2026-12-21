@@ -39,6 +39,8 @@ export * from './wikiarticle';
 export * from './factpages';
 export * from './leads';
 export * from './ours';
+export * from './oursday';
+export * from './freshview';
 export * from './similar';
 export * from './analysis';
 export * from './match';

@@ -1,5 +1,31 @@
-import { agoLabel, ageLabel, fineNumber, countWord, hoursAgo, type AccountPost, type Grown, type Measure, type OwnAccount, type OwnAccountResponse, type OwnAccountsResponse, type OwnState, type PostVerdict, type RisingPost } from '@xdao/shared';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  agoLabel,
+  ageLabel,
+  dayWord,
+  fineNumber,
+  countWord,
+  hoursAgo,
+  OURS_ORDER,
+  OURS_SHOW,
+  oursCounts,
+  oursDaySum,
+  oursFound,
+  oursIs,
+  oursOrdered,
+  readable,
+  type AccountPost,
+  type Grown,
+  type Measure,
+  type OursOrder,
+  type OursShow,
+  type OwnAccount,
+  type OwnAccountResponse,
+  type OwnAccountsResponse,
+  type OwnState,
+  type PostVerdict,
+  type RisingPost,
+} from '@xdao/shared';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { addOwnAccount, askAnalysis, fetchOwnAccount, fetchOwnAccounts, removeOwnAccount } from './api';
 import { useKept } from './kept';
 import { Loading } from './Logo';
@@ -146,6 +172,181 @@ function Remove({ a, onDone }: { a: OwnAccount; onDone: () => void }) {
   );
 }
 
+/* ---------- the day ---------- */
+
+type Day = OwnAccountsResponse['day'];
+
+const SHOW_LABEL: Record<OursShow, string> = {
+  all: 'все',
+  posted: 'постили сегодня',
+  skipped: 'пропустили сегодня',
+  quiet: 'молчат 3+ суток',
+  broken: 'чтение с перебоями',
+};
+
+const ORDER_LABEL: Record<OursOrder, string> = {
+  added: 'как добавлены',
+  last: 'свежий пост выше',
+  oldest: 'дольше всех без постов',
+  today: 'больше постов сегодня',
+  todayViews: 'больше просмотров сегодня',
+  followers: 'больше подписчиков',
+  followersDay: 'прирост подписчиков за сутки',
+  viewsDay: 'прирост просмотров за сутки',
+  name: 'по имени',
+};
+
+const clock = (at: string, timeZone: string) => new Date(at).toLocaleTimeString('ru-RU', { timeZone, hour: '2-digit', minute: '2-digit' });
+
+/** "сегодня в 14:40", "вчера в 18:05", "17.12 в 09:30": by the clock of the report's time zone. */
+function whenLabel(at: string, day: Day): string {
+  const word = dayWord(at, day.from);
+  const date = new Date(at).toLocaleDateString('ru-RU', { timeZone: day.timeZone, day: '2-digit', month: '2-digit' });
+  return `${word === 'today' ? 'сегодня' : word === 'yesterday' ? 'вчера' : date} в ${clock(at, day.timeZone)}`;
+}
+
+const sinceLabel = (at: string) => (hoursAgo(at) < 1 ? 'меньше часа назад' : `${ageLabel(hoursAgo(at))} назад`);
+
+/** "Europe/Warsaw, GMT+1": where the day's midnight is. */
+function zoneLabel(timeZone: string): string {
+  const short = new Intl.DateTimeFormat('ru-RU', { timeZone, timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value;
+  return short ? `${timeZone}, ${short}` : timeZone;
+}
+
+const postsWord = (n: number) => `${n} ${countWord(n, ['пост', 'поста', 'постов'])}`;
+const maybe = (n: number | null) => (n === null ? '—' : fineNumber(n));
+
+function DaySum({ accounts, day }: { accounts: OwnAccount[]; day: Day }) {
+  const s = oursDaySum(accounts);
+  const tiles: { name: string; value: string; note: string; warm?: boolean }[] = [
+    { name: 'Постили', value: `${s.posted} из ${s.readable}`, note: s.skipped > 0 ? `пропустили ${s.skipped}` : s.readable > 0 ? 'отметились все' : 'читать пока нечего', warm: s.skipped > 0 },
+    { name: 'Постов', value: String(s.posts), note: `и ретвитов ${s.reposts}` },
+    { name: 'Просмотры', value: maybe(s.totals.views), note: 'у сегодняшних постов' },
+    { name: 'Лайки', value: maybe(s.totals.likes), note: 'у сегодняшних постов' },
+    { name: 'Репосты', value: maybe(s.totals.reposts), note: 'у сегодняшних постов' },
+    { name: 'Закладки', value: maybe(s.totals.bookmarks), note: 'у сегодняшних постов' },
+  ];
+  return (
+    <section className="ours-day" aria-label="Сегодня">
+      <p className="ours-day-title">
+        <b>Сегодня</b> с 00:00 по {zoneLabel(day.timeZone)}, цифры свежего замера
+      </p>
+      <dl className="ours-numbers">
+        {tiles.map((t) => (
+          <div key={t.name}>
+            <dt>{t.name}</dt>
+            <dd>
+              {t.value}
+              <small className={t.warm ? 'is-up' : undefined}>{t.note}</small>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+const repostWord = (n: number) => `${n} ${countWord(n, ['ретвит', 'ретвита', 'ретвитов'])}`;
+const whose = (of: string[]) => (of.length === 0 ? '' : `: ${of.slice(0, 4).map((h) => `@${h}`).join(', ')}${of.length > 4 ? ` и ещё ${of.length - 4}` : ''}`);
+
+/** Under the account's name: what it posted today, or that it skipped the day and since when it is silent. */
+function TodayLine({ a, day }: { a: OwnAccount; day: Day }) {
+  const t = a.today;
+  const reposts = t.reposts > 0 && <span title="Ретвиты постами не считаются: это чужие посты или повтор своего.">{repostWord(t.reposts)}{whose(t.repostOf)}</span>;
+  if (t.posts > 0) {
+    const counts = [
+      [t.totals.views, 'просм.'],
+      [t.totals.likes, 'лайк.'],
+      [t.totals.reposts, 'репост.'],
+      [t.totals.replies, 'отв.'],
+      [t.totals.bookmarks, 'заклад.'],
+    ] as const;
+    return (
+      <p className="ours-today is-done">
+        <b>Сегодня {postsWord(t.posts)}</b>
+        <span>в {t.at.map((at) => clock(at, day.timeZone)).join(', ')}</span>
+        {counts.map(([n, word]) => n !== null && <span key={word}>{fineNumber(n)} {word}</span>)}
+        {reposts}
+      </p>
+    );
+  }
+  if (!readable(a)) return null;
+  return (
+    <p className="ours-today is-skip">
+      <b>Сегодня постов нет</b>
+      <span>{a.lastPostAt ? `последний ${whenLabel(a.lastPostAt, day)}, ${sinceLabel(a.lastPostAt)}` : 'постов за 90 дней нет'}</span>
+      {t.reposts > 0 && <span>только {repostWord(t.reposts)}{whose(t.repostOf)}</span>}
+    </p>
+  );
+}
+
+function Table({ accounts, day }: { accounts: OwnAccount[]; day: Day }) {
+  return (
+    <div className="ours-table-wrap">
+      <table className="ours-table">
+        <thead>
+          <tr>
+            <th>Аккаунт</th>
+            <th>Сегодня</th>
+            <th>Последний пост</th>
+            <th className="is-num">Просмотры сегодня</th>
+            <th className="is-num">Лайки сегодня</th>
+            <th className="is-num">Подписчики</th>
+            <th className="is-num">Просмотры за сутки</th>
+          </tr>
+        </thead>
+        <tbody>
+          {accounts.map((a) => (
+            <tr key={a.id} className={oursIs(a, 'skipped') ? 'is-skip' : undefined}>
+              <td>
+                <div className="ours-table-acc">
+                <button type="button" className="ours-table-who" disabled={a.state === 'new'} onClick={() => go(['ours', a.id])} title="Посты аккаунта">
+                  {a.avatarUrl ? <img src={a.avatarUrl} alt="" width={28} height={28} referrerPolicy="no-referrer" /> : <span className="ours-noface" aria-hidden="true" />}
+                  <b>@{a.handle}</b>
+                </button>
+                <span className={`state state-own-${a.state}`}>{STATE[a.state].label}</span>
+                </div>
+              </td>
+              <td>
+                {a.today.posts > 0 ? (
+                  <>
+                    <b>{postsWord(a.today.posts)}</b>
+                    <small>в {a.today.at.map((at) => clock(at, day.timeZone)).join(', ')}</small>
+                  </>
+                ) : readable(a) ? (
+                  <b className="is-warm">пропуск</b>
+                ) : (
+                  '—'
+                )}
+                {a.today.reposts > 0 && <small>{repostWord(a.today.reposts)}</small>}
+              </td>
+              <td>
+                {a.lastPostAt ? (
+                  <>
+                    {whenLabel(a.lastPostAt, day)}
+                    <small>{sinceLabel(a.lastPostAt)}</small>
+                  </>
+                ) : a.state === 'new' ? (
+                  '—'
+                ) : (
+                  <small>нет за 90 дней</small>
+                )}
+              </td>
+              <td className="is-num">{maybe(a.today.totals.views)}</td>
+              <td className="is-num">{maybe(a.today.totals.likes)}</td>
+              <td className="is-num">
+                {maybe(a.followers.now)}
+                {a.followers.day !== null && <small className={a.followers.day > 0 ? 'is-up' : undefined}>{signed(a.followers.day)}</small>}
+              </td>
+              <td className="is-num">{a.totals.views.gain === null ? '—' : signed(a.totals.views.gain)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function List({ rising }: { rising: RisingPost[] }) {
   const [data, setData] = useState<OwnAccountsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -163,6 +364,16 @@ function List({ rising }: { rising: RisingPost[] }) {
   );
   useEffect(() => void load(), [load]);
   useRefresh(load, data?.accounts.some((a) => a.state === 'new') ?? false, 60_000);
+  const [showKept, setShow] = useKept('ours-show', 'all');
+  const [orderKept, setOrder] = useKept('ours-list-order', 'added');
+  const [viewKept, setView] = useKept('ours-view', 'cards');
+  const [query, setQuery] = useState('');
+  const show = OURS_SHOW.find((s) => s === showKept) ?? 'all';
+  const order = OURS_ORDER.find((o) => o === orderKept) ?? 'added';
+  const table = viewKept === 'table';
+  const counts = useMemo(() => oursCounts(data?.accounts ?? []), [data]);
+  const shown = useMemo(() => oursOrdered((data?.accounts ?? []).filter((a) => oursIs(a, show) && oursFound(a, query)), order), [data, show, query, order]);
+  const narrowed = show !== 'all' || query.trim() !== '';
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -212,8 +423,72 @@ function List({ rising }: { rising: RisingPost[] }) {
           <p>Пароль не нужен: панель читает только то, что видно всем.</p>
         </div>
       )}
+      {data && data.accounts.length > 0 && (
+        <>
+          <DaySum accounts={data.accounts} day={data.day} />
+          <div className="ours-tools">
+            <div className="filters" role="group" aria-label="Какие аккаунты показать">
+              {OURS_SHOW.filter((s) => s !== 'broken' || counts.broken > 0 || show === 'broken').map((s) => (
+                <button key={s} type="button" className={s === show ? 'chip is-on' : 'chip'} aria-pressed={s === show} onClick={() => setShow(s)}>
+                  {SHOW_LABEL[s]} <b>{counts[s]}</b>
+                </button>
+              ))}
+            </div>
+            <div className="inline-form ours-tools-row">
+              <label className="grow">
+                Найти
+                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="@имя" autoComplete="off" spellCheck={false} />
+              </label>
+              <label>
+                Порядок
+                <select value={order} onChange={(e) => setOrder(e.target.value)}>
+                  {OURS_ORDER.map((o) => (
+                    <option key={o} value={o}>
+                      {ORDER_LABEL[o]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="views" role="group" aria-label="Вид">
+                <button type="button" className={table ? 'chip' : 'chip is-on'} aria-pressed={!table} onClick={() => setView('cards')}>
+                  карточки
+                </button>
+                <button type="button" className={table ? 'chip is-on' : 'chip'} aria-pressed={table} onClick={() => setView('table')}>
+                  таблица
+                </button>
+              </div>
+            </div>
+          </div>
+          {counts.broken > 0 && (
+            <p className="run-note is-warn">
+              У {counts.broken} {countWord(counts.broken, ['аккаунта', 'аккаунтов', 'аккаунтов'])} чтение сейчас с перебоями: новые посты могут появляться с задержкой. Причина написана в карточке, фильтр «чтение с перебоями» покажет их.
+            </p>
+          )}
+          {shown.length === 0 && (
+            <div className="empty">
+              <p>{show === 'skipped' && !query.trim() ? 'Сегодня никто не пропустил: все читаемые аккаунты уже постили.' : 'Под этот фильтр не попал ни один аккаунт.'}</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setShow('all');
+                  setQuery('');
+                }}
+              >
+                Показать все
+              </button>
+            </div>
+          )}
+          {narrowed && shown.length > 0 && (
+            <p className="row-meta">
+              Показано {shown.length} из {data.accounts.length}
+            </p>
+          )}
+          {table && shown.length > 0 && <Table accounts={shown} day={data.day} />}
+        </>
+      )}
       <div className="ours-list">
-        {data?.accounts.map((a) => (
+        {(data && !table ? shown : []).map((a) => (
           <section key={a.id} className="ours-card" aria-label={`@${a.handle}`}>
             <div className="ours-head">
               <Who a={a} />
@@ -228,6 +503,7 @@ function List({ rising }: { rising: RisingPost[] }) {
               </div>
             </div>
             <Trouble a={a} />
+            <TodayLine a={a} day={data!.day} />
             {a.followers.now !== null && <Totals a={a} />}
             {a.posts.month > 0 && <p className="row-hint">{month(a)}</p>}
           </section>

@@ -4,9 +4,9 @@ import {
   type EditLook, type HelperState, type HookText, type HookTone, type VideoEdit, type VideoItem, type VideosResponse,
 } from '@xdao/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addVideoClip, addVideoFile, addVideoLink, askVideo, askVideoHook, bioScanVideo, cancelVideo, dropVideoPreset, fetchVideos, joinVideos, logoUrl, mp3Url, partsZipUrl, removeVideo, saveVideoPreset, splitVideo, uploadLogo, videoPreviewUrl, videoUrl } from './api';
+import { addVideoClip, addVideoFile, addVideoLink, askVideo, askVideoHook, bioScanVideo, cancelVideo, dropVideoPreset, fetchVideos, joinVideos, logoUrl, mp3Url, partsZipUrl, removeVideo, resetVideo, saveVideoPreset, splitVideo, uploadLogo, videoPreviewUrl, videoUrl } from './api';
 import { PLACES, Slider, useSettled } from './ClipStyler';
-import { leaveTyped, useKept, useTyped } from './kept';
+import { forgetTyped, leaveTyped, useKept, useTyped } from './kept';
 import { go, idOf, leave, type Route } from './route';
 import { YoutubeAccess } from './Youtube';
 import { FAILED, useAsk, useNewest, useRefresh } from './Writing';
@@ -326,7 +326,15 @@ function Working({ v, work, helper, onChange }: { v: VideoItem; work: NonNullabl
 function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChange: () => void }) {
   const { busy, problem, ask } = useAsk(onChange);
   const [sure, setSure] = useState(false);
-  const [edit, set] = useEdit(v);
+  const [edit, set, forgetEdit, typed] = useEdit(v);
+  // Drawn anew after a reset, so that what was typed for the hook is read again: it is gone.
+  const [round, setRound] = useState(0);
+  const forget = () => {
+    forgetEdit();
+    forgetTyped(`hook:${v.id}`);
+    forgetTyped(`hook-taken:${v.id}`);
+    setRound(round + 1);
+  };
   const children = data.videos.filter((p) => p.partOf === v.id);
   const parent = v.partOf === null ? null : data.videos.find((p) => p.id === v.partOf);
   return (
@@ -359,6 +367,7 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
             Только звук MP3
           </a>
         )}
+        <Reset v={v} busy={busy} ask={ask} forget={forget} typed={typed} />
         <button type="button" className="quiet-btn" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? void ask(() => removeVideo(v.id)).then((ok) => ok && go(['videos'], { replace: true })) : setSure(true))}>
           {sure ? 'Точно убрать видео и результат?' : 'Убрать'}
         </button>
@@ -386,7 +395,7 @@ function One({ v, data, onChange }: { v: VideoItem; data: VideosResponse; onChan
         </section>
       )}
       {children.length > 0 && <Parts v={v} parts={children} />}
-      {v.source && <Editor v={v} source={v.source} data={data} edit={edit} set={set} onChange={onChange} />}
+      {v.source && <Editor key={round} v={v} source={v.source} data={data} edit={edit} set={set} onChange={onChange} />}
       {v.source && <BioScan v={v} source={v.source} data={data} onChange={onChange} />}
       {v.source && <Split v={v} source={v.source} data={data} edit={edit} onChange={onChange} />}
     </>
@@ -404,11 +413,35 @@ function readEdit(typed: string | null): VideoEdit | null {
   }
 }
 
-/** Settings being chosen outlive a reload; without them the settings of the last result stay. */
-function useEdit(v: VideoItem): [VideoEdit, (part: Partial<VideoEdit>) => void] {
+/** Settings being chosen outlive a reload; without them the settings of the last result stay. The third: forget the typed ones. */
+function useEdit(v: VideoItem): [VideoEdit, (part: Partial<VideoEdit>) => void, () => void, boolean] {
   const [typed, setTyped] = useTyped(editKey(v.id));
   const edit = readEdit(typed) ?? v.edit ?? PLAIN_EDIT;
-  return [edit, (part) => setTyped(JSON.stringify({ ...edit, ...part }))];
+  return [edit, (part) => setTyped(JSON.stringify({ ...edit, ...part })), () => setTyped(null), readEdit(typed) !== null];
+}
+
+/** Takes the video back to the source: the made one, the hook and every setting go. Asks once more before it does. */
+function Reset({ v, busy, ask, forget, typed }: { v: VideoItem; busy: boolean; ask: (run: () => Promise<string | null>) => Promise<boolean>; forget: () => void; typed: boolean }) {
+  const [sure, setSure] = useState(false);
+  const onServer = v.result !== null || v.edit !== null || v.hook !== null;
+  if (!v.source || (!onServer && !typed)) return null;
+  const run = async () => {
+    const ok = onServer ? await ask(() => resetVideo(v.id)) : true;
+    if (ok) forget();
+    setSure(false);
+  };
+  return (
+    <button
+      type="button"
+      className="quiet-btn"
+      disabled={busy || v.work !== null}
+      title={v.work ? 'Сейчас над видео идёт работа' : 'Готовый ролик, хук и все настройки уберутся, исходник останется'}
+      onBlur={() => setSure(false)}
+      onClick={() => (sure ? void run() : setSure(true))}
+    >
+      {sure ? `Точно сбросить${v.result ? ' и удалить готовый ролик' : ''}?` : 'Сбросить к исходнику'}
+    </button>
+  );
 }
 
 function Choice<T extends string>({ value, options, onChange }: { value: T; options: { id: T; name: string; off?: boolean }[]; onChange: (v: T) => void }) {
@@ -750,7 +783,12 @@ function BioScan({ v, source, data, onChange }: { v: VideoItem; source: NonNulla
     <section className="block video-split video-bio">
       <h3 className="block-title">BIO-SCAN HUD</h3>
       <p className="story-note">Рамки и сетка на лицах и людях, захват цели, карточки с живым портретом, наезд камеры и звуки сканера. Рисуется только на выбранных секундах, остальное копируется из файла без перекодирования, в исходном качестве.</p>
-      <Choice value={game ? 'game' : 'scan'} options={[{ id: 'scan', name: 'Скан' }, { id: 'game', name: 'Игровые персонажи' }]} onChange={(m) => setMode(m)} />
+      {/* Hidden behind one button: opened, it shows the made-up profiles for game characters. */}
+      <div className="views">
+        <button type="button" className={game ? 'chip is-on' : 'quiet-btn'} aria-pressed={game} aria-expanded={game} onClick={() => setMode(game ? 'scan' : 'game')}>
+          {game ? 'GAME-SCAN: включён' : 'GAME-SCAN'}
+        </button>
+      </div>
       {game && (
         <div className="bio-people">
           <p className="story-note">Для роликов из игр: каждому персонажу в кадре — выдуманные имя, возраст и Instagram, «IG PROFILE VERIFIED» и MATCH. Профили раздаются по порядку появления. Ники придуманы случайно и могут совпасть с чьим-то настоящим аккаунтом: проверьте или впишите свои.</p>

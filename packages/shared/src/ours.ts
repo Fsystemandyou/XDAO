@@ -5,6 +5,7 @@
 import type { NicheMark } from './accountniche';
 import type { PostMedia } from './collect';
 import type { Learned } from './learned';
+import type { OwnDay } from './oursday';
 import type { Picture } from './picture';
 import type { Rising } from './rising';
 import { looksRounded, tempoPerHour } from './tempo';
@@ -148,6 +149,8 @@ export interface OwnAccount {
   /** The posts of the last 30 days together, with what they gained over the last day. */
   totals: Record<Measure, Grown>;
   best: { postId: string; views: number } | null;
+  /** What it posted since midnight in the report's time zone. */
+  today: OwnDay;
 }
 
 export type AnalysisState = 'queued' | 'running' | 'done' | 'error';
@@ -194,6 +197,8 @@ export interface OwnAccountsResponse {
   readingOff: boolean;
   /** What the writer of new posts is told about the results of these accounts. */
   learned: Learned;
+  /** When "today" began, and in which time zone. */
+  day: { from: string; timeZone: string };
 }
 
 export interface OwnAccountResponse {

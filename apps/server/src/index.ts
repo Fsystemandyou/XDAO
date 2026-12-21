@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { LOGO_MAX_BYTES, OWN_STYLE_MAX, parseClipStyle, type PostsResponse } from '@xdao/shared';
+import { dayStartIn, LOGO_MAX_BYTES, OWN_STYLE_MAX, parseClipStyle, type PostsResponse } from '@xdao/shared';
 import {
   addAccount,
   addSource,
@@ -519,7 +519,7 @@ app.get<{ Params: { slug: string } }>('/api/niches/:slug/ours', async (req, repl
   const niche = await findNiche(pool, req.params.slug);
   if (!niche) return reply.code(404).send({ error: 'Ниша не найдена.' });
   const [accounts, learned] = await Promise.all([listOwnAccounts(niche.id), loadLearned(niche.id)]);
-  return { accounts, learned, readingOff: config.postReadUrl === '' };
+  return { accounts, learned, readingOff: config.postReadUrl === '', day: { from: dayStartIn(new Date(), config.reportTimeZone).toISOString(), timeZone: config.reportTimeZone } };
 });
 
 app.get<{ Params: { slug: string } }>('/api/niches/:slug/rising', async (req, reply) => {

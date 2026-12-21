@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { MEASURES, type AccountPost, type Measure, type PeerPost, type PostVerdict } from '@xdao/shared';
 import { buildFacts } from '../src/ours/facts';
 import { choosePeers, sideOf } from '../src/ours/peers';
-import { bestVideo, readPostsAnswer, readProfileAnswer, readSecondAnswer, readStatus, videoCopy } from '../src/ours/profile';
+import { aroundNote, bestVideo, readPostsAnswer, readProfileAnswer, readSecondAnswer, readStatus, videoCopy } from '../src/ours/profile';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 const hoursBack = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -63,7 +63,35 @@ test('the second service names only the posts of the account itself', () => {
   const raw = { screen_name: 'Some_Name', name: 'Some', followers_count: 7, tweet_count: 9, protected: false, profile_image_url: null, latest_tweets: [t('11111'), t('22222', { replyingTo: 'other' }), t('33333', { text: 'RT @other: x' }), t('44444', { user_screen_name: 'other' })] };
   const got = readSecondAnswer(raw, 'some_name')!;
   assert.deepEqual([got.profile.followers, got.closed, got.postIds], [7, false, ['11111']]);
+  assert.deepEqual(got.reposts, [], 'a repost without a date is not taken');
   assert.equal(readSecondAnswer({ error: 'Extract error' }, 'some_name'), null);
+});
+
+test('the second service gives the reposts of the account and how old its answer is', () => {
+  const t = (tweetID: string, more: object = {}) => ({ tweetID, user_screen_name: 'Some_Name', text: 'x', replyingTo: null, retweetURL: null, date_epoch: 1797866570, ...more });
+  const raw = {
+    screen_name: 'Some_Name', followers_count: 7, tweet_count: 9, protected: false, fetched_on: 1797872422,
+    latest_tweets: [
+      t('11111'),
+      t('22222', { text: 'RT @samplefriend: AMERICA', retweetURL: 'https://twitter.com/i/status/1999999999999999991' }),
+      t('33333', { text: 'RT @Some_Name: own one', retweetURL: null, date_epoch: undefined, date: 'Mon Dec 21 15:22:50 +0000 2026' }),
+      t('44444', { text: 'RT @x: not ours', user_screen_name: 'other' }),
+      t('55555', { text: 'RT @x: no date', date_epoch: undefined }),
+    ],
+  };
+  const got = readSecondAnswer(raw, 'some_name')!;
+  assert.deepEqual(got.postIds, ['11111']);
+  assert.deepEqual(got.reposts, [
+    { id: '22222', originalId: '1999999999999999991', originalHandle: 'samplefriend', at: new Date(1797866570_000).toISOString() },
+    { id: '33333', originalId: null, originalHandle: 'Some_Name', at: '2026-12-21T15:22:50.000Z' },
+  ]);
+  assert.equal(got.fetchedAt, new Date(1797872422_000).toISOString());
+});
+
+test('reading through the second service is never silent', () => {
+  assert.match(aroundNote({ whole: true, lagMinutes: 47 }), /запасной \(его данные отстают на 47 мин\)/);
+  assert.doesNotMatch(aroundNote({ whole: true, lagMinutes: 2 }), /отстают/);
+  assert.match(aroundNote({ whole: false, lagMinutes: null }), /не отдаются/);
 });
 
 /* ---------- facts and comparisons ---------- */

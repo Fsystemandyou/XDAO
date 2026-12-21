@@ -772,6 +772,26 @@ export async function cancelVideo(id: number): Promise<string | null> {
   return rows[0] ? null : 'Отменять нечего: работа уже закончена.';
 }
 
+/**
+ * Back to the source as it came: the made video, the hook and the settings go, the source and its parts stay.
+ * Not while a work runs on it: the work would write its result over the reset.
+ */
+export async function resetVideo(id: number): Promise<string | null> {
+  const { rows } = await pool.query<{ result_name: string | null }>(
+    `with old as (select id, result_name from videos where id = $1 and work is null and file_name is not null for update)
+     update videos v set result_name = null, result_bytes = null, result_width = null, result_height = null, result_s = null, made_at = null,
+                         edit = null, hook = null, hook_ask = null, error = null
+       from old where v.id = old.id returning old.result_name`,
+    [id],
+  );
+  if (!rows[0]) {
+    const row = await rowOf(id);
+    return !row ? 'Видео уже убрано.' : row.work ? 'Сейчас над видео идёт работа: дождитесь её или отмените, потом сбросьте.' : 'Исходника ещё нет: сбрасывать нечего.';
+  }
+  await drop(rows[0].result_name);
+  return null;
+}
+
 export async function removeVideo(id: number): Promise<string | null> {
   const { rows } = await pool.query<{ file_name: string | null; result_name: string | null }>('delete from videos where id = $1 returning file_name, result_name', [id]);
   going.get(id)?.stop.abort();
