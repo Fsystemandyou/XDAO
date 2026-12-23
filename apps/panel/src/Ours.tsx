@@ -27,6 +27,8 @@ import {
 } from '@xdao/shared';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { addOwnAccount, askAnalysis, fetchOwnAccount, fetchOwnAccounts, removeOwnAccount } from './api';
+import { FiltersButton, type InForce } from './Fold';
+import { Growth } from './OursGrowth';
 import { useKept } from './kept';
 import { Loading } from './Logo';
 import { Spark, spanLabel } from './Metrics';
@@ -179,7 +181,9 @@ type Day = OwnAccountsResponse['day'];
 const SHOW_LABEL: Record<OursShow, string> = {
   all: 'все',
   posted: 'постили сегодня',
+  postedYesterday: 'постили вчера',
   skipped: 'пропустили сегодня',
+  skippedYesterday: 'пропустили вчера',
   quiet: 'молчат 3+ суток',
   broken: 'чтение с перебоями',
 };
@@ -374,6 +378,11 @@ function List({ rising }: { rising: RisingPost[] }) {
   const counts = useMemo(() => oursCounts(data?.accounts ?? []), [data]);
   const shown = useMemo(() => oursOrdered((data?.accounts ?? []).filter((a) => oursIs(a, show) && oursFound(a, query)), order), [data, show, query, order]);
   const narrowed = show !== 'all' || query.trim() !== '';
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const inForce: InForce[] = [
+    ...(show !== 'all' ? [{ label: SHOW_LABEL[show], off: () => setShow('all') }] : []),
+    ...(order !== 'added' ? [{ label: ORDER_LABEL[order], off: () => setOrder('added') }] : []),
+  ];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -427,35 +436,33 @@ function List({ rising }: { rising: RisingPost[] }) {
         <>
           <DaySum accounts={data.accounts} day={data.day} />
           <div className="ours-tools">
-            <div className="filters" role="group" aria-label="Какие аккаунты показать">
-              {OURS_SHOW.filter((s) => s !== 'broken' || counts.broken > 0 || show === 'broken').map((s) => (
-                <button key={s} type="button" className={s === show ? 'chip is-on' : 'chip'} aria-pressed={s === show} onClick={() => setShow(s)}>
-                  {SHOW_LABEL[s]} <b>{counts[s]}</b>
-                </button>
-              ))}
-            </div>
-            <div className="inline-form ours-tools-row">
-              <label className="grow">
-                Найти
-                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="@имя" autoComplete="off" spellCheck={false} />
-              </label>
-              <label>
-                Порядок
-                <select value={order} onChange={(e) => setOrder(e.target.value)}>
-                  {OURS_ORDER.map((o) => (
-                    <option key={o} value={o}>
-                      {ORDER_LABEL[o]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="views" role="group" aria-label="Вид">
+            <div className="views ours-tools-row">
+              <input className="find" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти аккаунт: @имя" aria-label="Найти аккаунт" autoComplete="off" spellCheck={false} />
+              <FiltersButton open={filtersOpen} onToggle={() => setFiltersOpen(!filtersOpen)} controls="ours-filters" inForce={inForce} />
+              <span className="filters-gap" aria-hidden="true" />
+              <span className="views" role="group" aria-label="Вид">
                 <button type="button" className={table ? 'chip' : 'chip is-on'} aria-pressed={!table} onClick={() => setView('cards')}>
                   карточки
                 </button>
                 <button type="button" className={table ? 'chip is-on' : 'chip'} aria-pressed={table} onClick={() => setView('table')}>
                   таблица
                 </button>
+              </span>
+            </div>
+            <div id="ours-filters" hidden={!filtersOpen}>
+              <div className="filters" role="group" aria-label="Какие аккаунты показать">
+                {OURS_SHOW.filter((s) => s !== 'broken' || counts.broken > 0 || show === 'broken').map((s) => (
+                  <button key={s} type="button" className={s === show ? 'chip is-on' : 'chip'} aria-pressed={s === show} onClick={() => setShow(s)}>
+                    {SHOW_LABEL[s]} <b>{counts[s]}</b>
+                  </button>
+                ))}
+              </div>
+              <div className="filters" role="group" aria-label="Порядок">
+                {OURS_ORDER.map((o) => (
+                  <button key={o} type="button" className={o === order ? 'chip is-on' : 'chip'} aria-pressed={o === order} onClick={() => setOrder(o)}>
+                    {ORDER_LABEL[o]}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -591,6 +598,7 @@ function Account({ id, postId, works }: { id: number; postId: string | null; wor
   const [error, setError] = useState<string | null>(null);
   const [orderKept, setOrder] = useKept('ours-order', 'new');
   const order = ORDERS.find((o) => o.id === orderKept)?.id ?? 'new';
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const load = useCallback(
     () =>
@@ -652,6 +660,7 @@ function Account({ id, postId, works }: { id: number; postId: string | null; wor
         {account.followers.now !== null && <Totals a={account} />}
         {account.posts.month > 0 && <p className="row-hint">{month(account)}</p>}
       </section>
+      <Growth growth={data.growth} />
       <div className="views" role="tablist" aria-label="Что показать">
         <button type="button" role="tab" aria-selected={!works} className={works ? 'chip' : 'chip is-on'} onClick={() => go(['ours', id], { stay: true })}>
           посты <b>{posts.length}</b>
@@ -664,12 +673,22 @@ function Account({ id, postId, works }: { id: number; postId: string | null; wor
         <Works picture={picture} accountId={id} />
       ) : (
         <>
-      <div className="filters ours-orders">
-        {ORDERS.map((o) => (
-          <button key={o.id} type="button" className={o.id === order ? 'chip is-on' : 'chip'} aria-pressed={o.id === order} onClick={() => setOrder(o.id)}>
-            {o.label}
-          </button>
-        ))}
+      <div className="views ours-orders">
+        <FiltersButton
+          open={filtersOpen}
+          onToggle={() => setFiltersOpen(!filtersOpen)}
+          controls="account-filters"
+          inForce={order !== 'new' ? [{ label: ORDERS.find((o) => o.id === order)!.label, off: () => setOrder('new') }] : []}
+        />
+      </div>
+      <div id="account-filters" hidden={!filtersOpen}>
+        <div className="filters" role="group" aria-label="Порядок">
+          {ORDERS.map((o) => (
+            <button key={o.id} type="button" className={o.id === order ? 'chip is-on' : 'chip'} aria-pressed={o.id === order} onClick={() => setOrder(o.id)}>
+              {o.label}
+            </button>
+          ))}
+        </div>
       </div>
       {refusal && (
         <p className="run-note is-error" role="alert">

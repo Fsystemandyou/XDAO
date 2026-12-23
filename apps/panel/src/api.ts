@@ -331,7 +331,7 @@ export async function fetchPosts(): Promise<PostsResponse> {
     const topic = { url: 'https://x.com/', author: 'demo', views: 2_300_000, tempoPerHour: 41_000, gain: { views: 610_000, hours: 24 }, measuredAt: demoAgo(1), found: false };
     const posts = demoThread.candidates
       .filter((c) => c.status === 'accepted')
-      .map((c) => ({ threadId: demoThread.id, plot: demoThread.plot?.plot ?? null, createdAt: demoAgo(3), hidden: false, topic, own: null, hero: structuredClone(c) }));
+      .map((c) => ({ threadId: demoThread.id, plot: demoThread.plot?.plot ?? null, createdAt: demoAgo(3), category: { slug: 'showbiz', name: 'Шоу-бизнес', tone: 'cool' as const }, hidden: false, topic, own: null, hero: structuredClone(c) }));
     return { posts, toWrite: [], toRecord: [], youtube: { state: 'works', until: null, withoutLinks: 0 }, minViews: 600_000 };
   }
   const res = await fetch(`/api/niches/${encodeURIComponent(nicheSlug)}/posts`);

@@ -4,6 +4,12 @@ import {
   buildPicture,
   dayOf,
   dayStartIn,
+  dayStarts,
+  growthBars,
+  hourStarts,
+  localDate,
+  postsBetween,
+  yesterdayStartIn,
   followerGain,
   growthOfAll,
   judge,
@@ -16,7 +22,9 @@ import {
   tempoOf,
   usualViews,
   verdictOf,
+  type AccountGrowth,
   type AnalysisState,
+  type GrowthPoint,
   type Measure,
   type OwnAccount,
   type OwnAccountResponse,
@@ -157,6 +165,7 @@ async function assemble(rows: AccountRow[]): Promise<{ accounts: OwnAccount[]; p
   const niches = await accountNiches(rows[0]!.niche_id);
   const now = new Date();
   const dayFrom = dayStartIn(now, config.reportTimeZone);
+  const yesterdayFrom = yesterdayStartIn(dayFrom, config.reportTimeZone);
   const { rows: reposts } = await pool.query<{ account_id: number; reposted_at: Date; original_handle: string | null }>(
     'select account_id, reposted_at, original_handle from own_reposts where account_id = any($1::int[]) and reposted_at >= $2',
     [ids, dayFrom],
@@ -186,6 +195,7 @@ async function assemble(rows: AccountRow[]): Promise<{ accounts: OwnAccount[]; p
       totals: Object.fromEntries(MEASURES.map((m) => [m, addUp(month.map((p) => p.measures[m]))])) as OwnAccount['totals'],
       best: best && best.measures.views.now !== null ? { postId: best.postId, views: best.measures.views.now } : null,
       today: dayOf(mine, dayFrom, reposts.filter((x) => x.account_id === r.id).map((x) => ({ at: x.reposted_at.toISOString(), of: x.original_handle }))),
+      yesterday: r.added_at >= dayFrom ? null : postsBetween(mine, yesterdayFrom, dayFrom),
     };
   });
   return { accounts, posts };
@@ -201,8 +211,49 @@ export async function listOwnAccounts(nicheId: number): Promise<OwnAccount[]> {
 export async function loadOwnAccount(id: number): Promise<OwnAccountResponse | null> {
   const { rows } = await pool.query<AccountRow>(`${ACCOUNT_SQL} and id = $1`, [id]);
   if (rows.length === 0) return null;
-  const [{ accounts, posts }, forPicture] = await Promise.all([assemble(rows), loadPicturePosts([id])]);
-  return { account: accounts[0]!, posts: posts.get(id) ?? [], picture: buildPicture(judge(forPicture.get(id) ?? [], new Date()), config.reportTimeZone) };
+  const [{ accounts, posts }, forPicture, growth] = await Promise.all([assemble(rows), loadPicturePosts([id]), loadGrowth(id, rows[0]!.added_at)]);
+  return { account: accounts[0]!, posts: posts.get(id) ?? [], picture: buildPicture(judge(forPicture.get(id) ?? [], new Date()), config.reportTimeZone), growth };
+}
+
+/** Readings this long before a window say where an older post stood when it began. */
+const BASE_HOURS = 72;
+
+/** What the account's posts gained by the hour over the last day and by the day since it was added. */
+export async function loadGrowth(accountId: number, addedAt: Date): Promise<AccountGrowth> {
+  const now = new Date();
+  const tz = config.reportTimeZone;
+  const hours = hourStarts(now);
+  const days = dayStarts(addedAt, now, tz);
+  const hourFrom = new Date(hours[0]! - BASE_HOURS * HOUR_MS);
+  const dayFrom = new Date(days[0]! - BASE_HOURS * HOUR_MS);
+  type Row = { post_id: string; at: Date | string; views: string | null; likes: string | null };
+  // The last reading of each hour or day is all the bars need: the highest is the last, counts only rise.
+  const [{ rows: posted }, { rows: byHour }, { rows: byDay }] = await Promise.all([
+    pool.query<{ id: string; posted_at: Date }>('select id, posted_at from x_posts where own_account_id = $1', [accountId]),
+    pool.query<Row>(
+      `select m.post_id, date_trunc('hour', m.measured_at) as at, max(m.views) as views, max(m.likes) as likes
+         from post_metrics m join x_posts p on p.id = m.post_id
+        where p.own_account_id = $1 and m.measured_at >= $2 group by 1, 2`,
+      [accountId, hourFrom],
+    ),
+    pool.query<Row>(
+      `select m.post_id, to_char(m.measured_at at time zone $3, 'YYYY-MM-DD') as at, max(m.views) as views, max(m.likes) as likes
+         from post_metrics m join x_posts p on p.id = m.post_id
+        where p.own_account_id = $1 and m.measured_at >= $2 group by 1, 2`,
+      [accountId, dayFrom, tz],
+    ),
+  ]);
+  const born = new Map(posted.map((p) => [p.id, p.posted_at.getTime()]));
+  const point = (r: Row, at: number): GrowthPoint => ({ postId: r.post_id, at, views: count(r.views), likes: count(r.likes) });
+  // A day's readings stand at its start; the days before the first one only set where the posts stood.
+  const dayAt = new Map(days.map((d) => [localDate(d, tz), d]));
+  const dayPoints = byDay.map((r) => point(r, dayAt.get(String(r.at)) ?? (String(r.at) < localDate(days[0]!, tz) ? days[0]! - 1 : days.at(-1)!)));
+  return {
+    added: addedAt.toISOString(),
+    hourly: growthBars(byHour.map((r) => point(r, new Date(r.at).getTime())), born, hours),
+    daily: growthBars(dayPoints, born, days),
+    timeZone: tz,
+  };
 }
 
 /** Posts with what they are like: their topic by the labels, and the style when the text came from the panel. */

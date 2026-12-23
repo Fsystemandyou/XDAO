@@ -63,8 +63,15 @@ export function dayOf(posts: AccountPost[], from: Date, reposts: { at: string; o
 
 /* ---------- looking at the list ---------- */
 
+/** The moment the day before the one `dayFrom` begins began. */
+export const yesterdayStartIn = (dayFrom: Date, timeZone: string): Date => dayStartIn(new Date(dayFrom.getTime() - 1), timeZone);
+
+/** Posts from `from` up to, not including, `to`. */
+export const postsBetween = (posts: AccountPost[], from: Date, to: Date): number =>
+  posts.filter((p) => Date.parse(p.postedAt) >= from.getTime() && Date.parse(p.postedAt) < to.getTime()).length;
+
 /** Which accounts to show. skipped: readable, but nothing posted today. broken: cannot be read. */
-export const OURS_SHOW = ['all', 'posted', 'skipped', 'quiet', 'broken'] as const;
+export const OURS_SHOW = ['all', 'posted', 'postedYesterday', 'skipped', 'skippedYesterday', 'quiet', 'broken'] as const;
 export type OursShow = (typeof OURS_SHOW)[number];
 
 export const OURS_ORDER = ['added', 'last', 'oldest', 'today', 'todayViews', 'followers', 'followersDay', 'viewsDay', 'name'] as const;
@@ -79,8 +86,13 @@ export function oursIs(a: OwnAccount, show: OursShow): boolean {
       return true;
     case 'posted':
       return a.today.posts > 0;
+    case 'postedYesterday':
+      return (a.yesterday ?? 0) > 0;
     case 'skipped':
       return readable(a) && a.today.posts === 0;
+    case 'skippedYesterday':
+      // One added only today had no yesterday to skip.
+      return readable(a) && a.yesterday === 0;
     case 'quiet':
       return a.state === 'quiet';
     case 'broken':

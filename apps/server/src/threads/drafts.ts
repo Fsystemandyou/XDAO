@@ -1,5 +1,5 @@
 /** The "Посты" section: every hero whose post is written, from all threads of the niche. */
-import { gainOver, parsePostUrl, postTimeFromId, tempoPerHour, type OwnPost, type PostDraft, type PostTopic } from '@xdao/shared';
+import { gainOver, parsePostUrl, postTimeFromId, tempoPerHour, type CategoryInfo, type CategoryTone, type OwnPost, type PostDraft, type PostTopic } from '@xdao/shared';
 import { pool, withTransaction } from '../db';
 import { loadSnapshots } from '../feed';
 import { queryCandidates, toCandidate, type CandidateRow } from './results';
@@ -51,12 +51,13 @@ export async function countWithoutLinks(nicheId: number): Promise<number> {
 }
 
 async function toDrafts(rows: CandidateRow[]): Promise<PostDraft[]> {
-  const topics = await loadTopics([...new Set(rows.map((r) => r.thread_id))]);
-  const own = await loadOwn(rows.map((r) => r.id));
+  const threadIds = [...new Set(rows.map((r) => r.thread_id))];
+  const [topics, categories, own] = await Promise.all([loadTopics(threadIds), loadCategories(threadIds), loadOwn(rows.map((r) => r.id))]);
   return rows.map((r) => ({
     threadId: r.thread_id,
     plot: r.plot,
     createdAt: (r.written_at ?? r.created_at).toISOString(),
+    category: categories.get(r.thread_id) ?? null,
     hidden: r.hidden_at !== null,
     topic: topics.get(r.thread_id) ?? null,
     own: own.get(r.id) ?? null,
@@ -80,6 +81,17 @@ async function loadTopics(threadIds: number[]): Promise<Map<number, PostTopic>> 
     if (last) topics.set(r.thread_id, { url: r.url, author: r.author_handle, views: last.views, tempoPerHour: tempoPerHour(known), gain: gainOver(known), measuredAt: last.at });
   }
   return topics;
+}
+
+/** The topic of the hit each thread was started from: the panel's filters in "Посты" go by it. */
+async function loadCategories(threadIds: number[]): Promise<Map<number, CategoryInfo>> {
+  const { rows } = await pool.query<{ thread_id: number; slug: string; name: string; tone: CategoryTone }>(
+    `select t.id as thread_id, c.slug, c.name, c.tone
+       from threads t join x_posts p on p.id = t.source_post_id join categories c on c.id = p.category_id
+      where t.id = any ($1::int[])`,
+    [threadIds],
+  );
+  return new Map(rows.map((r) => [r.thread_id, { slug: r.slug, name: r.name, tone: r.tone }]));
 }
 
 /** The published posts of these heroes with their latest views. */

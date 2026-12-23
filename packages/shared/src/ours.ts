@@ -6,6 +6,7 @@ import type { NicheMark } from './accountniche';
 import type { PostMedia } from './collect';
 import type { Learned } from './learned';
 import type { OwnDay } from './oursday';
+import type { AccountGrowth } from './oursgrowth';
 import type { Picture } from './picture';
 import type { Rising } from './rising';
 import { looksRounded, tempoPerHour } from './tempo';
@@ -151,6 +152,8 @@ export interface OwnAccount {
   best: { postId: string; views: number } | null;
   /** What it posted since midnight in the report's time zone. */
   today: OwnDay;
+  /** How many posts of its own came out the day before, midnight to midnight in the report's time zone; null when it was added only today. */
+  yesterday: number | null;
 }
 
 export type AnalysisState = 'queued' | 'running' | 'done' | 'error';
@@ -205,6 +208,8 @@ export interface OwnAccountResponse {
   account: OwnAccount;
   posts: AccountPost[];
   picture: Picture;
+  /** What its posts gained by the hour and by the day. */
+  growth: AccountGrowth;
 }
 
 /** "@name", "name" or a link to the profile. Null when it is none of them. */

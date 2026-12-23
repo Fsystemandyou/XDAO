@@ -1,4 +1,4 @@
-import { agoLabel, alreadyPosted, compactNumber, countWord, isClipJob, publishQueue, topicGrows, type PostDraft, type PostsResponse } from '@xdao/shared';
+import { agoLabel, alreadyPosted, compactNumber, countWord, isClipJob, POSTS_ORDER, postsOf, postsOrdered, postsThreads, postsTopics, publishQueue, topicGrows, type PostDraft, type PostsOrder, type PostsResponse } from '@xdao/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { askAllChecks, askAllWrites, askCheck, fetchPosts, isDemo, setHidden, setPosted, stopQueue } from './api';
 import { ComposeLink, clipUrl, HeroDetail, posterUrl, useCopy } from './Threads';
@@ -10,6 +10,7 @@ import { opensCard } from './motion';
 import { CardClip } from './CardClip';
 import { Publish } from './Publish';
 import { Shoot, YouTubeLine } from './Shoot';
+import { FiltersButton, type InForce } from './Fold';
 import { useKept } from './kept';
 import { PostedCover, postedWord } from './Posted';
 import { gainLabel, gainShare, Metrics, spanLabel, Steps, tempoLabel, type Numbers } from './Metrics';
@@ -240,12 +241,20 @@ function PostCard({ post, busy, onOpen, onPosted, onHidden, onCheck, onChange }:
 /** The numbers a list row shows: of the published post once it is read, of the topic until then. */
 const rowNumbers = (p: PostDraft): Numbers | null => (p.own && p.own.views !== null ? p.own : p.topic);
 
-const SORTS = {
-  views: (p: PostDraft) => rowNumbers(p)?.views ?? -1,
-  tempo: (p: PostDraft) => rowNumbers(p)?.tempoPerHour ?? -1,
-  gain: (p: PostDraft) => rowNumbers(p)?.gain?.views ?? -1,
+/** The number the order goes by, as the card and the row show it. */
+const numberBy = (p: PostDraft, by: 'views' | 'tempo' | 'gain'): number | null => {
+  const n = rowNumbers(p);
+  return by === 'views' ? (n?.views ?? null) : by === 'tempo' ? (n?.tempoPerHour ?? null) : (n?.gain?.views ?? null);
 };
-type Sort = keyof typeof SORTS;
+type Sort = 'views' | 'tempo' | 'gain';
+
+const ORDER_LABEL: Record<PostsOrder, string> = {
+  work: 'обычный порядок',
+  new: 'свежие',
+  views: 'по просмотрам',
+  tempo: 'по темпу',
+  gain: 'по росту за сутки',
+};
 
 /** A post in one line: thirty of them fit a screen, and the numbers stand in columns to compare. */
 function PostRow({ post, onOpen }: { post: PostDraft; onOpen: () => void }) {
@@ -284,9 +293,9 @@ function PostRow({ post, onOpen }: { post: PostDraft; onOpen: () => void }) {
   );
 }
 
-function PostList({ posts, sort, onSort, onOpen }: { posts: PostDraft[]; sort: Sort | null; onSort: (s: Sort | null) => void; onOpen: (p: PostDraft) => void }) {
+function PostList({ posts, sort, onSort, onOpen }: { posts: PostDraft[]; sort: PostsOrder; onSort: (s: PostsOrder) => void; onOpen: (p: PostDraft) => void }) {
   const head = (id: Sort, label: string, title: string) => (
-    <button type="button" className={sort === id ? 'prow-sort is-on' : 'prow-sort'} title={title} aria-pressed={sort === id} onClick={() => onSort(sort === id ? null : id)}>
+    <button type="button" className={sort === id ? 'prow-sort is-on' : 'prow-sort'} title={title} aria-pressed={sort === id} onClick={() => onSort(sort === id ? 'work' : id)}>
       {label} {sort === id && '↓'}
     </button>
   );
@@ -362,7 +371,11 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const [layout, setLayout] = useKept('posts-layout', 'list');
-  const [sort, setSort] = useState<Sort | null>(null);
+  const [orderKept, setOrder] = useKept('posts-order', 'work');
+  const order = POSTS_ORDER.find((o) => o === orderKept) ?? 'work';
+  const [topic, setTopic] = useState<string | null>(null);
+  const [thread, setThread] = useState<number | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const asList = LISTED.has(view) && layout === 'list';
 
   const newest = useNewest();
@@ -413,8 +426,17 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
       lists[hero.clip?.file.state !== 'ready' ? 'noclip' : hero.checked && hero.remarks.length === 0 ? 'ready' : 'check'].push(p);
     }
   }
-  const matched = query.trim() ? lists[view].filter((p) => matches(p, query.trim())) : lists[view];
-  const found = asList && sort ? [...matched].sort((a, b) => SORTS[sort](b) - SORTS[sort](a)) : matched;
+  const picked = (p: PostDraft) => postsOf(p, { topic, thread }) && (!query.trim() || matches(p, query.trim()));
+  const found = postsOrdered(lists[view].filter(picked), order, numberBy);
+  const narrowed = topic !== null || thread !== null || query.trim() !== '';
+  const almost = postsOrdered(queue.almost.filter(picked), order, numberBy);
+  const topics = postsTopics(lists[view]);
+  const threads = postsThreads(lists[view]);
+  const inForce: InForce[] = [
+    ...(topic !== null ? [{ label: topics.find((t) => t.slug === topic)?.name ?? 'тема', off: () => setTopic(null) }] : []),
+    ...(thread !== null ? [{ label: `нить ${thread}`, off: () => setThread(null) }] : []),
+    ...(order !== 'work' ? [{ label: ORDER_LABEL[order], off: () => setOrder('work') }] : []),
+  ];
   const page = asList ? LIST_PAGE : PAGE;
   const shown = found.slice(0, asList ? Math.max(limit, LIST_PAGE) : limit);
   const step = (by: 1 | -1) => {
@@ -508,6 +530,54 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
               </button>
             )}
             <input className="find" type="search" value={query} placeholder="Найти по имени, тексту или сюжету" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
+            <FiltersButton open={filtersOpen} onToggle={() => setFiltersOpen(!filtersOpen)} controls="posts-filters" inForce={inForce} />
+          </div>
+          <div id="posts-filters" hidden={!filtersOpen}>
+            <div className="filters" role="group" aria-label="Темы">
+              <button type="button" className={topic === null ? 'chip is-on' : 'chip'} aria-pressed={topic === null} onClick={() => setTopic(null)}>
+                все темы <b>{lists[view].length}</b>
+              </button>
+              {topics.map((t) => (
+                <button
+                  key={t.slug}
+                  type="button"
+                  className={`chip${t.tone ? ` tone-${t.tone}` : ''}${topic === t.slug ? ' is-on' : ''}`}
+                  aria-pressed={topic === t.slug}
+                  onClick={() => setTopic(topic === t.slug ? null : t.slug)}
+                >
+                  {t.name} <b>{t.count}</b>
+                </button>
+              ))}
+              {topic !== null && !topics.some((t) => t.slug === topic) && (
+                <button type="button" className="chip is-on" aria-pressed onClick={() => setTopic(null)}>
+                  выбранная тема <b>0</b>
+                </button>
+              )}
+            </div>
+            {(threads.length > 1 || thread !== null) && (
+              <div className="filters" role="group" aria-label="Нити">
+                <button type="button" className={thread === null ? 'chip is-on' : 'chip'} aria-pressed={thread === null} onClick={() => setThread(null)}>
+                  все нити <b>{threads.length}</b>
+                </button>
+                {threads.map((t) => (
+                  <button key={t.id} type="button" className={thread === t.id ? 'chip is-on' : 'chip'} aria-pressed={thread === t.id} onClick={() => setThread(thread === t.id ? null : t.id)}>
+                    нить {t.id} <b>{t.count}</b>
+                  </button>
+                ))}
+                {thread !== null && !threads.some((t) => t.id === thread) && (
+                  <button type="button" className="chip is-on" aria-pressed onClick={() => setThread(null)}>
+                    нить {thread} <b>0</b>
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="filters" role="group" aria-label="Порядок">
+              {POSTS_ORDER.map((o) => (
+                <button key={o} type="button" className={order === o ? 'chip is-on' : 'chip'} aria-pressed={order === o} onClick={() => setOrder(o)}>
+                  {ORDER_LABEL[o]}
+                </button>
+              ))}
+            </div>
           </div>
           {(view === 'record' || view === 'noclip') && youtube && <YouTubeLine youtube={youtube} toRecord={lists.record.length} />}
           {view === 'write' && <StylePicker />}
@@ -538,19 +608,19 @@ export function Posts({ open, view: viewInAddress }: { open: number | null; view
           ) : view === 'record' && found.length > 0 ? (
             <Shoot posts={found} onChange={() => void load()} onOpen={(id) => go(['posts', id])} onHide={(id) => void mark(id, () => setHidden(id, true))} />
           ) : shown.length > 0 && asList ? (
-            <PostList posts={shown} sort={sort} onSort={setSort} onOpen={(p) => go(['posts', p.hero.id])} />
+            <PostList posts={shown} sort={order} onSort={setOrder} onOpen={(p) => go(['posts', p.hero.id])} />
           ) : shown.length > 0 ? (
             <div className="grid">{shown.map((p) => card(p, view === 'check' && !p.hero.checked))}</div>
-          ) : view === 'today' && !query.trim() && queue.almost.length > 0 ? (
+          ) : view === 'today' && !narrowed && queue.almost.length > 0 ? (
             <p className="empty">Полностью готовых постов сейчас нет. Ближайшие ниже.</p>
           ) : (
-            <p className="empty">{query.trim() && lists[view].length > 0 ? 'По этим словам ничего не нашлось.' : EMPTY[view]}</p>
+            <p className="empty">{narrowed && lists[view].length > 0 ? (query.trim() && topic === null && thread === null ? 'По этим словам ничего не нашлось.' : 'Под эти фильтры ничего не попало.') : EMPTY[view]}</p>
           )}
-          {view === 'today' && !query.trim() && queue.almost.length > 0 && (
+          {view === 'today' && almost.length > 0 && (
             <>
               <h2 className="queue-title">Остался один шаг</h2>
               <p className="story-note queue-note">Тема растёт, клип готов, но факты не сверены или в сверке есть замечания.</p>
-              <div className="grid">{queue.almost.map((p) => card(p, !p.hero.checked))}</div>
+              <div className="grid">{almost.map((p) => card(p, !p.hero.checked))}</div>
             </>
           )}
           {view !== 'record' && found.length > shown.length && (

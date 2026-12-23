@@ -29,6 +29,7 @@ import { Accounts } from './Accounts';
 import { Guard } from './Guard';
 import { AnalyticsView } from './Analytics';
 import { Card, type RunState } from './Card';
+import { FiltersButton, type InForce } from './Fold';
 import { useKept } from './kept';
 import { Ours } from './Ours';
 import { PostWindow } from './PostWindow';
@@ -260,11 +261,18 @@ export function App() {
     document.title = `${freshHits > 0 ? `(${freshHits}) ` : ''}X DAO · ${SECTIONS.find((s) => s.id === section)!.label}`;
   }, [freshHits, section]);
 
-  const inForce = [
-    ...(category ? [{ label: feed?.categories.find((c) => c.slug === category)?.name ?? category, off: () => setCategory(null) }] : []),
-    ...(only !== 'all' ? [{ label: only === 'fresh' ? 'новые залёты' : 'без нити', off: () => setOnly('all') }] : []),
-    ...(order !== 'views' ? [{ label: ORDERS.find((o) => o.id === order)!.label, off: () => setOrder('views') }] : []),
-  ];
+  const inForce: InForce[] =
+    view === 'new'
+      ? [
+          ...(freshTopic !== null ? [{ label: topics.find((t) => t.slug === freshTopic)?.name ?? freshTopic, off: () => setFreshTopic(null) }] : []),
+          ...(freshOrder !== 'received' ? [{ label: FRESH_LABEL[freshOrder], off: () => setFreshOrder('received') }] : []),
+          ...(onlySoon ? [{ label: 'скоро залетят', off: () => setOnlySoon(false) }] : []),
+        ]
+      : [
+          ...(category ? [{ label: feed?.categories.find((c) => c.slug === category)?.name ?? category, off: () => setCategory(null) }] : []),
+          ...(only !== 'all' ? [{ label: only === 'fresh' ? 'новые залёты' : 'без нити', off: () => setOnly('all') }] : []),
+          ...(order !== 'views' ? [{ label: ORDERS.find((o) => o.id === order)!.label, off: () => setOrder('views') }] : []),
+        ];
 
   const openThread = (id: number) => go(['threads', id]);
   // The window opens over the tab it was opened from, and closing it returns there.
@@ -523,19 +531,8 @@ export function App() {
               {view !== 'ready' && (
                 <input className="find" type="search" value={query} placeholder="Найти по герою, автору или тексту" aria-label="Найти пост" onChange={(e) => setQuery(e.target.value)} />
               )}
-              {(view === 'hits' || view === 'old') && (
-                <>
-                  <button type="button" className="chip" aria-expanded={filtersOpen} aria-controls="feed-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
-                    фильтры {filtersOpen ? '▴' : '▾'}
-                  </button>
-                  {/* What narrows the list stays in sight while the filters are folded, and is taken off with one click. */}
-                  {!filtersOpen &&
-                    inForce.map((f) => (
-                      <button key={f.label} type="button" className="chip is-on" title="Снять" aria-label={`Снять: ${f.label}`} onClick={f.off}>
-                        {f.label} ✕
-                      </button>
-                    ))}
-                </>
+              {(view === 'hits' || view === 'old' || (view === 'new' && fresh && fresh.cards.length > 0)) && (
+                <FiltersButton open={filtersOpen} onToggle={() => setFiltersOpen(!filtersOpen)} controls={view === 'new' ? 'fresh-filters' : 'feed-filters'} inForce={inForce} />
               )}
             </div>
 
@@ -558,7 +555,7 @@ export function App() {
                   </p>
                 )}
                 {fresh && fresh.cards.length > 0 && (
-                  <>
+                  <div id="fresh-filters" hidden={!filtersOpen}>
                     <div className="filters" aria-label="Темы">
                       <button type="button" className={freshTopic === null ? 'chip is-on' : 'chip'} aria-pressed={freshTopic === null} onClick={() => setFreshTopic(null)}>
                         все темы <b>{fresh.cards.length}</b>
@@ -590,7 +587,7 @@ export function App() {
                         </>
                       )}
                     </div>
-                  </>
+                  </div>
                 )}
                 {fresh && fresh.cards.length > 0 && shownFresh.length === 0 && (
                   <p className="empty">{query.trim() ? 'По этим словам ничего не нашлось.' : freshTopic !== null ? 'В этой теме сейчас ничего нет.' : 'Сейчас ни один пост не идёт к порогу.'}</p>

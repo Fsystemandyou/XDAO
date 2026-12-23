@@ -391,6 +391,8 @@ export interface PostDraft {
   threadId: number;
   plot: string | null;
   createdAt: string;
+  /** The topic of the hit the thread was started from, when the post is labelled. */
+  category: CategoryInfo | null;
   /** The post its thread was started from, as it does now. */
   topic: PostTopic | null;
   /** The published post, when the team gave its link. No views until it is read for the first time. */
